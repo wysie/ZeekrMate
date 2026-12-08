@@ -1,8 +1,12 @@
-# OpenZeekr
+# ZeekrMate
 
-[![Latest release](https://img.shields.io/github/v/release/borconi/openzeekr?label=version&sort=semver)](https://github.com/borconi/openzeekr/releases/latest) · [⬇ Download the latest signed APK](https://github.com/borconi/openzeekr/releases/latest) · [Changelog & releases](https://github.com/borconi/openzeekr/releases)
+ZeekrMate is a fork of **OpenZeekr**, the Android companion app created by **Emil Borconi-Szedressy**. **Wysie** develops and maintains ZeekrMate. Thank you to Emil and the OpenZeekr contributors for the vehicle controls and digital key that ZeekrMate builds on.
 
-> 📛 **Help choose the name - vote!** The project stays **OpenZeekr**, but a possible **Google Play** release needs a different public name (Play won't list an app under a brand it isn't affiliated with). Pick **Valet for Zeekr** or **Sidekick for Zeekr**: 👉 **[cast your vote](https://github.com/borconi/openzeekr/discussions/86)**
+[ZeekrMate on GitHub](https://github.com/wysie/ZeekrMate) · [OpenZeekr on GitHub](https://github.com/borconi/openzeekr)
+
+[![Latest release](https://img.shields.io/github/v/release/borconi/openzeekr?label=version&sort=semver)](https://github.com/borconi/openzeekr/releases/latest) · [Download the OpenZeekr APK](https://github.com/borconi/openzeekr/releases/latest) · [OpenZeekr changelog & releases](https://github.com/borconi/openzeekr/releases)
+
+> 📛 **OpenZeekr naming poll** The project stays **OpenZeekr**, but a possible **Google Play** release needs a different public name (Play won't list an app under a brand it isn't affiliated with). Pick **Valet for Zeekr** or **Sidekick for Zeekr**: 👉 **[cast your vote](https://github.com/borconi/openzeekr/discussions/86)**
 
 > 🧪 **Beta — testing in progress.** This is an experimental research project
 > under active development. It's usable and being tested by early users, but expect
@@ -15,8 +19,7 @@ remote control over the Geely/ECARX TSP cloud, and a working **offline BLE digit
 (lock/unlock at the car), with proximity unlock and remote-parking research on the
 same digital-key channel.
 
-Built from independent reverse-engineering of the author's **own** vehicle and app,
-for interoperability and research.
+Emil developed OpenZeekr by studying his own vehicle and app for interoperability and research.
 
 > ⚠️ **Authorized use only.** Use this only with a Zeekr account and vehicle that
 > **you own or are explicitly authorized to access.** This is a research tool, not a
@@ -60,13 +63,11 @@ OpenZeekr reimplements the cloud layer independently (Kotlin/Android) and adds t
 BLE / digital-key research, but the account and signing groundwork was inspired by
 their work. Following their convention, **no decrypted app secrets are published here.**
 
-## Support this work 💛
+## Support OpenZeekr
 
-This comes with **no support** — but a *lot* of time, tooling and late nights went
-into reverse-engineering it and bringing it this far. If it's useful to you, a small
-token of appreciation is genuinely welcome (never expected):
+If you’d like to support the work that made ZeekrMate possible, donations go directly to Emil, the creator of OpenZeekr.
 
-**→ [revolut.me/emilimpd](https://revolut.me/emilimpd)**
+[Donate to Emil](https://revolut.me/emilimpd)
 
 ## What it does
 
