@@ -2,7 +2,6 @@ package com.openzeekr.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -49,14 +48,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
@@ -332,20 +329,12 @@ private fun TileRows(columns: Int, tiles: List<@Composable (Modifier) -> Unit>) 
 @Composable
 private fun HoldPad(label: String, icon: ImageVector, modifier: Modifier, onHold: () -> Unit, onRelease: () -> Unit) {
     var held by remember { mutableStateOf(false) }
-    val hold by rememberUpdatedState(onHold)
-    val release by rememberUpdatedState(onRelease)
     val shape = MaterialTheme.shapes.small
     val tint = if (held) Brand.accent else Brand.text
     Column(
         modifier.heightIn(min = 96.dp).clip(shape).background(if (held) Brand.tint(Brand.accent) else Brand.surface2)
             .border(1.dp, if (held) Brand.accent else Color.Transparent, shape)
-            .pointerInput(Unit) {
-                detectTapGestures(onPress = {
-                    held = true
-                    hold()
-                    try { tryAwaitRelease() } finally { held = false; release() }
-                })
-            }
+            .parkingHold(onHold = { held = true; onHold() }, onRelease = { held = false; onRelease() })
             .padding(horizontal = 8.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
     ) {

@@ -4,6 +4,13 @@ import android.content.Context
 import android.util.Log
 import com.google.android.gms.wearable.Wearable
 import com.openzeekr.app.wear.WearControl
+import com.openzeekr.app.wear.WearControlReply
+import com.openzeekr.app.wear.WearControlRequest
+import com.openzeekr.app.wear.WearVehicleId
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.util.UUID
+import com.openzeekr.app.wear.WearControlReplies
 import com.openzeekr.app.wear.WearKeyProtocol
 import com.openzeekr.app.wear.WearVehicleSnapshot
 import kotlinx.coroutines.CompletableDeferred
@@ -32,7 +39,7 @@ object PhoneLink {
     @Volatile private var statusWaiter: CompletableDeferred<Status>? = null
     @Volatile private var pauseWaiter: CompletableDeferred<Unit>? = null
     @Volatile private var snapshotWaiter: CompletableDeferred<WearVehicleSnapshot>? = null
-    @Volatile private var controlWaiter: CompletableDeferred<String>? = null
+    private val controlReplies = WearControlReplies()
 
     /** Latest cloud snapshot the phone has sent (SOC / charging / lock / reachability). Observed
      *  by the watch UI so the charge card + cloud-control greying stay current between queries. */
@@ -53,8 +60,10 @@ object PhoneLink {
         snapshotWaiter?.complete(snap)
     }
 
-    /** Called by [KeySyncService] with a relayed-control result ("<CONTROL>|ok" / "…|err|…"). */
-    fun onControlAck(text: String) { controlWaiter?.complete(text) }
+    fun onControlAck(node: String, text: String) {
+        val reply = runCatching { Json.decodeFromString<WearControlReply>(text) }.getOrNull() ?: return
+        controlReplies.receive(node, reply)
+    }
 
     /** Ask the phone for the current vehicle snapshot. null if no phone or no reply. */
     suspend fun querySnapshot(ctx: Context): WearVehicleSnapshot? {
@@ -65,19 +74,12 @@ object PhoneLink {
         return withTimeoutOrNull(STATUS_TIMEOUT_MS) { d.await() }.also { snapshotWaiter = null }
     }
 
-    /** Relay a cloud control to the phone. [arg] carries an extra value (e.g. the climate target
-     *  temperature). Returns the result message. A legacy phone may confirm with no text. */
-    suspend fun control(ctx: Context, c: WearControl, arg: String? = null): String? {
+    suspend fun control(ctx: Context, vehicle: WearVehicleId, control: WearControl, arg: String?): String {
         val node = phoneNodeId(ctx) ?: return ctx.getString(R.string.wear_err_no_phone)
-        val d = CompletableDeferred<String>()
-        controlWaiter = d
-        val payload = if (arg != null) "${c.name}|$arg" else c.name
-        sendTo(ctx, node, WearKeyProtocol.PATH_CONTROL, payload.toByteArray(Charsets.UTF_8))
-        val ack = withTimeoutOrNull(CONTROL_TIMEOUT_MS) { d.await() }.also { controlWaiter = null }
-            ?: return ctx.getString(R.string.wear_err_no_response)
-        // ack = "<CONTROL>|ok" or "<CONTROL>|err|<reason>"
-        val parts = ack.split("|", limit = 3)
-        return parts.getOrNull(2) ?: if (parts.getOrNull(1) == "ok") null else ctx.getString(R.string.wear_err_failed)
+        val request = WearControlRequest(UUID.randomUUID().toString(), vehicle, control, arg)
+        return controlReplies.await(node, request.id, CONTROL_TIMEOUT_MS) {
+            sendTo(ctx, node, WearKeyProtocol.PATH_CONTROL, Json.encodeToString(request).toByteArray())
+        } ?: ctx.getString(R.string.wear_err_no_response)
     }
 
     /** Ask the phone for the picture of the car (fire-and-forget; the answer lands in [WearCarStore]).

@@ -323,22 +323,14 @@ class AccountLogin(private val store: ConfigStore) {
             // 6. vehicle list -> ALL cars (multi-car switcher) + set the active VIN
             Logx.d("login", "step 6/6 vehicle-list …")
             runCatching {
-                val vehData = tspGetArray("$tsp${ZeekrConst.VEHLIST_URL}")
-                val all = com.openzeekr.app.net.model.VehicleGarage.parseAll(
-                    vehData?.let { kotlinx.serialization.json.JsonArray(it) })
-                val refs = all.mapNotNull { v ->
-                    v.vin?.takeIf { it.isNotBlank() }?.let {
-                        // Server nickname only - never the v.model platform code (see ConfigStore.reconcileGarage).
-                        com.openzeekr.app.config.VehicleRef(it, v.nickName ?: "", v.isOwner)
-                    }
+                val account = store.current()
+                val vehData = requireNotNull(tspGetArray("$tsp${ZeekrConst.VEHLIST_URL}")) { "Vehicle list unavailable" }
+                val all = com.openzeekr.app.net.model.VehicleGarage.confirmedList(kotlinx.serialization.json.JsonArray(vehData))
+                val refs = all.map { v ->
+                    com.openzeekr.app.config.VehicleRef(requireNotNull(v.vin), v.nickName.orEmpty(), v.isOwner)
                 }
-                if (refs.isNotEmpty()) {
-                    // Reuse the single garage-reconcile path (name resolution + platform-code heal + active pick).
-                    store.reconcileGarage(refs)
-                    Logx.d("login", "step 6/6 vehicle-list OK, ${refs.size} car(s) on account")
-                } else {
-                    Logx.w("login", "step 6/6 vehicle-list returned no vehicles (enter VIN manually if needed)")
-                }
+                store.reconcileGarage(refs, account)
+                Logx.d("login", "step 6/6 vehicle-list OK, ${refs.size} car(s) on account")
             }.onFailure { Logx.w("login", "step 6/6 vehicle-list failed: ${it.message}") }
 
             // 7. app online heartbeat — marks THIS device (app-instance UUID) as the account's

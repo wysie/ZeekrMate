@@ -341,6 +341,21 @@ object VehicleGarage {
     fun parseAll(data: JsonElement?): List<VehicleInfo> =
         allVehicles(data).mapNotNull { parseOne(it) }.filter { !it.vin.isNullOrBlank() }
 
+    /** A partial or unrecognised listing must never evict cars from the saved garage. */
+    fun confirmedList(data: JsonElement?): List<VehicleInfo> {
+        val list = when (data) {
+            is JsonArray -> data
+            is JsonObject -> listOf("list", "records", "vehicleList").firstNotNullOfOrNull { data[it] as? JsonArray }
+                ?: if (data.containsKey("vin")) JsonArray(listOf(data))
+                else data.values.filterIsInstance<JsonArray>().singleOrNull()?.takeIf { it.isNotEmpty() }
+            else -> null
+        } ?: error("Vehicle list unavailable")
+        return list.map { entry ->
+            val car = (entry as? JsonObject)?.let(::parseOne)
+            requireNotNull(car?.takeIf { !it.vin.isNullOrBlank() }) { "Incomplete vehicle list" }
+        }
+    }
+
     private fun parseOne(v: JsonObject): VehicleInfo {
         fun s(k: String) = (v[k] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
         val ownerFlag = (v["isOwner"] as? JsonPrimitive)?.contentOrNull?.let {
@@ -446,6 +461,16 @@ data class ShareAcceptRequest(
 )
 
 object ShareInviteParse {
+    fun parseConfirmed(data: JsonElement?): List<ShareInvite> {
+        val list = when (data) {
+            is JsonArray -> data
+            is JsonObject -> listOf("data", "list", "records").firstNotNullOfOrNull { data[it] as? JsonArray }
+                ?: data.values.filterIsInstance<JsonArray>().singleOrNull()?.takeIf { it.isNotEmpty() }
+            else -> null
+        } ?: error("Invitations unavailable")
+        return parse(list).also { check(it.size == list.size) { "Incomplete invitation list" } }
+    }
+
     /** Tolerant parse of GetAcceptListResultBean (data list of ShareVehicleResultBean). */
     fun parse(data: JsonElement?): List<ShareInvite> {
         val arr = when (data) {

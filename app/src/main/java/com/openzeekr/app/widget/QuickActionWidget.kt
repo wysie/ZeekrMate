@@ -76,6 +76,7 @@ import com.openzeekr.app.MainActivity
 import com.openzeekr.app.R
 import com.openzeekr.app.config.SecretsConfig
 import com.openzeekr.app.config.Units
+import com.openzeekr.app.ui.refreshShortcutSentry
 import com.openzeekr.app.ui.runShortcutCommand
 import com.openzeekr.app.remote.CallResult
 import com.openzeekr.app.remote.Command
@@ -111,6 +112,7 @@ class QuickActionWidget : GlanceAppWidget() {
     }
 }
 
+private val RefreshSentryKey = ActionParameters.Key<Boolean>("widget_refresh_sentry")
 private val FridgePowerKey = ActionParameters.Key<Boolean>("widget_fridge_power")
 private val CommandKey = ActionParameters.Key<String>("widget_vehicle_command")
 private val VehicleKey = ActionParameters.Key<String>("widget_vehicle_selection")
@@ -194,8 +196,10 @@ private fun VehicleWidgetContent(size: DpSize, padding: Dp, buttonsPerRow: Int, 
     val range = report?.rangeKm?.let { Units.distance(it, cfg.distanceUnit) }
     val charging = report?.charging == true
     val chargeStatus = context.getString(R.string.vehicle_charging).takeIf { charging }
-    val updated = report?.takeIf { it.updatedAt > 0 }?.let {
-        context.getString(R.string.location_updated_fmt, formatLocationTime(context, it.updatedAt))
+    val updated = report?.reportedAt?.let {
+        context.getString(R.string.location_updated_fmt, formatLocationTime(context, it))
+    } ?: report?.checkedAt?.let {
+        context.getString(R.string.vehicle_status_checked_at, formatLocationTime(context, it))
     }
 
     if (!stacked) {
@@ -376,6 +380,8 @@ private fun ShortcutSeparator(colors: WidgetColors) {
 private fun ShortcutButton(shortcut: QuickControl, colors: WidgetColors, selection: WidgetSelection, modifier: GlanceModifier) {
     val context = LocalContext.current
     val action = when {
+        shortcut.id == VehicleShortcut.SENTRY && shortcut.active == null ->
+            actionRunCallback<WidgetRefreshCallback>(actionParametersOf(VehicleKey to selection.key, RefreshSentryKey to true))
         shortcut.opensSheet -> actionStartActivity(
             Intent(context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -423,12 +429,19 @@ class WidgetRefreshCallback : ActionCallback {
         val selection = WidgetSelection.from(deps.config.current()) ?: return
         if (selection.key != parameters[VehicleKey]) return
         updateFeedback(context, glanceId, selection, context.getString(R.string.widget_refreshing))
-        val read = WidgetVehicle.refresh(context, deps)
-        updateFeedback(
-            context, glanceId, selection,
-            if (read) "" else context.getString(R.string.widget_refresh_failed),
-            lifetimeMs = ERROR_FEEDBACK_MAX_AGE_MS,
-        )
+        val message = if (parameters[RefreshSentryKey] == true) {
+            when (val result = withTimeoutOrNull(8_000L) { refreshShortcutSentry(context, deps, selection) }) {
+                is CallResult.Ok -> context.getString(result.value)
+                is CallResult.Err -> result.message
+                null -> context.getString(R.string.sec_refresh_sentry)
+            }
+        } else {
+            val result = WidgetVehicle.refresh(context, deps, selection)
+            if (result == WidgetRefreshResult.UPDATED) "" else context.getString(R.string.widget_refresh_failed)
+        }
+        if (WidgetSelection.from(deps.config.current()) != selection) return
+        updateFeedback(context, glanceId, selection, message, lifetimeMs = ERROR_FEEDBACK_MAX_AGE_MS)
+        if (parameters[RefreshSentryKey] == true) QuickActionWidget.refreshAll(context)
     }
 }
 
@@ -476,9 +489,9 @@ class CommandActionCallback : ActionCallback {
             )
             if (result is CallResult.Ok) {
                 if (result.value == R.string.result_unconfirmed || cmd == Command.SENTINEL_ON || cmd == Command.SENTINEL_OFF) {
-                    WidgetVehicle.enqueue(context, delayMs = 4_000)
+                    WidgetVehicle.enqueue(context, delayMs = 4_000, forSelection = selection)
                 }
-                WidgetVehicle.refresh(context, deps, timeout = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+                WidgetVehicle.refresh(context, deps, selection, timeout = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0))
                 QuickActionWidget.refreshAll(context)
             }
         } finally {

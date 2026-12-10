@@ -14,6 +14,7 @@ import com.openzeekr.app.remote.VehicleReportHints
 import com.openzeekr.app.widget.WidgetSelection
 import com.openzeekr.app.util.CarNotifier
 import com.openzeekr.app.util.Logx
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -34,6 +35,7 @@ class App : Application(), DepsHolder {
         // in Android settings even before the first message arrives.
         CarNotifier.ensureChannels(this)
         deps = Deps(this)
+        deps.appScope.launch(Dispatchers.IO) { AppUpdateWorker.pruneDownloads(this@App) }
         com.openzeekr.app.widget.WidgetVehicle.observe(this, deps)
         registerActivityLifecycleCallbacks(ForegroundTracker())
         // Arm the opt-in lock-screen force-unlock: registers the runtime ACTION_SCREEN_ON receiver (it

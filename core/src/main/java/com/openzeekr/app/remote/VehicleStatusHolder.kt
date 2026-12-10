@@ -129,14 +129,32 @@ class VehicleStatusHolder(
 
     fun stop() { job?.cancel(); job = null; burstJob?.cancel(); burstJob = null }
 
-    suspend fun refresh(vin: String = store.current().vin) = statusMutex.withLock {
+    private var lastWatchAttempt: Pair<String, Long>? = null
+
+    suspend fun refreshForWatch(vin: String) = statusMutex.withLock {
         if (!isSelected(vin)) return@withLock
+        val now = System.currentTimeMillis()
+        val reading = _snapshot.value?.takeIf { it.vin == vin }
+        if (reading?.error == null && reading?.checkedAt?.let { now - it in 0L until 60_000L } == true) return@withLock
+        val last = lastWatchAttempt
+        if (last != null && last.first == vin && now - last.second in 0L until 15_000L) return@withLock
+        readStatus(vin)
+        lastWatchAttempt = vin to System.currentTimeMillis()
+    }
+
+    suspend fun refresh(vin: String = store.current().vin): CallResult<VehicleStatusBean>? = statusMutex.withLock {
+        readStatus(vin)
+    }
+
+    private suspend fun readStatus(vin: String): CallResult<VehicleStatusBean>? {
+        if (!isSelected(vin)) return null
         val result = control.status(vin)
-        if (!isSelected(vin)) return@withLock
+        if (!isSelected(vin)) return null
         when (result) {
             is CallResult.Ok -> recordReport(vin, result.value)
             is CallResult.Err -> recordFailure(vin, result.message)
         }
+        return result
     }
 
     @Synchronized

@@ -55,6 +55,13 @@ internal fun vehicleRejection(
         ?: fallback
 }
 
+internal fun Exception.isTransientNetworkFailure(): Boolean = when (this) {
+    is HttpException -> code() == 408 || code() == 429 || code() in 500..599
+    is java.net.SocketException, is java.io.InterruptedIOException,
+    is UnknownHostException, is java.io.EOFException -> true
+    else -> false
+}
+
 internal fun Exception.userMessage(): String = when (this) {
     is HttpException -> {
         val body = runCatching {

@@ -1,5 +1,7 @@
 package com.openzeekr.app
 
+import com.openzeekr.app.remote.CallResult
+import com.openzeekr.app.net.model.ShareInvite
 import android.content.Context
 import com.openzeekr.app.ble.CalibrationTestController
 import com.openzeekr.app.ble.DkBleManager
@@ -100,13 +102,18 @@ class Deps(context: Context) {
     /** Pending car-share invitations addressed to us; observed by AppRoot to raise the accept dialog. */
     val pendingInvites = MutableStateFlow<List<com.openzeekr.app.net.model.ShareInvite>>(emptyList())
     /** Re-fetch pending invitations into [pendingInvites]. Safe to call any time (no-op if logged out). */
-    suspend fun refreshInvites() {
-        if (config.current().accessToken.isBlank()) { pendingInvites.value = emptyList(); return }
-        when (val r = share.pending()) {
-            is com.openzeekr.app.remote.CallResult.Ok -> pendingInvites.value = r.value
-            is com.openzeekr.app.remote.CallResult.Err ->
-                com.openzeekr.app.util.Logx.d("share", "refreshInvites err: ${r.message}")
+    suspend fun refreshInvites(): CallResult<List<ShareInvite>> {
+        val account = config.current()
+        if (account.accessToken.isBlank()) {
+            pendingInvites.value = emptyList()
+            return CallResult.Ok(emptyList())
         }
+        val result = share.pending()
+        val current = config.current()
+        if (current.accessToken.isBlank() || current.userId != account.userId || current.accountUuid != account.accountUuid)
+            return CallResult.Err("Account changed")
+        if (result is CallResult.Ok) pendingInvites.value = result.value
+        return result
     }
     /** Send-to-car: push a navigation POI to the car (also drives the geo:/nav intent handler). */
     val nav = NavRepository(config, apiClient)

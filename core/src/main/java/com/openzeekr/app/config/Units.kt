@@ -1,5 +1,8 @@
 package com.openzeekr.app.config
 
+import java.text.NumberFormat
+import java.util.Locale
+
 /**
  * Display-unit conversion + formatting (UI only — the wire/API always uses the car's
  * native units). Inputs are the raw vehicle-status units: tyre pressure in kPa,
@@ -27,10 +30,18 @@ object Units {
     }
 
     /** Temperature from °C. */
-    fun temp(celsius: Double, unit: String): String = when (unit.lowercase()) {
-        "f" -> "%.0f°F".format(celsius * 9.0 / 5.0 + 32.0)
-        else -> "%.0f°C".format(celsius)
+    fun tempValue(celsius: Double, unit: String): Double =
+        if (unit.equals("f", ignoreCase = true)) celsius * 9.0 / 5.0 + 32.0 else celsius
+
+    fun tempSuffix(unit: String): String = if (unit.equals("f", ignoreCase = true)) "°F" else "°C"
+
+    fun temp(celsius: Double, unit: String, locale: Locale = Locale.getDefault()): String {
+        val number = NumberFormat.getNumberInstance(locale).apply { maximumFractionDigits = 1 }
+        return number.format(tempValue(celsius, unit)) + tempSuffix(unit)
     }
+
+    fun temp(reading: String?, unit: String, locale: Locale): String? =
+        reading?.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { temp(it, unit, locale) }
 
     /** Distance / range from km. */
     fun distance(km: Double, unit: String): String = when (unit.lowercase()) {

@@ -244,6 +244,28 @@ internal fun AppRoot(
     // same dialog. Re-checked on login, when the app returns to the foreground, and after acting on one.
     val invites by deps.pendingInvites.collectAsState()
     var inviteBusy by remember { mutableStateOf(false) }
+    var acceptedInvite by remember(cfg.accountUuid, cfg.userId, loggedIn) {
+        mutableStateOf<com.openzeekr.app.net.model.ShareInvite?>(null)
+    }
+    fun syncAccepted(invite: com.openzeekr.app.net.model.ShareInvite, account: com.openzeekr.app.config.SecretsConfig) {
+        inviteBusy = true
+        scope.launch {
+            try {
+                val result = deps.share.syncAcceptedCar(invite.vin, account)
+                if (result is com.openzeekr.app.remote.CallResult.Ok && result.value) {
+                    acceptedInvite = null
+                    snackbar(context.getString(R.string.nav_car_added))
+                    deps.vehicleState.refresh()
+                    deps.capabilities.reload()
+                } else {
+                    acceptedInvite = invite
+                    if (result is com.openzeekr.app.remote.CallResult.Err) snackbar(result.message)
+                }
+            } finally {
+                inviteBusy = false
+            }
+        }
+    }
     // Re-check on login and whenever the inbox unread is refreshed (which happens on the vehicle
     // screen and after closing the inbox), so an invite that arrives after login still surfaces.
     LaunchedEffect(loggedIn) { deps.refreshInvites() }
@@ -546,15 +568,31 @@ internal fun AppRoot(
     }
 
     // Pending car-share invitation - accept/decline the first one; the rest surface in turn.
-    invites.firstOrNull()?.let { invite ->
+    acceptedInvite?.let { invite ->
+        AlertDialog(
+            onDismissRequest = { if (!inviteBusy) acceptedInvite = null },
+            text = { Text(stringResource(R.string.nav_invite_sync_pending)) },
+            confirmButton = { TextButton(enabled = !inviteBusy, onClick = { syncAccepted(invite, cfg) }) {
+                Text(stringResource(R.string.nav_retry_rename))
+            } },
+            dismissButton = { TextButton(enabled = !inviteBusy, onClick = { acceptedInvite = null }) {
+                Text(stringResource(R.string.app_update_close))
+            } },
+        )
+    }
+    invites.firstOrNull()?.takeIf { acceptedInvite == null }?.let { invite ->
         val respond: (Boolean) -> Unit = { accept ->
+            val account = cfg
             inviteBusy = true
-            deps.appScope.launch {
+            scope.launch {
                 when (val r = deps.share.respond(invite, accept)) {
                     is com.openzeekr.app.remote.CallResult.Ok -> {
-                        snackbar(if (accept) context.getString(R.string.nav_car_added) else context.getString(R.string.nav_invite_declined))
-                        deps.pendingInvites.value = deps.pendingInvites.value.drop(1)
-                        if (accept) { deps.vehicleState.refresh(); deps.capabilities.reload() }
+                        deps.pendingInvites.value = deps.pendingInvites.value.filterNot { it.shareId == invite.shareId }
+                        if (accept) {
+                            syncAccepted(invite, account)
+                            return@launch
+                        }
+                        snackbar(context.getString(R.string.nav_invite_declined))
                         deps.refreshInvites()
                     }
                     is com.openzeekr.app.remote.CallResult.Err -> snackbar(context.getString(R.string.nav_couldnt_respond, r.message))

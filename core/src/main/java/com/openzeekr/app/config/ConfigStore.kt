@@ -61,9 +61,6 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
             vinIv = d.vinIv.ifBlank { cfg.vinIv },
             xchangerSignSecret = d.xchangerSignSecret.ifBlank { cfg.xchangerSignSecret },
             email = cfg.email.trim().ifBlank { d.email },
-            vin = cfg.vin.ifBlank { d.vin },
-            vehicles = cfg.vehicles.ifEmpty { d.vehicles },
-            isOwner = if (cfg.vin.isBlank()) d.isOwner else cfg.isOwner,
             userId = cfg.userId.ifBlank { d.userId },
             accountUuid = cfg.accountUuid.ifBlank { d.accountUuid },
             accessToken = cfg.accessToken.ifBlank { d.accessToken },
@@ -147,12 +144,19 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
      * shared cars, DROPS cars that are gone (e.g. a share that just ended), and preserves the user's
      * per-car custom names. If the currently-active VIN is no longer on the account (its share ended
      * while it was selected), the active car is repointed to the first surviving car so the top-bar
-     * name/VIN don't stay stuck on the removed car. No-op when [fresh] is empty (treat an empty/failed
-     * fetch as "unknown", never wipe the garage). Returns true if the active VIN changed.
+     * name/VIN don't stay stuck on the removed car. Call only with a validated garage response.
+     * An explicitly empty garage clears the selection. Returns true if the active VIN changed.
      */
-    fun reconcileGarage(fresh: List<VehicleRef>): Boolean {
-        if (fresh.isEmpty()) return false
-        val before = _config.value.vin
+    @Synchronized
+    fun reconcileGarage(fresh: List<VehicleRef>, requestedBy: SecretsConfig, preferredVin: String? = null): Boolean {
+        val current = _config.value
+        check(current.accessToken.isNotBlank() && current.userId == requestedBy.userId &&
+            current.accountUuid == requestedBy.accountUuid && current.baseUrl == requestedBy.baseUrl) { "Account changed" }
+        val before = current.vin
+        if (fresh.isEmpty()) {
+            update { it.copy(vehicles = emptyList(), vin = "", carNickname = "", isOwner = false) }
+            return before.isNotEmpty()
+        }
         update { cur ->
             // Name resolution per car: the SERVER nickname is authoritative (renames are pushed to the
             // server), so it wins whenever present. Only when the server sends no name do we keep the prior
@@ -164,7 +168,8 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
                     ?.takeUnless { looksLikePlatformCode(it.name) }
                 if (f.name.isBlank() && prior != null && prior.name.isNotBlank()) f.copy(name = prior.name) else f
             }
-            val active = merged.firstOrNull { it.vin == cur.vin } ?: merged.first()
+            val selected = preferredVin?.takeIf { cur.vin == requestedBy.vin && fresh.any { car -> car.vin == it } } ?: cur.vin
+            val active = merged.firstOrNull { it.vin == selected } ?: merged.first()
             cur.copy(
                 vehicles = merged,
                 vin = active.vin,
@@ -172,7 +177,7 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
                 // blank (unnamed car / propagation gap) so an in-app rename isn't lost before it echoes -
                 // but never resurrect a leaked platform code, so an unnamed car falls back to "My Zeekr".
                 isOwner = active.isOwner,
-                carNickname = active.name.ifBlank { cur.carNickname.takeUnless { looksLikePlatformCode(it) } ?: "" },
+                carNickname = active.name.ifBlank { cur.carNickname.takeIf { active.vin == cur.vin && !looksLikePlatformCode(it) }.orEmpty() },
             )
         }
         return _config.value.vin != before
@@ -220,6 +225,7 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
     }
 
     /** Re-apply the baked build defaults (secrets.properties), keeping device id. */
+    @Synchronized
     fun resetToBuildDefaults() =
         persist(ensureDeviceId(SecretsConfig.fromBuildDefaults().copy(deviceIdentifier = _config.value.deviceIdentifier)))
 
@@ -235,6 +241,7 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
 
     fun current(): SecretsConfig = _config.value
 
+    @Synchronized
     fun update(transform: (SecretsConfig) -> SecretsConfig) {
         val next = ensureDeviceId(transform(_config.value))
         // Log validation failures but persist anyway so the app doesn't crash on startup
@@ -243,8 +250,11 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
         persist(next)
     }
 
-    fun replace(cfg: SecretsConfig): Result<Unit> = runCatching {
-        val next = ensureDeviceId(cfg)
+    fun replace(cfg: SecretsConfig): Result<Unit> = updateChecked { cfg }
+
+    @Synchronized
+    fun updateChecked(transform: (SecretsConfig) -> SecretsConfig): Result<Unit> = runCatching {
+        val next = ensureDeviceId(transform(_config.value))
         next.check()
         persist(next)
     }
@@ -256,6 +266,7 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
 
     /** Import a JSON blob (zeekr_secrets.json shape). Unknown keys are ignored;
      *  present keys overwrite, absent keys keep their current value. */
+    @Synchronized
     fun importJson(text: String): Result<Unit> = runCatching {
         val incoming = json.decodeFromString<SecretsConfig>(text)
         // Merge: only overwrite fields that are non-blank in the incoming doc.

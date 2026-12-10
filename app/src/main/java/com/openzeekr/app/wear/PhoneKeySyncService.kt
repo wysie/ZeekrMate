@@ -52,25 +52,31 @@ class PhoneKeySyncService : WearableListenerService() {
         }
     }
 
-    /** Relay a cloud-only control the watch asked for. Runs BLE-first / cloud-fallback via
-     *  Deps.vehicleControl, acks the result, then pushes a fresh snapshot so the watch's
-     *  charge/lock readout updates once the car reflects the change.
-     *  Body is "<CONTROL>" or "<CONTROL>|<arg>" (climate carries the target temperature). */
     private fun runControl(nodeId: String, body: String) {
-        val parts = body.split("|")
-        val control = runCatching { WearControl.valueOf(parts[0].trim()) }.getOrNull()
-        val arg = parts.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
-        val deps = (application as? DepsHolder)?.deps
-        if (control == null || deps == null) {
-            send(nodeId, WearKeyProtocol.PATH_CONTROL_ACK, "${parts.getOrNull(0) ?: body}|err|unavailable".toByteArray())
+        val request = runCatching { Json.decodeFromString<WearControlRequest>(body) }.getOrNull()
+        if (request == null) {
+            // Older watches cannot identify the displayed vehicle. Their reply format is plain text.
+            val message = getString(R.string.watch_update_for_controls)
+            send(nodeId, WearKeyProtocol.PATH_CONTROL_ACK, "control|err|$message".toByteArray())
             return
         }
+        fun reply(message: String) = send(nodeId, WearKeyProtocol.PATH_CONTROL_ACK,
+            Json.encodeToString(WearControlReply(request.id, message)).toByteArray())
+        val deps = (application as? DepsHolder)?.deps ?: return reply(getString(R.string.result_no_status))
+        val selection = WidgetSelection.from(deps.config.current())
+        if (selection == null || !request.targets(selection.account, selection.vin)) {
+            reply(getString(R.string.result_vehicle_changed))
+            sendSnapshot(nodeId)
+            return
+        }
+        val control = request.control
+        val arg = request.arg
         // Climate ON is sent as ONE explicit ZAF command (AC=true, AC.temp, AC.duration), exactly like
         // the phone UI — the generic ZAF envelope avoids AC_ON's base-param dedup, and AC.temp MUST be
         // dot-decimal (the car rejects a locale comma), so format with Locale.US. arg = target °C.
         val (cmd, extra) = when (control) {
             WearControl.CLIMATE_ON -> {
-                val tc = arg?.toDoubleOrNull() ?: 22.0
+                val tc = arg?.toDoubleOrNull()?.takeIf { it in 15.5..28.5 } ?: return reply(getString(R.string.result_unconfirmed))
                 Command.CLIMATE_ZAF to listOf(
                     ServiceParameter("AC", "true"),
                     ServiceParameter("AC.temp", String.format(java.util.Locale.US, "%.1f", tc)),
@@ -84,34 +90,22 @@ class PhoneKeySyncService : WearableListenerService() {
             WearControl.CHARGE_PORT_CLOSE -> Command.CHARGE_LID_CLOSE to emptyList<ServiceParameter>()
             WearControl.FLASH_HORN -> Command.FLASH_HORN to emptyList<ServiceParameter>()
         }
-        val selection = WidgetSelection.from(deps.config.current())
-        if (selection == null) {
-            send(nodeId, WearKeyProtocol.PATH_CONTROL_ACK, "${control.name}|err|${getString(R.string.result_vehicle_changed)}".toByteArray())
-            return
-        }
         deps.appScope.launch {
             val result = runVehicleAction(applicationContext, deps, selection, cmd, extra)
-            val ack = when (result) {
-                is CallResult.Err -> "${control.name}|err|${result.message}"
-                is CallResult.Ok -> {
-                    val text = getString(result.value)
-                    val confirmed = result.value != R.string.result_unconfirmed &&
-                        result.value != R.string.result_no_status
-                    "${control.name}|${if (confirmed) "ok" else "pending"}|$text"
-                }
-            }
-            send(nodeId, WearKeyProtocol.PATH_CONTROL_ACK, ack.toByteArray())
+            reply(when (result) {
+                is CallResult.Err -> result.message
+                is CallResult.Ok -> getString(result.value)
+            })
             delay(1_500)
             sendSnapshot(nodeId)
         }
     }
 
-    /** Push the current vehicle snapshot. If the phone has no status yet (app not in foreground,
-     *  so the poll loop never ran), fetch once first — otherwise the watch shows a blank battery. */
+    /** Fetch expired readings once across overlapping watch queries. */
     private fun sendSnapshot(nodeId: String) {
         val deps = (application as? DepsHolder)?.deps ?: return
         deps.appScope.launch {
-            if (deps.vehicleState.state.value == null) runCatching { deps.vehicleState.refresh() }
+            WidgetSelection.from(deps.config.current())?.let { deps.vehicleState.refreshForWatch(it.vin) }
             send(nodeId, WearKeyProtocol.PATH_SNAPSHOT, buildSnapshot(deps).encode().toByteArray(Charsets.UTF_8))
         }
     }
@@ -152,6 +146,8 @@ class PhoneKeySyncService : WearableListenerService() {
             chargeLimit = deps.vehicleState.chargeLimit.value?.takeIf { it.vin == cfg.vin }?.tenths?.div(10),
             minutesToFull = ev?.timeToFullyCharged?.takeIf { it > 0 && ev.chargingActive },
             distanceUnit = cfg.distanceUnit,
+            tempUnit = cfg.tempUnit,
+            vehicle = WidgetSelection.from(cfg)?.takeIf { it.account.isNotBlank() }?.let { WearVehicleId(it.account, it.vin) },
             carName = cfg.carNickname.takeIf { it.isNotBlank() },
         )
     }

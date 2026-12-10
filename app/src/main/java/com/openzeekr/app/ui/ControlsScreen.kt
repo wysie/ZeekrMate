@@ -50,10 +50,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.openzeekr.app.config.Units
 import com.openzeekr.app.Deps
 import com.openzeekr.app.R
 import com.openzeekr.app.config.SecretsConfig
@@ -208,6 +210,8 @@ private fun QuickAction(
 /** Live vehicle status from the cloud (lock / SOC / range / odometer / doors / climate). */
 @Composable
 private fun VehicleStatusCard(deps: Deps) {
+    val config by deps.config.config.collectAsState()
+    val locale = LocalConfiguration.current.locales[0]
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf<VehicleStatusBean?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -274,8 +278,8 @@ private fun VehicleStatusCard(deps: Deps) {
                     // Only while charging, and only when the car reports an estimate (hidden otherwise).
                     StatusRow(stringResource(R.string.ctrl_time_to_full), electric?.timeToFullLabel)
                     StatusRow(stringResource(R.string.ctrl_odometer), maint?.odometer?.let { stringResource(R.string.ctrl_km_fmt, it) })
-                    StatusRow(stringResource(R.string.ctrl_interior_temp), climate?.interiorTemp?.takeIf { it.isNotBlank() }?.let { stringResource(R.string.ctrl_celsius_fmt, it) })
-                    StatusRow(stringResource(R.string.ctrl_exterior_temp), climate?.exteriorTemp?.takeIf { it.isNotBlank() }?.let { stringResource(R.string.ctrl_celsius_fmt, it) })
+                    StatusRow(stringResource(R.string.ctrl_interior_temp), Units.temp(climate?.interiorTemp, config.tempUnit, locale))
+                    StatusRow(stringResource(R.string.ctrl_exterior_temp), Units.temp(climate?.exteriorTemp, config.tempUnit, locale))
                     val doors = listOf(
                         stringResource(R.string.ctrl_door_driver) to safety?.doorOpenStatusDriver,
                         stringResource(R.string.ctrl_door_passenger) to safety?.doorOpenStatusPassenger,

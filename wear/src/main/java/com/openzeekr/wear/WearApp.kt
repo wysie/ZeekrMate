@@ -188,14 +188,15 @@ fun WearApp() {
 
     // Cloud-only actions (climate / charging / locate) are relayed to the phone, which runs them.
     // They need the phone reachable AND able to reach the car's cloud — otherwise the buttons grey out.
-    val cloudEnabled = phoneStatus?.present == true && snap?.cloudOnline == true && !busy
-    fun cloud(c: WearControl, label: String, arg: String? = null) {
-        if (busy) return
+    val displayedVehicle = snap?.vehicle
+    val tempUnit = snap?.tempUnit ?: "c"
+    val cloudEnabled = displayedVehicle != null && phoneStatus?.present == true && snap?.cloudOnline == true && !busy
+    fun cloud(c: WearControl, arg: String? = null) {
+        if (!cloudEnabled || displayedVehicle == null) return
         busy = true
         message = null
         scope.launch {
-            val outcome = PhoneLink.control(context, c, arg)
-            message = outcome ?: context.getString(R.string.wear_msg_ok, label)
+            message = PhoneLink.control(context, displayedVehicle, c, arg)
             busy = false
             PhoneLink.querySnapshot(context) // reflect the result once the car applies it
         }
@@ -309,23 +310,24 @@ fun WearApp() {
                             ClimateCard(
                                 tempC = tempC,
                                 insideTempC = snap?.insideTempC,
+                                tempUnit = tempUnit,
                                 acOn = snap?.acOn == true,
                                 enabled = cloudEnabled,
                                 onTemp = { tempC = it.coerceIn(TEMP_MIN, TEMP_MAX) },
                                 onToggle = { on ->
-                                    if (on) cloud(WearControl.CLIMATE_ON, context.getString(R.string.wear_cmd_climate, tempC), tempC.toString())
-                                    else cloud(WearControl.CLIMATE_OFF, context.getString(R.string.wear_cmd_climate_off))
+                                    if (on) cloud(WearControl.CLIMATE_ON, tempC.toString())
+                                    else cloud(WearControl.CLIMATE_OFF)
                                 },
                             )
                         }
 
                         item {
-                            ChargeCard(snap, enabled = cloudEnabled) { control, labelRes -> cloud(control, context.getString(labelRes)) }
+                            ChargeCard(snap, enabled = cloudEnabled) { control, _ -> cloud(control) }
                         }
 
                         item {
                             OzButton(stringResource(R.string.wear_flash_horn), Icons.Filled.Campaign, OzButtonStyle.Tonal, enabled = cloudEnabled) {
-                                cloud(WearControl.FLASH_HORN, context.getString(R.string.wear_cmd_locate))
+                                cloud(WearControl.FLASH_HORN)
                             }
                         }
 
@@ -489,6 +491,7 @@ private fun ChargeReadout(snap: WearVehicleSnapshot?) {
 private fun ClimateCard(
     tempC: Int,
     insideTempC: Double?,
+    tempUnit: String,
     acOn: Boolean,
     enabled: Boolean,
     onTemp: (Int) -> Unit,
@@ -497,12 +500,12 @@ private fun ClimateCard(
     OzCard {
         OzCardTitle(
             stringResource(R.string.wear_climate),
-            hint = insideTempC?.let { stringResource(R.string.wear_cabin, stringResource(R.string.wear_deg, it.roundToInt())) },
+            hint = insideTempC?.let { stringResource(R.string.wear_cabin, com.openzeekr.app.config.Units.temp(it, tempUnit)) },
             state = stringResource(if (acOn) R.string.wear_on else R.string.wear_off),
             stateColor = if (acOn) Oz.good else Oz.muted,
         )
         OzStepper(
-            value = stringResource(R.string.wear_deg, tempC), enabled = enabled,
+            value = com.openzeekr.app.config.Units.temp(tempC.toDouble(), tempUnit), enabled = enabled,
             minus = stringResource(R.string.wear_step_minus), plus = stringResource(R.string.wear_step_plus),
             minusDescription = stringResource(R.string.wear_cooler_cd), plusDescription = stringResource(R.string.wear_warmer_cd),
             onMinus = { onTemp(tempC - 1) }, onPlus = { onTemp(tempC + 1) },

@@ -1,5 +1,8 @@
 package com.openzeekr.app.wear
 
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -44,6 +47,8 @@ data class WearVehicleSnapshot(
     val distanceUnit: String = "km",
     /** The car's name as shown in the phone app's top bar. */
     val carName: String? = null,
+    val vehicle: WearVehicleId? = null,
+    val tempUnit: String = "c",
 ) {
     fun encode(): String = JSON.encodeToString(this)
 
@@ -59,9 +64,42 @@ data class WearVehicleSnapshot(
  * charging, no scheduling). The phone maps each to a [com.openzeekr.app.remote.Command] and
  * runs it BLE-first / cloud-fallback — see the phone's control relay.
  */
+@Serializable
 enum class WearControl {
     CLIMATE_ON, CLIMATE_OFF,
     CHARGE_START, CHARGE_STOP,
     CHARGE_PORT_OPEN, CHARGE_PORT_CLOSE,
     FLASH_HORN,
+}
+
+@Serializable
+data class WearVehicleId(val account: String, val vin: String)
+
+@Serializable
+data class WearControlRequest(val id: String, val vehicle: WearVehicleId, val control: WearControl, val arg: String? = null) {
+    fun targets(account: String, vin: String) =
+        account.isNotBlank() && vin.isNotBlank() && vehicle.account == account && vehicle.vin == vin
+}
+
+@Serializable
+data class WearControlReply(val id: String, val message: String)
+
+class WearControlReplies {
+    private val pending = ConcurrentHashMap<Pair<String, String>, CompletableDeferred<String>>()
+
+    suspend fun await(node: String, id: String, timeoutMs: Long, send: () -> Unit): String? {
+        val key = node to id
+        val waiter = CompletableDeferred<String>()
+        check(pending.putIfAbsent(key, waiter) == null)
+        return try {
+            send()
+            withTimeoutOrNull(timeoutMs) { waiter.await() }
+        } finally {
+            pending.remove(key, waiter)
+        }
+    }
+
+    fun receive(node: String, reply: WearControlReply) {
+        pending[node to reply.id]?.complete(reply.message)
+    }
 }

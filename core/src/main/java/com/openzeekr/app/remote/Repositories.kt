@@ -49,7 +49,7 @@ import kotlinx.serialization.json.contentOrNull
 /** Thin result wrapper so the UI can show ok/error uniformly. */
 sealed interface CallResult<out T> {
     data class Ok<T>(val value: T) : CallResult<T>
-    data class Err(val message: String) : CallResult<Nothing>
+    data class Err(val message: String, val transient: Boolean = false) : CallResult<Nothing>
 }
 
 private inline fun <T> guarded(block: () -> T): CallResult<T> =
@@ -58,7 +58,7 @@ private inline fun <T> guarded(block: () -> T): CallResult<T> =
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
-        CallResult.Err(failure.userMessage())
+        CallResult.Err(failure.userMessage(), transient = failure.isTransientNetworkFailure())
     }
 
 /**
@@ -355,12 +355,15 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
             // needSharedCar=true so SHARED cars are included (needSharedCar=false returns an empty
             // list for a shared-only account), and pick the entry matching the ACTIVE vin - not the
             // first one - so switching cars shows the right model/colour on the hero card.
-            val vin = store.current().vin
-            val all = VehicleGarage.parseAll(client.api.vehicleList(needSharedCar = true).data)
+            val account = store.current()
+            val vin = account.vin
+            val response = client.api.vehicleList(needSharedCar = true)
+            response.requireVehicleAcceptance("Vehicle list unavailable")
+            val all = VehicleGarage.confirmedList(response.data)
             // Reconcile the garage on every refresh: this is where a share that ENDED (car dropped
             // from the list) gets removed from the switcher, and if it was the active car the active
             // VIN/name repoint to a surviving car - otherwise the top bar stays stuck on the removed
-            // car. Preserves custom names; no-op on an empty/failed fetch.
+            // car. A confirmed empty list clears the selection.
             val refs = all.mapNotNull { v ->
                 v.vin?.takeIf { it.isNotBlank() }?.let {
                     // Name = the server-side nickname ONLY (blank when the car is unnamed). NEVER fall back
@@ -371,7 +374,7 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
                     com.openzeekr.app.config.VehicleRef(it, v.nickName ?: "", v.isOwner)
                 }
             }
-            if (store.reconcileGarage(refs))
+            if (store.reconcileGarage(refs, account))
                 com.openzeekr.app.util.Logx.d("veh", "active car gone (share ended) -> repointed to …${store.current().vin.takeLast(4)}")
             val activeVin = store.current().vin
             val info = all.firstOrNull { it.vin == activeVin } ?: all.firstOrNull()
@@ -459,13 +462,23 @@ class ShareRepository(private val store: ConfigStore, private val client: ApiCli
         guarded {
             val cfg = store.current()
             val ids = listOf(cfg.userId, cfg.accountUuid).filter { it.isNotBlank() }.distinct()
-            if (ids.isEmpty()) return@guarded emptyList()
+            check(ids.isNotEmpty()) { "Sign in again to check invitations." }
             var all = emptyList<com.openzeekr.app.net.model.ShareInvite>()
+            var lookupError: CallResult.Err? = null
             for (id in ids) {
-                all = com.openzeekr.app.net.model.ShareInviteParse.parse(client.api.shareAcceptList(userId = id).data)
+                val attempts = guarded {
+                    val response = client.api.shareAcceptList(userId = id)
+                    response.requireVehicleAcceptance("Invitations unavailable")
+                    com.openzeekr.app.net.model.ShareInviteParse.parseConfirmed(response.data)
+                }
+                when (attempts) {
+                    is CallResult.Ok -> all = attempts.value
+                    is CallResult.Err -> { lookupError = attempts; continue }
+                }
                 com.openzeekr.app.util.Logx.d("share", "acceptlist(userId=…${id.takeLast(6)}): ${all.size} entr(y/ies)")
                 if (all.isNotEmpty()) break
             }
+            if (all.isEmpty() && lookupError != null) return@withContext lookupError
             val pending = all.filter { it.isPending() }
             com.openzeekr.app.util.Logx.d("share", "acceptlist total=${all.size} pending=${pending.size}" +
                 (if (all.isNotEmpty()) " [" + all.joinToString { "${it.model}/accepted=${it.acceptTime != null}" } + "]" else ""))
@@ -489,16 +502,23 @@ class ShareRepository(private val store: ConfigStore, private val client: ApiCli
                 resp.requireAcknowledgement("Invitation response unconfirmed. Refresh your invitations.")
                 com.openzeekr.app.util.Logx.d("share", "${if (accept) "accepted" else "declined"} shareId=${invite.shareId}")
                 if (!accept) return@guarded null
-                // Pull the fresh list so the newly shared car enters the garage, then activate it.
-                val refs = VehicleGarage.parseAll(client.api.vehicleList(needSharedCar = true).data).mapNotNull { v ->
-                    v.vin?.takeIf { it.isNotBlank() }?.let {
-                        // Server nickname only - never the v.model platform code (see reconcileGarage).
-                        com.openzeekr.app.config.VehicleRef(it, v.nickName ?: "", v.isOwner)
-                    }
-                }
-                store.reconcileGarage(refs)
-                invite.vin?.let { if (refs.any { r -> r.vin == it }) store.setActiveVehicle(it) }
                 invite.vin
+            }
+        }
+
+    suspend fun syncAcceptedCar(vin: String?, account: com.openzeekr.app.config.SecretsConfig): CallResult<Boolean> =
+        withContext(Dispatchers.IO) {
+            guarded {
+                val current = store.current()
+                check(current.accessToken.isNotBlank() && current.userId == account.userId &&
+                    current.accountUuid == account.accountUuid && current.baseUrl == account.baseUrl) { "Account changed" }
+                val response = client.api.vehicleList(needSharedCar = true)
+                response.requireVehicleAcceptance("Vehicle list unavailable")
+                val refs = VehicleGarage.confirmedList(response.data).map { car ->
+                    com.openzeekr.app.config.VehicleRef(requireNotNull(car.vin), car.nickName.orEmpty(), car.isOwner)
+                }
+                store.reconcileGarage(refs, account, preferredVin = vin)
+                vin != null && refs.any { it.vin == vin }
             }
         }
 
@@ -989,7 +1009,9 @@ class JourneyRepository(private val store: ConfigStore, private val client: ApiC
             repeat(attempts) { attempt ->
                 val r = runCatching { client.api.journeyTrips(body) }
                 if (r.isSuccess) {
-                    val raw = r.getOrThrow().data
+                    val response = r.getOrThrow()
+                    response.requireVehicleAcceptance("Journey history is unavailable.")
+                    val raw = requireNotNull(response.data) { "Journey history is unavailable." }
                     val pageData = com.openzeekr.app.net.model.Journey.parseTripsPage(raw)
                     // Issue #39 diagnostic (PII-safe: counts + top-level keys only, never trip coords/
                     // odometer). Lets a report distinguish "server returned no trips" (car-side: trip
@@ -1142,11 +1164,10 @@ class ScheduleRepository(private val store: ConfigStore, private val client: Api
             runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
             val response = client.api.getChargingPlan(VehicleRequest(vin))
             requireSelectedVehicle(vin)
-            response.data ?: if (response.success == true || response.code == "000000") {
-                ChargingPlanV1()
-            } else {
-                error(response.msg ?: response.message ?: "Charge schedule read failed (code=${response.code})")
-            }
+            response.requireVehicleAcceptance("Charge schedule read failed")
+            // Cars with no saved window can return an empty plan object. An absent payload
+            // provides no basis for overwriting the stored window or conditioning flags.
+            requireNotNull(response.data) { "The car hasn’t reported its charging schedule." }
         }
     }
 
@@ -1157,7 +1178,7 @@ class ScheduleRepository(private val store: ConfigStore, private val client: Api
         startTime: String,
         endTime: String,
         keepCharging: Boolean,
-        previous: ChargingPlanV1?,
+        previous: ChargingPlanV1,
     ): CallResult<ChargePlanConfirmation> = withContext(Dispatchers.IO) {
         guarded {
             requireSelectedVehicle(vin)
@@ -1212,6 +1233,7 @@ class ScheduleRepository(private val store: ConfigStore, private val client: Api
 
     private suspend fun readDepartures(vehicle: VehicleRequest, requireList: Boolean = false): List<BookingTravelSetting> {
         val response = client.api.getTravelPlans(vehicle)
+        response.requireVehicleAcceptance("Departure schedule list unavailable")
         require(response.success == true || response.code == "000000" || (response.code == null && response.data != null)) {
             response.msg ?: response.message ?: "Departure schedule list unavailable"
         }
@@ -1247,7 +1269,7 @@ class ScheduleRepository(private val store: ConfigStore, private val client: Api
                     val vehicle = VehicleRequest(vin)
                     val pending = pendingDepartureSlots.getOrPut(vin) { mutableSetOf() }
                     val target = if (command == CMD_CREATE) {
-                        val slot = nextDepartureSlot(readDepartures(vehicle), pending)
+                        val slot = nextDepartureSlot(readDepartures(vehicle, requireList = true), pending)
                             ?: error("All five departure schedule slots are in use or pending")
                         // A queued create may be absent from read-back. Reserve its slot before the POST
                         // so a lost response cannot cause the next create to reuse it in this session.

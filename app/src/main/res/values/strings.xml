@@ -544,7 +544,7 @@
     <string name="vehicle_fridge_timer_minutes">%1$d min</string>
     <string name="vehicle_fridge_cooling">Cooling</string>
     <string name="vehicle_fridge_heating">Heating</string>
-    <string name="vehicle_fridge_set_temp">Set the temperature (%1$d to %2$d °C)</string>
+    <string name="vehicle_fridge_set_temp">Set the temperature (%1$s to %2$s %3$s)</string>
     <string name="vehicle_const_temp">Const. temp</string>
     <string name="vehicle_defrost">Defrost</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->
@@ -953,7 +953,7 @@
     <string name="sched_new_departure">New departure</string>
     <string name="sched_edit_departure">Edit departure</string>
     <string name="sched_departure_updated">Departure updated</string>
-    <string name="sched_target_temp">Target temperature · %1$.1f °C</string>
+    <string name="sched_target_temp">Target temperature · %1$s</string>
     <string name="sched_seat_ventilation">Seat ventilation</string>
     <string name="sched_seat_heating">Seat heating</string>
     <string name="sched_summer_trip">Summer trip</string>
@@ -1201,4 +1201,8 @@
     <string name="location_phone_off">Location is turned off on this phone.</string>
     <string name="location_service_failure">The location service could not refresh. Try again.</string>
     <string name="location_services_off">Connected services are turned off in the car.</string>
+    <string name="sched_charge_unavailable">Charging schedule unavailable.</string>
+    <string name="settings_invites_failed">Couldn’t check invitations. %1$s</string>
+    <string name="nav_invite_sync_pending">Invitation accepted. The shared car hasn’t appeared in your garage yet.</string>
+    <string name="watch_update_for_controls">Update the watch app to use vehicle controls.</string>
 </resources>

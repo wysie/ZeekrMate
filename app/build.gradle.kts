@@ -20,9 +20,10 @@ android {
     defaultConfig {
         applicationId = "io.github.zeekrmate"
         minSdk = 26
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 34
-        versionCode = 66
-        versionName = "0.4.19"
+        versionCode = 68
+        versionName = "0.4.20"
         // App-global secrets are baked in :core (SecretsConfig + BuildConfig live there).
     }
 
@@ -90,6 +91,11 @@ dependencies {
     // latest 1.8+ BOM your Studio/AndroidX offers if this one lags.
     val composeBom = platform("androidx.compose:compose-bom:2025.06.01")
     implementation(composeBom)
+    androidTestImplementation(composeBom)
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-compose:1.9.2")

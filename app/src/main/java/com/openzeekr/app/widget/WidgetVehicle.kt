@@ -76,7 +76,8 @@ internal data class WidgetReport(
     val charging: Boolean,
     val trunk: TrunkReading,
     val chargePortOpen: Boolean?,
-    val updatedAt: Long,
+    val reportedAt: Long?,
+    val checkedAt: Long?,
     val position: VehicleMapPosition?,
     val positionAt: Long?,
     val locationIssue: com.openzeekr.app.net.model.VehicleLocationIssue?,
@@ -84,6 +85,8 @@ internal data class WidgetReport(
     val addressKey: String?,
     val address: String?,
 )
+
+internal enum class WidgetRefreshResult { UPDATED, RETRYABLE, UNAVAILABLE }
 
 internal object WidgetVehicle {
     private const val PREFS = "zeekrmate_widget_vehicle"
@@ -114,7 +117,8 @@ internal object WidgetVehicle {
 
     fun report(context: Context, selection: WidgetSelection): WidgetReport? =
         read(context, selection, "report")?.let { value ->
-            val reportAt = value.optLong("updatedAt")
+            // Legacy updatedAt could come from either clock. Keep its readings until the next check.
+            val checkedAt = (value.opt("checkedAt") as? Number)?.toLong()
             WidgetReport(
                 battery = (value.opt("battery") as? Number)?.toInt(),
                 rangeKm = (value.opt("rangeKm") as? Number)?.toDouble(),
@@ -123,10 +127,10 @@ internal object WidgetVehicle {
                 charging = value.optBoolean("charging"),
                 trunk = TrunkReading(value.opt("trunkOpen") as? Boolean, value.opt("trunkLocked") as? Boolean),
                 chargePortOpen = value.opt("chargePortOpen") as? Boolean,
-                updatedAt = reportAt,
+                reportedAt = (value.opt("reportedAt") as? Number)?.toLong(),
+                checkedAt = checkedAt,
                 position = value.mapPosition(),
-                positionAt = (value.opt("positionAt") as? Number)?.toLong()
-                    ?: reportAt.takeIf { it > 0 && !value.optBoolean("lastKnownPosition") },
+                positionAt = (value.opt("positionAt") as? Number)?.toLong()?.takeIf { checkedAt != null },
                 locationIssue = com.openzeekr.app.net.model.VehicleLocationIssue.entries.firstOrNull { it.name == value.optString("locationIssue") },
                 moving = value.optBoolean("moving"),
                 addressKey = value.optString("addressKey").takeIf(String::isNotEmpty),
@@ -206,7 +210,6 @@ internal object WidgetVehicle {
             if (issue.suppressCachedPosition || !includePosition) {
                 for (key in listOf("latitude", "longitude", "address", "addressKey", "positionAt")) entry.remove(key)
             } else if (entry.has("latitude")) {
-                if (!entry.optBoolean("lastKnownPosition") && !entry.has("positionAt")) entry.put("positionAt", entry.optLong("updatedAt"))
                 entry.put("lastKnownPosition", true)
             }
             write(context, selection, "report", entry.put("locationIssue", issue.name))
@@ -214,9 +217,10 @@ internal object WidgetVehicle {
         }
         val status = s.status ?: return
         val checkedAt = s.checkedAt ?: return
-        val reportedAt = status.updateTime?.takeIf { it in 1_000_000_000_000L..checkedAt + 60_000 } ?: checkedAt
+        val reportedAt = status.updateTime?.takeIf { it in 1_000_000_000_000L..checkedAt + 60_000 }
         val last = report(context, selection)
-        if (last != null && reportedAt < last.updatedAt) return
+        if (reportedAt != null && last?.reportedAt != null && reportedAt < last.reportedAt) return
+        if (reportedAt == null && last?.checkedAt != null && checkedAt < last.checkedAt) return
         val basic = status.basicVehicleStatus
         val position = if (includePosition && restriction == null) VehicleMapPosition.fromReport(basic?.position, last?.position) else null
         val addressKey = position?.let { carAddressKey(it.coordinates, Locale.getDefault()) }
@@ -240,7 +244,8 @@ internal object WidgetVehicle {
                 .put("lastKnownPosition", position?.lastKnown).put("approximatePosition", position?.approximate)
                 .put("addressKey", addressKey.takeIf { address != null }).put("address", address)
                 .put("latitude", position?.coordinates?.first).put("longitude", position?.coordinates?.second)
-                .put("moving", (basic?.speed ?: 0) > 0).put("updatedAt", reportedAt),
+                .put("moving", (basic?.speed ?: 0) > 0)
+                .put("reportedAt", reportedAt).put("checkedAt", checkedAt),
         )
     }
 
@@ -299,28 +304,40 @@ internal object WidgetVehicle {
         .getAppWidgetIds(ComponentName(context, QuickActionWidgetReceiver::class.java)).isNotEmpty()
 
     fun enqueue(context: Context, delayMs: Long = 0L, forSelection: WidgetSelection? = null) {
+        val selection = forSelection ?: run {
+            val deps = (context.applicationContext as? DepsHolder)?.deps ?: return
+            WidgetSelection.from(deps.config.current()) ?: return
+        }
         val request = OneTimeWorkRequestBuilder<WidgetRefreshWorker>()
-            .setInputData(androidx.work.workDataOf("selection" to forSelection?.key))
+            .setInputData(androidx.work.workDataOf("selection" to selection.key))
             .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(if (forSelection == null) WORK else "$WORK-push-${forSelection.key}", ExistingWorkPolicy.KEEP, request)
+        WorkManager.getInstance(context).enqueueUniqueWork("$WORK-${selection.key}", ExistingWorkPolicy.KEEP, request)
     }
 
-    suspend fun refresh(context: Context, deps: Deps, timeout: Long = 8_000L): Boolean {
-        val selection = WidgetSelection.from(deps.config.current()) ?: return false
+    suspend fun refresh(context: Context, deps: Deps, selection: WidgetSelection, timeout: Long = 8_000L): WidgetRefreshResult {
+        if (WidgetSelection.from(deps.config.current()) != selection) return WidgetRefreshResult.UNAVAILABLE
         deps.capabilities.ensureLoaded()
-        var read = false
+        var outcome = WidgetRefreshResult.RETRYABLE
         withTimeoutOrNull(timeout) {
             sync.withLock {
+                if (WidgetSelection.from(deps.config.current()) != selection) {
+                    outcome = WidgetRefreshResult.UNAVAILABLE
+                    return@withLock
+                }
                 coroutineScope {
                     launch {
-                        deps.vehicleState.refresh(selection.vin)
+                        val result = deps.vehicleState.refresh(selection.vin)
                         if (WidgetSelection.from(deps.config.current()) == selection) {
                             val snapshot = deps.vehicleState.snapshot.value
                             record(context, selection, snapshot)
-                            read = snapshot?.vin == selection.vin && snapshot.status != null && snapshot.error == null
-                            if (read) resolveWidgetAddress(context, deps, selection)
+                            outcome = when (result) {
+                                is CallResult.Ok -> WidgetRefreshResult.UPDATED
+                                is CallResult.Err -> if (result.transient) WidgetRefreshResult.RETRYABLE else WidgetRefreshResult.UNAVAILABLE
+                                null -> WidgetRefreshResult.UNAVAILABLE
+                            }
+                            if (outcome == WidgetRefreshResult.UPDATED) resolveWidgetAddress(context, deps, selection)
                         }
                     }
                     val wantsFridge = deps.config.current().vehicleShortcuts[selection.vin]
@@ -348,7 +365,7 @@ internal object WidgetVehicle {
                 }
             }
         }
-        return read
+        return outcome
     }
 
     /** Resolve the address on refresh even if the launcher has suspended the widget composition. */
@@ -367,12 +384,19 @@ internal object WidgetVehicle {
 class WidgetRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val deps = (applicationContext as? DepsHolder)?.deps ?: return Result.success()
-        val expected = inputData.getString("selection")
-        if (expected != null && WidgetSelection.from(deps.config.current())?.key != expected) return Result.success()
-        if (WidgetVehicle.placed(applicationContext)) {
-            WidgetVehicle.refresh(applicationContext, deps)
-            QuickActionWidget.refreshAll(applicationContext)
+        val selection = WidgetSelection.from(deps.config.current()) ?: return Result.success()
+        if (inputData.getString("selection") != selection.key || !WidgetVehicle.placed(applicationContext)) return Result.success()
+        val result = WidgetVehicle.refresh(applicationContext, deps, selection)
+        if (WidgetSelection.from(deps.config.current()) != selection || !WidgetVehicle.placed(applicationContext)) return Result.success()
+        QuickActionWidget.refreshAll(applicationContext)
+        return when (result) {
+            WidgetRefreshResult.UPDATED -> Result.success()
+            WidgetRefreshResult.UNAVAILABLE -> Result.failure()
+            WidgetRefreshResult.RETRYABLE -> if (runAttemptCount < MAX_RETRIES) Result.retry() else Result.failure()
         }
-        return Result.success()
+    }
+
+    private companion object {
+        const val MAX_RETRIES = 2
     }
 }

@@ -70,6 +70,7 @@ import java.time.LocalTime
 
 internal class StudioScheduleState(
     val chargeLoading: Boolean,
+    val chargeAvailable: Boolean,
     val chargeEnabled: Boolean,
     /** "HH:mm". */
     val chargeStart: String,
@@ -90,6 +91,7 @@ internal class StudioScheduleActions(
     val onChargeEnabled: (Boolean) -> Unit,
     val onKeepCharging: (Boolean) -> Unit,
     val onSaveCharge: () -> Unit,
+    val onRetryCharge: () -> Unit,
     val onToggleDeparture: (BookingTravelSetting, Boolean) -> Unit,
     val onDeleteDeparture: (BookingTravelSetting) -> Unit,
     val onAddDeparture: () -> Unit,
@@ -133,13 +135,15 @@ internal fun StudioSchedule(
                 stringResource(R.string.sched_charging_header),
                 if (editingCharge) stringResource(R.string.sched_charge_desc) else null,
             ) {
-                if (!s.chargeLoading) StudioPill(
+                if (!s.chargeLoading && s.chargeAvailable) StudioPill(
                     stringResource(if (s.chargeEnabled) R.string.vehicle_state_on else R.string.sec_off),
                     if (s.chargeEnabled) Brand.good else Brand.muted,
                 )
             }
             if (s.chargeLoading) {
                 StudioLoadingRow()
+            } else if (!s.chargeAvailable) {
+                ChargePlanRetry(a.onRetryCharge)
             } else {
                 ChargingTimeline(s.chargeStart, s.chargeEnd, s.chargeEnabled)
                 if (editingCharge) {

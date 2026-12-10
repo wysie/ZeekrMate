@@ -220,7 +220,7 @@ internal fun StudioWindowsSheet(
 
 @Composable
 internal fun ColumnScope.StudioFridgeBody(
-    on: Boolean?, constTemp: Boolean,
+    on: Boolean?, refreshPower: Boolean, constTemp: Boolean,
     displayTemperature: String, temperatureLabel: String,
     targetLabel: String, rangeLabel: String, modePicker: @Composable () -> Unit,
     showThermostat: Boolean, canDecrease: Boolean, canIncrease: Boolean,
@@ -236,7 +236,11 @@ internal fun ColumnScope.StudioFridgeBody(
                 Text(displayTemperature, fontFamily = Brand.display, fontSize = 56.sp, lineHeight = 60.sp,
                     fontWeight = FontWeight.Bold, letterSpacing = (-1.5).sp, color = Brand.text, maxLines = 1, softWrap = false)
             }
-            StudioPowerButton(on == true, stringResource(if (on == true) R.string.vehicle_climate_stop else R.string.vehicle_climate_start), onPower)
+            StudioPowerButton(on == true, stringResource(when {
+                refreshPower -> R.string.nav_retry_rename
+                on == true -> R.string.vehicle_climate_stop
+                else -> R.string.vehicle_climate_start
+            }), onPower)
         }
     }
     StudioCard {

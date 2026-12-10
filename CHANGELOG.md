@@ -3,6 +3,27 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.20 · 2026-12-10
+
+### Climate, charging and schedules
+
+- Rapid cool and Rapid heat start the A/C even when the target temperature is already selected. Tapping Stop cancels a pending temperature change.
+- If the 009 fridge reports its temperature without its power state, the phone and widget show Unknown. The fridge screen lets you refresh before toggling power.
+- A failed charging-schedule read offers Retry. Creating a departure waits for the car to confirm which slots are available.
+- Cabin, fridge and scheduled temperatures follow your display-unit preference. A/C remembers the target for each account and car.
+
+### Vehicle status, sharing and updates
+
+- Widget refreshes retry temporary failures and keep the vehicle report time separate from the phone’s last check. A configured Sentry shortcut stays visible when its reading is unknown.
+- Settings changes survive a simultaneous account refresh. Invitation checks show errors, accepted cars are confirmed against the garage, and an expired final share clears the selected car.
+- Journey exports flag a partial CSV if a later page fails. An already-downloaded update can be installed after its download history expires. The app checks the file and signer again and clears superseded downloads.
+- Leaving a held remote-parking control in developer mode releases it in both layouts.
+
+### Wear OS
+
+- Watch controls use the car and account shown when tapped. A late reply belongs to its original action. Opening the watch refreshes stale readings, and climate follows the phone’s temperature unit.
+- Update both the phone and watch apps to use the new watch controls.
+
 ## ZeekrMate 0.4.19 · 2026-12-10
 
 - A confirmed lock from another control now allows a subsequent return to unlock the car. A confirmed parked location inside an exclusion zone pauses automatic proximity actions. Outside the zone or with location unknown, the configured approach and walk-away rules apply.

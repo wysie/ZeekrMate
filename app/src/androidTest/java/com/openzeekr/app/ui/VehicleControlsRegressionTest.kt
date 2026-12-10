@@ -1,0 +1,74 @@
+package com.openzeekr.app.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
+import com.openzeekr.app.net.model.ClimateCapabilities
+import com.openzeekr.app.net.model.ClimateStatusVo
+import com.openzeekr.app.ui.theme.OpenZeekrTheme
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+
+class VehicleControlsRegressionTest {
+    @get:Rule val compose = createComposeRule()
+    private val commands = mutableListOf<Map<String, String?>>()
+
+    private fun showClimate(on: Boolean, target: Double) {
+        compose.setContent {
+            OpenZeekrTheme("studio_dark") {
+                ClimateSheet(climate = ClimateStatusVo(preClimateActive = on, crSetTemp = target.toString()),
+                    tempUnit = "c", initialTemp = target, capabilities = ClimateCapabilities(), rightHandDrive = true,
+                    onTempChange = {}, onCmd = { _, parameters -> commands.add(parameters.associate { it.key to it.value }) },
+                    onDismiss = {})
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    @Test fun stopCancelsDelayedStart() {
+        showClimate(true, 22.0)
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithContentDescription("Raise the temperature").performClick()
+        compose.onNodeWithText("Stop").performClick()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.runOnIdle { assertEquals(listOf("false"), commands.map { it["AC"] }) }
+    }
+
+    @Test fun rapidCoolStartsAtExistingTarget() = verifyPreset("Rapid cool", 16.0)
+    @Test fun rapidHeatStartsAtExistingTarget() = verifyPreset("Rapid heat", 28.0)
+
+    private fun verifyPreset(label: String, target: Double) {
+        showClimate(false, target)
+        compose.onNodeWithText(label).performClick()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.runOnIdle {
+            assertEquals("true", commands.single()["AC"])
+            assertEquals(target.toString(), commands.single()["AC.temp"])
+        }
+    }
+
+    @Test fun disposingParkingPadReleasesFakeControllerExactlyOnce() {
+        val visible = mutableStateOf(true)
+        val events = mutableListOf<String>()
+        compose.setContent {
+            if (visible.value) Box(Modifier.size(96.dp).testTag("hold")
+                .parkingHold(onHold = { events.add("start") }, onRelease = { events.add("stop") }))
+        }
+        compose.onNodeWithTag("hold").performTouchInput { down(center) }
+        compose.runOnIdle {
+            assertEquals(listOf("start"), events)
+            visible.value = false
+        }
+        compose.runOnIdle { assertEquals(listOf("start", "stop"), events) }
+    }
+}

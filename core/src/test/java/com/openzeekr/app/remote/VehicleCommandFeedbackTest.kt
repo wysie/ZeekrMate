@@ -6,12 +6,25 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import okhttp3.ResponseBody.Companion.toResponseBody
+import retrofit2.HttpException
+import retrofit2.Response
 import org.junit.Test
 import org.junit.Assert.assertNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 
 class VehicleCommandFeedbackTest {
+    @Test fun transientReadsCanRetryWithoutRetryingRefusals() {
+        fun http(code: Int) = HttpException(Response.error<Unit>(code, "".toResponseBody()))
+        for (code in listOf(408, 429, 502, 503, 504)) assertTrue(http(code).isTransientNetworkFailure())
+        for (code in listOf(400, 401, 403, 404)) assertFalse(http(code).isTransientNetworkFailure())
+        assertTrue(java.net.SocketTimeoutException().isTransientNetworkFailure())
+        assertTrue(java.net.UnknownHostException().isTransientNetworkFailure())
+        assertFalse(IllegalStateException("Vehicle rejected request").isTransientNetworkFailure())
+        assertFalse(javax.net.ssl.SSLHandshakeException("Untrusted certificate").isTransientNetworkFailure())
+    }
+
     @Test fun sharingAndOtaRequireAnExplicitAcceptance() {
         BaseResponse<Unit>(code = "000000").requireAcknowledgement("Unconfirmed")
         BaseResponse<Unit>(success = true).requireAcknowledgement("Unconfirmed")

@@ -34,6 +34,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
@@ -41,7 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import com.openzeekr.app.R
 import androidx.compose.ui.text.font.FontWeight
@@ -279,11 +280,55 @@ private fun Chip(label: String, onClick: () -> Unit) {
     ) { Text(label, color = Brand.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold) }
 }
 
+/** A press can end via finger-up, lifecycle pause or disposal. Deliver its release exactly once. */
+internal class ParkingHold {
+    private var release: (() -> Unit)? = null
+
+    fun begin(onHold: () -> Unit, onRelease: () -> Unit) {
+        end()
+        release = onRelease
+        onHold()
+    }
+
+    fun end() {
+        val finish = release
+        release = null
+        finish?.invoke()
+    }
+}
+
+@Composable
+internal fun Modifier.parkingHold(onHold: () -> Unit, onRelease: () -> Unit): Modifier {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val press = remember(lifecycle) { ParkingHold() }
+    val start by rememberUpdatedState(onHold)
+    val finish by rememberUpdatedState(onRelease)
+    DisposableEffect(lifecycle, press) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) press.end()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer); press.end() }
+    }
+    return pointerInput(press) {
+        detectTapGestures(onPress = {
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                try {
+                    press.begin(start, finish)
+                    tryAwaitRelease()
+                } finally {
+                    press.end()
+                }
+            }
+        })
+    }
+}
+
 @Composable
 private fun HoldPad(label: String, icon: ImageVector, modifier: Modifier, onHold: () -> Unit, onRelease: () -> Unit) {
     Column(
         modifier.height(100.dp).clip(RoundedCornerShape(16.dp)).background(Brand.accent.copy(alpha = 0.14f))
-            .pointerInput(Unit) { detectTapGestures(onPress = { onHold(); tryAwaitRelease(); onRelease() }) },
+            .parkingHold(onHold, onRelease),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
         Box(Modifier.size(40.dp).clip(CircleShape).background(Brand.accent.copy(alpha = 0.22f)), contentAlignment = Alignment.Center) {

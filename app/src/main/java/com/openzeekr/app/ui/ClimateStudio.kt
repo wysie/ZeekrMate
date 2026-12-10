@@ -27,7 +27,9 @@ import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -58,7 +60,7 @@ import com.openzeekr.app.ui.theme.Brand
 internal class StudioSeat(val label: String, val control: SeatControl, val showHeat: Boolean, val showCool: Boolean)
 
 internal class StudioClimateState(
-    /** Cabin and outside temperature in whole degrees, ready to show, or null when the car reports none. */
+    /** Cabin and outside temperatures in the selected display unit, or null when the car reports none. */
     val cabinTemp: String?,
     val outsideTemp: String?,
     val acOn: Boolean,
@@ -106,8 +108,10 @@ internal fun StudioClimate(s: StudioClimateState, a: StudioClimateActions) {
         ) {
             Column(Modifier.weight(1f)) {
                 Text(stringResource(R.string.vehicle_cabin), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.muted)
-                Text(s.cabinTemp ?: dash, fontFamily = Brand.display, fontSize = 62.sp, lineHeight = 66.sp, fontWeight = FontWeight.Bold,
-                    letterSpacing = (-1.5).sp, color = Brand.text, maxLines = 1)
+                ProvideTextStyle(TextStyle(fontFamily = Brand.display, letterSpacing = (-1.5).sp)) {
+                    AutoSizeText(s.cabinTemp ?: dash, color = Brand.text, maxFontSize = 62.sp, minFontSize = 22.sp,
+                        fontWeight = FontWeight.Bold, textAlign = TextAlign.Start)
+                }
                 if (s.outsideTemp != null) Text(stringResource(R.string.vehicle_outside_fmt, s.outsideTemp), fontSize = 13.sp, color = Brand.muted)
             }
             StudioPowerButton(s.acOn, stringResource(if (s.acOn) R.string.vehicle_climate_stop else R.string.vehicle_climate_start), a.onPower)

@@ -43,11 +43,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.openzeekr.app.config.Units
 import com.openzeekr.app.Deps
 import com.openzeekr.app.R
 import com.openzeekr.app.net.model.BookingTravelSetting
@@ -88,11 +90,11 @@ private const val MAX_DEPARTURES = 5
 @Composable
 fun ScheduleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = Modifier) {
     val config by deps.config.config.collectAsState()
-    key(config.vin) { VehicleSchedule(deps, config.vin, snackbar, modifier) }
+    key(config.vin) { VehicleSchedule(deps, config.vin, config.tempUnit, snackbar, modifier) }
 }
 
 @Composable
-private fun VehicleSchedule(deps: Deps, vin: String, snackbar: (String) -> Unit, modifier: Modifier) {
+private fun VehicleSchedule(deps: Deps, vin: String, tempUnit: String, snackbar: (String) -> Unit, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val snapshot by deps.capabilities.state.collectAsState()
@@ -206,13 +208,14 @@ private fun VehicleSchedule(deps: Deps, vin: String, snackbar: (String) -> Unit,
     }
 
     fun saveCharge() {
+        val previous = confirmedChargePlan ?: return
         if (chargeSaving || chargeLoading || deps.config.current().vin != vin) return
         chargeSaving = true
         val pending = pendingChargePlan
         scope.launch {
             val result = try {
                 if (pending == null) {
-                    deps.schedule.setChargePlan(vin, chargeEnabled, chargeStart, chargeEnd, keepCharging, confirmedChargePlan)
+                    deps.schedule.setChargePlan(vin, chargeEnabled, chargeStart, chargeEnd, keepCharging, previous)
                 } else {
                     deps.schedule.checkChargePlan(vin, pending)
                 }
@@ -294,7 +297,7 @@ private fun VehicleSchedule(deps: Deps, vin: String, snackbar: (String) -> Unit,
         // The Studio look: same state, same commands, same dialog; only the layout is different.
         StudioSchedule(
             StudioScheduleState(
-                chargeLoading = chargeLoading, chargeEnabled = chargeEnabled, chargeStart = chargeStart, chargeEnd = chargeEnd,
+                chargeLoading = chargeLoading, chargeAvailable = confirmedChargePlan != null, chargeEnabled = chargeEnabled, chargeStart = chargeStart, chargeEnd = chargeEnd,
                 keepCharging = keepCharging, chargeSaving = chargeSaving, chargePending = pendingChargePlan != null,
                 departuresLoading = depLoading, departuresSaving = depSaving,
                 departureLimitReached = departureLimitReached, departures = departures,
@@ -305,6 +308,7 @@ private fun VehicleSchedule(deps: Deps, vin: String, snackbar: (String) -> Unit,
                 onPickEnd = { pickTime(ctx, chargeEnd, withSeconds = false) { time -> editCharge { chargeEnd = time } } },
                 onChargeEnabled = { enabled -> editCharge { chargeEnabled = enabled } },
                 onKeepCharging = { keep -> editCharge { keepCharging = keep } },
+                onRetryCharge = { scope.launch { reloadCharge() } },
                 onSaveCharge = { saveCharge() },
                 onToggleDeparture = { d, on -> toggleDeparture(d, on) },
                 onDeleteDeparture = { pendingDeletion = it },
@@ -326,6 +330,8 @@ private fun VehicleSchedule(deps: Deps, vin: String, snackbar: (String) -> Unit,
             )
             if (chargeLoading) {
                 LoadingRow()
+            } else if (confirmedChargePlan == null) {
+                ChargePlanRetry { scope.launch { reloadCharge() } }
             } else {
                 // The single window: start → end + an on/off switch.
                 Row(
@@ -426,6 +432,7 @@ private fun VehicleSchedule(deps: Deps, vin: String, snackbar: (String) -> Unit,
     if (showDepartureEditor && equipment.supported) {
         DepartureEditor(
             ctx = ctx,
+            tempUnit = tempUnit,
             existing = editingDeparture,
             preset = departurePreset,
             equipment = equipment,
@@ -554,6 +561,7 @@ private fun DepartureRow(
 @Composable
 private fun DepartureEditor(
     ctx: Context,
+    tempUnit: String,
     existing: BookingTravelSetting?,
     preset: DeparturePreset,
     equipment: DepartureCapabilities,
@@ -640,7 +648,8 @@ private fun DepartureEditor(
                 comfort = comfort.copy(climateEnabled = it)
             }
             if (comfort.climateEnabled) {
-                Text(stringResource(R.string.sched_target_temp, comfort.temperature), fontSize = 13.sp)
+                val target = Units.temp(comfort.temperature.toDouble(), tempUnit, LocalConfiguration.current.locales[0])
+                Text(stringResource(R.string.sched_target_temp, target), fontSize = 13.sp)
                 Slider(
                     value = comfort.temperature, onValueChange = { comfort = comfort.copy(temperature = it) },
                     valueRange = MIN_DEPARTURE_TEMPERATURE..MAX_DEPARTURE_TEMPERATURE, steps = 23,
@@ -845,6 +854,12 @@ internal fun chargingScheduleAction(busy: Boolean, pending: Boolean): Int = when
     busy -> R.string.sched_charge_confirming
     pending -> R.string.sched_charge_check_again
     else -> R.string.sched_save
+}
+
+@Composable
+internal fun ChargePlanRetry(onRetry: () -> Unit) {
+    Text(stringResource(R.string.sched_charge_unavailable), color = Brand.muted)
+    TextButton(onClick = onRetry) { Text(stringResource(R.string.nav_retry_rename)) }
 }
 
 @Composable

@@ -170,12 +170,12 @@ fun SettingsScreen(
     fun checkSharedCars() {
         say(SettingsStatusArea.Account, ctx.getString(R.string.settings_checking_shared_cars))
         scope.launch {
-            deps.refreshInvites()
-            val n = deps.pendingInvites.value.size
-            say(SettingsStatusArea.Account, when {
-                n > 0 -> ctx.getString(R.string.settings_found_invites, n)
-                else -> ctx.getString(R.string.settings_no_invites)
-            })
+            val message = when (val result = deps.refreshInvites()) {
+                is CallResult.Err -> ctx.getString(R.string.settings_invites_failed, result.message)
+                is CallResult.Ok -> if (result.value.isEmpty()) ctx.getString(R.string.settings_no_invites)
+                    else ctx.getString(R.string.settings_found_invites, result.value.size)
+            }
+            say(SettingsStatusArea.Account, message)
         }
     }
 
@@ -231,14 +231,14 @@ fun SettingsScreen(
         // LIVE config, so the region and gateway hosts (written live by the Region picker /
         // host overrides since this screen opened) are preserved rather than reverted by the
         // stale snapshot (issue #77).
-        store.replace(store.current().copy(
+        store.updateChecked { live -> live.copy(
             email = cfg.email.trim(), password = cfg.password,
             hmacAccessKey = cfg.hmacAccessKey, hmacSecretKey = cfg.hmacSecretKey,
             passwordPublicKey = cfg.passwordPublicKey, prodSecret = cfg.prodSecret,
             vinKey = cfg.vinKey, vinIv = cfg.vinIv, xchangerSignSecret = cfg.xchangerSignSecret,
             overseasAccessKey = cfg.overseasAccessKey, overseasSecretKey = cfg.overseasSecretKey,
             vin = cfg.vin,
-        ))
+        ) }
             .onSuccess { cfg = store.current(); deps.onEndpointChanged(); say(SettingsStatusArea.Secrets, ctx.getString(R.string.settings_saved)) }
             .onFailure { say(SettingsStatusArea.Secrets, ctx.getString(R.string.settings_save_failed, it.message)) }
     }

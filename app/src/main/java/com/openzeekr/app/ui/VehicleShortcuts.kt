@@ -6,6 +6,7 @@ import com.openzeekr.app.R
 import com.openzeekr.app.config.SecretsConfig
 import com.openzeekr.app.net.model.FridgeProtocol
 import com.openzeekr.app.net.model.TrunkStatus
+import com.openzeekr.app.net.model.SecurityControl
 import com.openzeekr.app.net.model.ServiceParameter
 import java.util.Locale
 import com.openzeekr.app.remote.CallResult
@@ -97,25 +98,58 @@ internal fun vehicleControls(ctx: Context, selection: WidgetSelection, report: W
                 text(when (fridge) { true -> R.string.sec_off; false -> R.string.vehicle_state_on; null -> R.string.vehicle_fridge }),
                 fridge, opensSheet = fridge == null, tone = if (fridge == true) ControlTone.ACTIVE else ControlTone.IDLE))
         }
-        if (sentry != null && WidgetVehicle.sentryControl(ctx, selection) == true) add(QuickControl(VehicleShortcut.SENTRY,
-            if (sentry) R.drawable.ic_widget_sentry else R.drawable.ic_widget_sentry_off,
-            text(if (sentry) R.string.widget_sentry_on_short else R.string.widget_sentry_off_short),
-            text(if (sentry) R.string.widget_stop_sentry else R.string.widget_start_sentry), sentry,
-            command = if (sentry) Command.SENTINEL_OFF else Command.SENTINEL_ON,
-            tone = if (sentry) ControlTone.ACTIVE else ControlTone.IDLE))
+        if (WidgetVehicle.sentryControl(ctx, selection) == true) {
+            val icon = when (sentry) {
+                true -> R.drawable.ic_widget_sentry
+                false -> R.drawable.ic_widget_sentry_off
+                null -> R.drawable.ic_widget_sentry_unknown
+            }
+            val state = when (sentry) {
+                true -> text(R.string.widget_sentry_on_short)
+                false -> text(R.string.widget_sentry_off_short)
+                null -> text(R.string.widget_sentry_short) + " · " + text(R.string.vehicle_status_unknown)
+            }
+            add(QuickControl(VehicleShortcut.SENTRY, icon, state,
+                text(when (sentry) {
+                    true -> R.string.widget_stop_sentry
+                    false -> R.string.widget_start_sentry
+                    null -> R.string.ctrl_refresh
+                }), sentry,
+                command = when (sentry) { true -> Command.SENTINEL_OFF; false -> Command.SENTINEL_ON; null -> null },
+                tone = if (sentry == true) ControlTone.ACTIVE else ControlTone.IDLE))
+        }
         if (WidgetVehicle.findCarModes(ctx, selection).isNotEmpty()) add(QuickControl(VehicleShortcut.FIND, R.drawable.ic_widget_flash, text(R.string.design_find_car), text(R.string.design_find_car)))
     }
 }
 
+/** An unknown Sentry shortcut reads the car. A separate tap can change its confirmed state. */
+internal suspend fun refreshShortcutSentry(ctx: Context, deps: Deps, selection: WidgetSelection): CallResult<Int> {
+    fun selected() = WidgetSelection.from(deps.config.current()) == selection
+    if (!selected()) return CallResult.Err(ctx.getString(R.string.sec_refresh_sentry))
+    val result = deps.control.controlState(selection.vin)
+    if (!selected()) return CallResult.Err(ctx.getString(R.string.sec_refresh_sentry))
+    return when (result) {
+        is CallResult.Err -> result
+        is CallResult.Ok -> {
+            WidgetVehicle.rememberControlState(ctx, selection, result.value)
+            when (SecurityControl.SENTRY.reportedState(result.value)) {
+                true -> CallResult.Ok(R.string.widget_sentry_on_short)
+                false -> CallResult.Ok(R.string.widget_sentry_off_short)
+                null -> CallResult.Err(ctx.getString(R.string.sec_refresh_sentry))
+            }
+        }
+    }
+}
+
 internal suspend fun runShortcutCommand(
-    ctx: Context, deps: Deps, selection: WidgetSelection, command: Command, targetTemp: Double = readTargetTemp(ctx),
+    ctx: Context, deps: Deps, selection: WidgetSelection, command: Command, targetTemp: Double = readTargetTemp(ctx, selection),
 ): CallResult<Int> {
     if (command == Command.SENTINEL_ON || command == Command.SENTINEL_OFF) {
         val expected = command == Command.SENTINEL_OFF
-        if (WidgetVehicle.sentryControl(ctx, selection) != true || WidgetVehicle.sentry(ctx, selection) != expected) {
-            WidgetVehicle.enqueue(ctx)
+        if (WidgetVehicle.sentryControl(ctx, selection) != true) {
             return CallResult.Err(ctx.getString(R.string.sec_refresh_sentry))
         }
+        if (WidgetVehicle.sentry(ctx, selection) != expected) return refreshShortcutSentry(ctx, deps, selection)
     }
     val params = if (command == Command.AC_ON) {
         listOf(ServiceParameter("AC.temp", String.format(Locale.US, "%.1f", targetTemp)))
@@ -140,7 +174,7 @@ internal suspend fun setShortcutFridge(ctx: Context, deps: Deps, selection: Widg
     val status = if (protocol == FridgeProtocol.ZAJ) {
         when (val read = deps.control.fridgeStatus(vin)) {
             is CallResult.Err -> return read
-            is CallResult.Ok -> read.value
+            is CallResult.Ok -> read.value.also { if (selected()) WidgetVehicle.rememberFridge(ctx, selection, it.on) }
         }
     } else null
     if (!selected()) return unavailable()
@@ -157,7 +191,7 @@ internal suspend fun setShortcutFridge(ctx: Context, deps: Deps, selection: Widg
                 if (!selected()) return unavailable()
                 // Keep the last reported power until the next vehicle refresh confirms it.
                 if (result.value is FridgeChange.AwaitingReport) {
-                    WidgetVehicle.enqueue(ctx, delayMs = 5_000)
+                    WidgetVehicle.enqueue(ctx, delayMs = 5_000, forSelection = selection)
                     return CallResult.Ok(R.string.result_unconfirmed)
                 }
             }

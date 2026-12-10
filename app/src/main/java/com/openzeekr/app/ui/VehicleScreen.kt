@@ -99,6 +99,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -157,11 +158,10 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val dash = stringResource(R.string.vehicle_dash)
-    // Remembered A/C target temperature: the car doesn't report the setpoint, so we persist the last
-    // value set in the climate sheet and use it for the home glyph (cool vs heat) + to seed the sheet.
-    var targetTemp by remember { mutableStateOf(readTargetTemp(ctx)) }
     val bleState by deps.ble.state.collectAsState()
     val cfg by deps.config.config.collectAsState()
+    val selection = WidgetSelection.from(cfg)
+    var targetTemp by remember(selection) { mutableStateOf(readTargetTemp(ctx, selection)) }
     val bleReady = bleState == DkBleManager.State.SESSION_READY && deps.vehicleControl.bleConnectedTo(cfg.vin)
     val statusReading by deps.vehicleState.snapshot.collectAsState()
     val snapshot = statusReading?.takeIf { it.vin == cfg.vin }
@@ -264,7 +264,6 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
     val trunk = safety.trunkReading()
     val trunkOpen = trunk.open == true
     val trunkStatus = stringResource(trunk.status.label)
-    val selection = WidgetSelection.from(cfg)
     val findModes = WidgetVehicle.findCarModes(ctx, selection, caps)
     val availableControls = rememberControls(selection, cfg.slideToUnlock)
     val controls = selectedControls(cfg, availableControls)
@@ -274,7 +273,7 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
     var showTrunk by remember(cfg.vin) { mutableStateOf(false) }
 
     var showCharge by remember(cfg.vin) { mutableStateOf(false) }
-    var showClimate by remember(cfg.vin) { mutableStateOf(false) }
+    var showClimate by remember(selection) { mutableStateOf(false) }
     val sheetHost = remember(cfg.vin, showCharge, showClimate) { SnackbarHostState() }
     LaunchedEffect(cfg.vin, showCharge) {
         if (showCharge) deps.vehicleState.refreshChargeLimit(cfg.vin)
@@ -305,9 +304,10 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
     var fridgeOn by remember(selection, fridgeProtocol) {
         mutableStateOf(if (fridgeProtocol == FridgeProtocol.ZAE) readFridgeOn(ctx, selection?.key) else null)
     }
-    val shortcutFridgeOn = availableControls.firstOrNull { it.id == VehicleShortcut.FRIDGE }?.active
-    LaunchedEffect(selection, shortcutFridgeOn) {
-        shortcutFridgeOn?.let { fridgeOn = it }
+    val fridgeShortcut = availableControls.firstOrNull { it.id == VehicleShortcut.FRIDGE }
+    LaunchedEffect(selection, fridgeProtocol, fridgeShortcut?.active, fridgeShortcut != null) {
+        if (fridgeProtocol == FridgeProtocol.ZAJ && fridgeShortcut != null) fridgeOn = fridgeShortcut.active
+        else fridgeShortcut?.active?.let { fridgeOn = it }
     }
     var fridgeTemp by remember(selection, fridgeProtocol) {
         mutableStateOf(if (fridgeProtocol == FridgeProtocol.ZAE) readFridgeTemp(ctx, selection?.key) else 5.0)
@@ -335,7 +335,7 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
     }
 
     fun applyReportedSettings(status: FridgeStatus) {
-        status.on?.let { fridgeOn = it }
+        fridgeOn = status.on
         selection?.let { WidgetVehicle.rememberFridge(ctx, it, status.on) }
         status.targetTemperature?.let { fridgeTemp = it }
         status.thermostat?.let { fridgeThermostat = it }
@@ -380,7 +380,7 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
                             } else if (loadSettings) {
                                 applyReportedSettings(reading)
                             } else {
-                                reading.on?.let { fridgeOn = it }
+                                fridgeOn = reading.on
                                 WidgetVehicle.rememberFridge(ctx, selection, reading.on)
                                 reading.currentTemperature?.let { fridgeCurrentTemp = it }
                             }
@@ -514,7 +514,9 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
                 shortcutBusy = control.id
                 scope.launch {
                     try {
-                        val result = if (control.id == VehicleShortcut.FRIDGE && control.active != null) {
+                        val result = if (control.id == VehicleShortcut.SENTRY && control.active == null) {
+                            refreshShortcutSentry(ctx, deps, vehicle)
+                        } else if (control.id == VehicleShortcut.FRIDGE && control.active != null) {
                             setShortcutFridge(ctx, deps, vehicle, !control.active)
                         } else {
                             val cmd = control.command ?: return@launch
@@ -585,7 +587,7 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
         AuthAlertBanner(deps)
         if (Brand.isStudio) {
             // The Studio look: same data, same commands, same sheets; only the layout is different.
-            fun deg(v: String?) = v?.toDoubleOrNull()?.let { ctx.getString(R.string.vehicle_deg, Math.round(it).toString()) }
+            val locale = LocalConfiguration.current.locales[0]
             Spacer(Modifier.height(4.dp))
             StudioHome(
                 StudioHomeState(
@@ -604,7 +606,7 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
                     pendingChargeLimit = pendingChargeLimit,
                     driving = driving, speed = heroSpeed, speedUnit = heroSpeedUnit,
                     acOn = acOn, acHeating = acHeating,
-                    cabinTemp = deg(climate?.interiorTemp),
+                    cabinTemp = Units.temp(climate?.interiorTemp, cfg.tempUnit, locale),
                     windowState = windowState,
                     trunkOpen = trunkOpen, trunkStatus = trunkStatus,
                     findCarModes = findModes, hasFrunk = caps.frunk, hasFridge = caps.fridge, fridgeOn = fridgeOn,
@@ -749,9 +751,9 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
         feedback = actionFeedback, onCmd = { c, extra -> fireVehicle(c, extra, fromSheet = true) },
         onLimitSet = ::setChargeLimit,
         onDismiss = { showCharge = false })
-    if (showClimate) ClimateSheet(climate = climate,
+    if (showClimate) ClimateSheet(climate = climate, tempUnit = cfg.tempUnit,
         initialTemp = targetTemp, capabilities = caps.climateControls, rightHandDrive = rhd,
-        onTempChange = { t -> targetTemp = t; writeTargetTemp(ctx, t) },
+        onTempChange = { t -> targetTemp = t; writeTargetTemp(ctx, selection, t) },
         feedback = actionFeedback, onCmd = { c, extra -> fireVehicle(c, extra, fromSheet = true) }, onDismiss = { showClimate = false })
     // Window/trunk actions close the sheet first, THEN fire — the snackbar host lives behind the modal
     // sheet, so a toast raised while the sheet is open isn't visible until it's dismissed.
@@ -789,6 +791,7 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
     if (showFridge && fridgeProtocol != null) FridgeSheet(
         isOn = fridgeOn,
         initialTemp = fridgeTemp,
+        tempUnit = cfg.tempUnit,
         temperatureLimits = fridgeTemperatureLimits,
         currentTemp = fridgeCurrentTemp,
         showCurrentTemp = fridgeProtocol == FridgeProtocol.ZAJ,
@@ -1278,6 +1281,7 @@ private fun StateBtn(text: String, active: Boolean, modifier: Modifier = Modifie
 internal fun ClimateSheet(
     feedback: @Composable () -> Unit = {},
     climate: ClimateStatusVo?,
+    tempUnit: String,
     initialTemp: Double,
     capabilities: ClimateCapabilities,
     rightHandDrive: Boolean,
@@ -1292,24 +1296,33 @@ internal fun ClimateSheet(
         ?.takeIf { it in 15.5..28.5 } ?: initialTemp) }
     // A/C ON + temperature as ONE explicit ZAF command (no reliance on AC_ON's base params + dedup).
     // WIRE value MUST be dot-decimal ("21.6"): the car rejects a locale comma ("21,6") — so format
-    // AC.temp with Locale.US (fmt1 stays locale-aware, but only for on-screen display).
+    // AC.temp in Celsius with Locale.US regardless of the display preference.
     fun acOnParams() = listOf(
         ServiceParameter("AC", "true"),
         ServiceParameter("AC.temp", String.format(java.util.Locale.US, "%.1f", temp)),
         ServiceParameter("AC.duration", "15"),
     )
-    // Debounce the setpoint: −/+ update `temp` instantly for the readout but only send ONE ZAF
-    // command ~600 ms after the last tap, so stepping 22→26 doesn't fire five requests at the car.
-    // `tempDirty` gates the initial seed (22.0) from sending on first composition.
-    var tempDirty by remember { mutableStateOf(false) }
-    LaunchedEffect(temp) {
-        if (!tempDirty) return@LaunchedEffect
-        onTempChange(temp) // persist immediately so the home glyph (cool vs heat) uses the new target
-        delay(600)
-        onCmd(Command.CLIMATE_ZAF, acOnParams())
+    val setpointScope = rememberCoroutineScope()
+    var pendingSetpoint by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val sendClimate by rememberUpdatedState(onCmd)
+    fun setTarget(value: Double, immediate: Boolean = false) {
+        pendingSetpoint?.cancel()
+        temp = value
+        onTempChange(value)
+        if (immediate) sendClimate(Command.CLIMATE_ZAF, acOnParams())
+        else pendingSetpoint = setpointScope.launch {
+            delay(600)
+            sendClimate(Command.CLIMATE_ZAF, acOnParams())
+        }
     }
-    val cabinTemp = climate?.interiorTemp?.takeIf { it.isNotBlank() }
-    val outsideTemp = climate?.exteriorTemp?.takeIf { it.isNotBlank() }
+    fun setPower(on: Boolean) {
+        pendingSetpoint?.cancel()
+        sendClimate(Command.CLIMATE_ZAF, if (on) acOnParams() else listOf(ServiceParameter("AC", "false")))
+    }
+    val locale = LocalConfiguration.current.locales[0]
+    val cabinTemp = Units.temp(climate?.interiorTemp, tempUnit, locale)
+    val outsideTemp = Units.temp(climate?.exteriorTemp, tempUnit, locale)
+    val targetLabel = Units.temp(temp, tempUnit, locale)
     val acOn = climate?.acOn == true
     val steering = rememberClimateToggle(climate?.steeringHeatOn)
     val ventilation = rememberClimateToggle(climate?.cabinVentilationOn)
@@ -1354,11 +1367,10 @@ internal fun ClimateSheet(
         containerColor = if (Brand.isStudio) Brand.bg else MaterialTheme.colorScheme.surface) {
         feedback()
         if (Brand.isStudio) {
-            fun deg(v: String?) = v?.toDoubleOrNull()?.let { context.getString(R.string.vehicle_deg, Math.round(it).toString()) }
             StudioClimate(
                 StudioClimateState(
-                    cabinTemp = deg(cabinTemp), outsideTemp = deg(outsideTemp), acOn = acOn,
-                    setTemp = stringResource(R.string.vehicle_deg, fmt1(temp)),
+                    cabinTemp = cabinTemp, outsideTemp = outsideTemp, acOn = acOn,
+                    setTemp = targetLabel,
                     rapidCool = acOn && temp <= 16.01, rapidHeat = acOn && temp >= 27.99,
                     ventOn = ventilation.displayed, ventStatus = ventilation.status,
                     defrostOn = defrostOn, wheelHeatOn = steering.displayed, wheelHeatStatus = steering.status,
@@ -1367,13 +1379,12 @@ internal fun ClimateSheet(
                 ),
                 StudioClimateActions(
                     onPower = {
-                        if (acOn) onCmd(Command.CLIMATE_ZAF, listOf(ServiceParameter("AC", "false")))
-                        else onCmd(Command.CLIMATE_ZAF, acOnParams())
+                        setPower(!acOn)
                     },
-                    onTempDown = { if (temp > 15.5) { temp -= 0.5; tempDirty = true } },
-                    onTempUp = { if (temp < 28.5) { temp += 0.5; tempDirty = true } },
-                    onRapidCool = { temp = 16.0; tempDirty = true },
-                    onRapidHeat = { temp = 28.0; tempDirty = true },
+                    onTempDown = { if (temp > 15.5) { setTarget(temp - 0.5) } },
+                    onTempUp = { if (temp < 28.5) { setTarget(temp + 0.5) } },
+                    onRapidCool = { setTarget(16.0, immediate = true) },
+                    onRapidHeat = { setTarget(28.0, immediate = true) },
                     onVent = ::setCabinVentilation,
                     onDefrost = { onCmd(if (defrostOn) Command.DEFROST_OFF else Command.DEFROST_ON, emptyList()) },
                     onWheelHeat = ::setSteeringHeat,
@@ -1396,8 +1407,8 @@ internal fun ClimateSheet(
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(stringResource(R.string.vehicle_cabin), color = Brand.faint, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
-                        Text(cabinTemp?.let { context.getString(R.string.vehicle_celsius, it) } ?: dash, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-                        Text(outsideTemp?.let { context.getString(R.string.vehicle_outside_celsius, it) } ?: "", color = Brand.muted, fontSize = 11.sp)
+                        Text(cabinTemp ?: dash, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                        Text(outsideTemp?.let { context.getString(R.string.vehicle_outside_fmt, it) } ?: "", color = Brand.muted, fontSize = 11.sp)
                     }
                     DefrostPill(climate?.defrostOn == true) { on -> onCmd(if (on) Command.DEFROST_ON else Command.DEFROST_OFF, emptyList()) }
                 }
@@ -1425,11 +1436,11 @@ internal fun ClimateSheet(
             // ---- rapid presets: one tap = A/C on at the coldest / warmest setpoint (#24) ----
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                 CabinActionButton(Icons.Filled.AcUnit, stringResource(R.string.vehicle_rapid_cool), acOn && temp <= 16.01, Brand.accent) {
-                    temp = 16.0; tempDirty = true   // triggers the debounced A/C-on-at-temp command below
+                    setTarget(16.0, immediate = true)
                 }
                 Spacer(Modifier.width(28.dp))
                 CabinActionButton(Icons.Filled.Whatshot, stringResource(R.string.vehicle_rapid_heat), acOn && temp >= 27.99, Brand.energy) {
-                    temp = 28.0; tempDirty = true
+                    setTarget(28.0, immediate = true)
                 }
             }
 
@@ -1441,17 +1452,16 @@ internal fun ClimateSheet(
                         Modifier.padding(top = 4.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        StepBtn(stringResource(R.string.vehicle_step_minus)) { if (temp > 15.5) { temp -= 0.5; tempDirty = true } }
-                        Text(stringResource(R.string.vehicle_celsius, fmt1(temp)), fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        StepBtn(stringResource(R.string.vehicle_step_plus)) { if (temp < 28.5) { temp += 0.5; tempDirty = true } }
+                        StepBtn(stringResource(R.string.vehicle_step_minus)) { if (temp > 15.5) { setTarget(temp - 0.5) } }
+                        Text(targetLabel, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        StepBtn(stringResource(R.string.vehicle_step_plus)) { if (temp < 28.5) { setTarget(temp + 0.5) } }
                     }
                 }
                 CabinActionButton(Icons.Filled.Air, stringResource(R.string.vehicle_ventilate), ventilation.displayed,
                     Brand.accent, ventilation.status, ::setCabinVentilation)
                 Spacer(Modifier.width(12.dp))
                 CabinActionButton(Icons.Filled.PowerSettingsNew, stringResource(R.string.vehicle_climate), acOn, Brand.good) {
-                    if (acOn) onCmd(Command.CLIMATE_ZAF, listOf(ServiceParameter("AC", "false")))
-                    else onCmd(Command.CLIMATE_ZAF, acOnParams())
+                    setPower(!acOn)
                 }
             }
         }
@@ -1463,6 +1473,7 @@ internal fun ClimateSheet(
 internal fun FridgeSheet(
     isOn: Boolean?,
     initialTemp: Double,
+    tempUnit: String,
     temperatureLimits: FridgeTemperatureLimits,
     currentTemp: Double?,
     showCurrentTemp: Boolean,
@@ -1488,16 +1499,20 @@ internal fun FridgeSheet(
     var constTemp by remember(initialThermostat) { mutableStateOf(initialThermostat) }
     var pendingUpdate by remember { mutableStateOf(false) }
     var showTimer by remember { mutableStateOf(false) }
-    val temperatureFormat = java.text.NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }
-    val targetLabel = stringResource(R.string.vehicle_celsius, temperatureFormat.format(temp))
+    val locale = LocalConfiguration.current.locales[0]
+    val temperatureFormat = remember(locale) {
+        java.text.NumberFormat.getNumberInstance(locale).apply { maximumFractionDigits = 1 }
+    }
+    val suffix = Units.tempSuffix(tempUnit)
+    fun displayValue(celsius: Double) = temperatureFormat.format(Units.tempValue(celsius, tempUnit))
+    val targetLabel = displayValue(temp) + suffix
     val displayTemperature = if (showCurrentTemp) {
-        if (currentTemp != null) {
-            stringResource(R.string.vehicle_celsius, temperatureFormat.format(currentTemp))
-        } else stringResource(R.string.vehicle_dash)
+        currentTemp?.let { displayValue(it) + suffix } ?: stringResource(R.string.vehicle_dash)
     } else targetLabel
     val activeRange = temperatureLimits.rangeFor(temp)
     val heatingSelected = activeRange == temperatureLimits.heating
-    val rangeLabel = stringResource(R.string.vehicle_fridge_set_temp, activeRange.start.toInt(), activeRange.endInclusive.toInt())
+    val rangeLabel = stringResource(R.string.vehicle_fridge_set_temp,
+        displayValue(activeRange.start), displayValue(activeRange.endInclusive), suffix)
     val canDecrease = !busy && temp > activeRange.start
     val canIncrease = !busy && temp < activeRange.endInclusive
     val temperatureLabel = stringResource(
@@ -1526,6 +1541,10 @@ internal fun FridgeSheet(
     }
     fun togglePower() {
         if (busy) return
+        if (showCurrentTemp && isOn == null) {
+            onRefresh()
+            return
+        }
         pendingUpdate = false
         onCmd(isOn != true, temp, constTemp, durationMinutes)
     }
@@ -1570,7 +1589,7 @@ internal fun FridgeSheet(
         StudioSheet(onDismiss, stringResource(R.string.vehicle_refrigerator),
             trailing = if (showCurrentTemp) { { VehicleReadButton(onRefresh, enabled = !busy) } } else null) {
             StudioFridgeBody(
-                on = isOn, constTemp = constTemp,
+                on = isOn, refreshPower = isOn == null && showCurrentTemp, constTemp = constTemp,
                 displayTemperature = displayTemperature, temperatureLabel = temperatureLabel,
                 targetLabel = targetLabel, rangeLabel = rangeLabel, modePicker = modePicker,
                 showThermostat = showThermostat,
@@ -1620,7 +1639,7 @@ internal fun FridgeSheet(
                     }
                     Spacer(Modifier.width(12.dp))
                 }
-                CabinActionButton(Icons.Filled.PowerSettingsNew, stringResource(if (isOn == null) R.string.vehicle_climate_start else R.string.vehicle_fridge), isOn == true, Brand.good, onClick = ::togglePower)
+                CabinActionButton(Icons.Filled.PowerSettingsNew, stringResource(if (isOn == null && showCurrentTemp) R.string.nav_retry_rename else if (isOn == null) R.string.vehicle_climate_start else R.string.vehicle_fridge), isOn == true, Brand.good, onClick = ::togglePower)
             }
             timerButton()
             if (busy) CircularProgressIndicator(Modifier.size(20.dp))
@@ -2027,20 +2046,24 @@ internal fun chargeLimitValue(percent: Float?): String =
 internal fun fmt(f: Float) = if (f % 1f == 0f) f.toInt().toString() else "%.1f".format(f)
 internal fun fmt1(d: Double) = "%.1f".format(d)
 
-// Remembered A/C target temperature (°C). The car doesn't report the climate setpoint, so we keep the
-// last value the user set and use it for the home cool/heat glyph + to seed the climate sheet. Stored
-// in a tiny prefs file (per-viewer convenience); reads/writes are guarded so a locked/blocked store
-// never crashes the UI. Default 22.0.
+// The old unscoped target cannot reliably be attributed to a particular car.
 private const val CLIMATE_PREFS = "climate_prefs"
 private const val KEY_TARGET_TEMP = "target_temp_c"
-internal fun readTargetTemp(ctx: android.content.Context): Double = runCatching {
-    ctx.getSharedPreferences(CLIMATE_PREFS, android.content.Context.MODE_PRIVATE)
-        .getFloat(KEY_TARGET_TEMP, 22f).toDouble()
-}.getOrDefault(22.0)
-private fun writeTargetTemp(ctx: android.content.Context, t: Double) {
+private const val DEFAULT_AC_TARGET = 22.0
+
+internal fun readTargetTemp(ctx: android.content.Context, selection: WidgetSelection?): Double {
+    if (selection == null || selection.account.isBlank()) return DEFAULT_AC_TARGET
+    return runCatching {
+        ctx.getSharedPreferences(CLIMATE_PREFS, android.content.Context.MODE_PRIVATE)
+            .getFloat("${KEY_TARGET_TEMP}_${selection.key}", DEFAULT_AC_TARGET.toFloat()).toDouble()
+    }.getOrDefault(DEFAULT_AC_TARGET)
+}
+
+private fun writeTargetTemp(ctx: android.content.Context, selection: WidgetSelection?, t: Double) {
+    if (selection == null || selection.account.isBlank()) return
     runCatching {
         ctx.getSharedPreferences(CLIMATE_PREFS, android.content.Context.MODE_PRIVATE)
-            .edit().putFloat(KEY_TARGET_TEMP, t.toFloat()).apply()
+            .edit().putFloat("${KEY_TARGET_TEMP}_${selection.key}", t.toFloat()).apply()
     }
 }
 

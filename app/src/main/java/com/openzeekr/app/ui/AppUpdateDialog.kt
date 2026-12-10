@@ -14,6 +14,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -47,8 +48,17 @@ internal fun AppUpdateDialog(installed: String, release: ReleaseInfo, onDismiss:
     var installMessage by remember(apk) { mutableIntStateOf(0) }
     val active = jobs.firstOrNull { !it.state.isFinished }
     val failed = jobs.firstOrNull { it.state == WorkInfo.State.FAILED }
-    val file = apk?.let { AppUpdateWorker.file(ctx, it.sha256) }
-    val ready = file?.isFile == true && jobs.any { it.state == WorkInfo.State.SUCCEEDED }
+    val completedJob = jobs.firstOrNull { it.state == WorkInfo.State.SUCCEEDED }?.id
+    var file by remember(release, completedJob) { mutableStateOf<java.io.File?>(null) }
+    var verifying by remember(release, completedJob) { mutableStateOf(apk != null) }
+    LaunchedEffect(release, completedJob, active?.id) {
+        file = null
+        verifying = apk != null && active == null
+        if (apk != null && active == null) file = AppUpdateWorker.verifiedDownload(ctx, apk, release.version)
+        verifying = false
+    }
+    val verifiedFile = file
+    val ready = verifiedFile != null
     val percent = active?.progress?.getInt("percent", -1) ?: -1
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -79,6 +89,7 @@ internal fun AppUpdateDialog(installed: String, release: ReleaseInfo, onDismiss:
                         100 -> stringResource(R.string.app_update_verifying)
                         else -> stringResource(R.string.app_update_progress, percent)
                     }
+                    verifying -> stringResource(R.string.app_update_verifying)
                     ready && installMessage != 0 -> stringResource(installMessage)
                     !ready && failed != null -> stringResource(if (failed.outputData.getBoolean("mismatch", false))
                         R.string.app_update_mismatch else R.string.app_update_failed)
@@ -88,13 +99,13 @@ internal fun AppUpdateDialog(installed: String, release: ReleaseInfo, onDismiss:
             }
         },
         confirmButton = {
-            if (apk != null && active == null) TextButton(onClick = {
-                if (!ready) {
+            if (apk != null && active == null && !verifying) TextButton(onClick = {
+                if (verifiedFile == null) {
                     installMessage = 0
                     AppUpdateWorker.enqueue(ctx, release)
                 } else try {
                     if (ctx.packageManager.canRequestPackageInstalls()) {
-                        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+                        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", verifiedFile)
                         ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
                             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
                         installMessage = 0
