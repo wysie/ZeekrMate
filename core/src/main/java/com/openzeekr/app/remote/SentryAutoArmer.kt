@@ -5,9 +5,11 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.CurrentLocationRequest
 import com.google.android.gms.location.LocationServices
+import com.google.android.gms.tasks.CancellationTokenSource
 import com.google.android.gms.location.Priority
 import com.openzeekr.app.config.ConfigStore
 import com.openzeekr.app.config.GeoZone
@@ -37,6 +39,7 @@ class SentryAutoArmer(
     private val appCtx: Context,
     private val store: ConfigStore,
     private val control: RemoteControlRepository,
+    private val onArmAccepted: (String) -> Unit = {},
 ) {
 
     /**
@@ -62,7 +65,7 @@ class SentryAutoArmer(
             return
         }
         Logx.d("sentry", "auto-arm ($trigger): outside all ${cfg.sentryExclusionZones.size} exclusion zone(s) - arming Sentry")
-        fire(trigger)
+        if (store.current().vin == cfg.vin && store.current().autoSentryOnLock) fire(trigger, cfg.vin)
     }
 
     /** The first exclusion zone whose circle contains [loc], or null if none. */
@@ -83,9 +86,12 @@ class SentryAutoArmer(
             out[0] <= z.radiusMeters
         }
 
-    private suspend fun fire(trigger: String) {
-        when (val r = control.send(Command.SENTINEL_ON)) {
-            is CallResult.Ok -> Logx.d("sentry", "auto-arm ($trigger): Sentry ON ok")
+    private suspend fun fire(trigger: String, vin: String) {
+        when (val r = control.send(Command.SENTINEL_ON, vehicle = com.openzeekr.app.net.VehicleRequest(vin))) {
+            is CallResult.Ok -> {
+                Logx.d("sentry", "auto-arm ($trigger): Sentry ON ok")
+                onArmAccepted(vin)
+            }
             is CallResult.Err -> Logx.w("sentry", "auto-arm ($trigger): Sentry ON failed - ${r.message}")
         }
     }
@@ -111,37 +117,54 @@ class SentryAutoArmer(
         }
     }
 
-    /**
-     * Fast "is the phone inside one of [zones]" test using ONLY the cached last location (no fresh-fix
-     * wait), for the latency-sensitive proximity path (issue #42): approach-unlock must stay instant, so we
-     * never block on a GPS fix. Returns false when zones are empty, permission is missing, there's no
-     * cached fix, or the phone is outside every zone. "Am I at home" tolerates a slightly stale fix.
-     */
-    @SuppressLint("MissingPermission")
-    suspend fun isInsideAnyZoneFast(zones: List<GeoZone>): Boolean =
-        phoneZoneStateFast(zones) == true
+    data class NearbyZoneFix(val inside: Boolean, val at: Long, val clearlyAway: Boolean = false)
 
-    /**
-     * Tri-state cached-location zone test for the OFFLINE-FIRST proximity gate (#42, 0.2.7). Same fast
-     * cached-only path as [isInsideAnyZoneFast] (never blocks on a fresh GPS fix, so approach-unlock stays
-     * instant), but DISTINGUISHES "outside" from "unknown":
-     *   - true  = the phone is inside one of [zones],
-     *   - false = the phone is outside every zone (or [zones] is empty),
-     *   - null  = no usable location (permission missing, Play Services absent, or no cached fix).
-     * The caller treats null as "ask the car's cloud position instead" - NOT as "outside". The phone is
-     * next to the car at the moment you walk away, so its own location is the connectivity-free PRIMARY
-     * source (the car's cloud position is null exactly when the car is offline/asleep, which is when the
-     * walk-away lock must still work).
-     */
+    /** Read the time of the fix as well as the verdict so polling cannot renew an old fix. */
     @SuppressLint("MissingPermission")
-    suspend fun phoneZoneStateFast(zones: List<GeoZone>): Boolean? {
-        if (zones.isEmpty()) return false
+    suspend fun nearbyPhoneZoneFix(zones: List<GeoZone>, requestFresh: Boolean): NearbyZoneFix? {
+        if (zones.isEmpty()) return null
         if (!hasLocationPermission()) return null
         val client = runCatching { LocationServices.getFusedLocationProviderClient(appCtx) }.getOrNull() ?: return null
-        val loc = withTimeoutOrNull(FAST_LOCATION_TIMEOUT_MS) {
-            runCatching { awaitLocation { client.lastLocation } }.getOrNull()
-        } ?: return null
-        return enclosingZone(loc, zones) != null
+        try {
+            val cached = withTimeoutOrNull(FAST_LOCATION_TIMEOUT_MS) { awaitLocation { client.lastLocation } }
+            cached?.let { classifyNearbyFix(it, zones) }?.let { return it }
+            if (!requestFresh) return null
+            // A single bounded request on near entry covers a cold cache. Routine samples stay passive.
+            val token = CancellationTokenSource()
+            val request = CurrentLocationRequest.Builder()
+                .setPriority(Priority.PRIORITY_BALANCED_POWER_ACCURACY)
+                .setMaxUpdateAgeMillis(0L)
+                .setDurationMillis(NEAR_ENTRY_TIMEOUT_MS)
+                .build()
+            val fresh = try {
+                withTimeoutOrNull(NEAR_ENTRY_TIMEOUT_MS) { awaitLocation { client.getCurrentLocation(request, token.token) } }
+            } finally {
+                token.cancel()
+            }
+            return fresh?.let { classifyNearbyFix(it, zones) }
+        } catch (_: SecurityException) {
+            return null
+        }
+    }
+
+    private fun classifyNearbyFix(loc: Location, zones: List<GeoZone>): NearbyZoneFix? {
+        val ageNanos = SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos
+        if (loc.elapsedRealtimeNanos <= 0L || ageNanos !in 0L..NEARBY_LOCATION_MAX_AGE_MS * 1_000_000L ||
+            !loc.hasAccuracy() || !loc.accuracy.isFinite()
+        ) return null
+
+        // Allow for both the location fix's accuracy and the gap between the phone and the car.
+        val fixAt = System.currentTimeMillis() - ageNanos / 1_000_000L
+        val uncertainty = loc.accuracy + NEAR_CAR_MARGIN_METERS
+        var minClearance = Double.POSITIVE_INFINITY
+        val distance = FloatArray(1)
+        for (zone in zones) {
+            Location.distanceBetween(loc.latitude, loc.longitude, zone.lat, zone.lng, distance)
+            if (distance[0] + uncertainty <= zone.radiusMeters) return NearbyZoneFix(true, fixAt)
+            minClearance = minOf(minClearance, distance[0] - uncertainty - zone.radiusMeters)
+        }
+        if (minClearance <= 0) return null
+        return NearbyZoneFix(false, fixAt, clearlyAway = minClearance > CONFLICT_MARGIN_METERS)
     }
 
     /** Bridge a Play-services Task<Location> into a suspend result (null on failure/cancel). */
@@ -160,6 +183,11 @@ class SentryAutoArmer(
     private companion object {
         const val LOCATION_TIMEOUT_MS = 8_000L
         const val LOCATION_MAX_AGE_MS = 60_000L   // a fix up to a minute old is fine for a home/away test
+        const val NEARBY_LOCATION_MAX_AGE_MS = 10_000L
+        // Require additional clearance to overrule a recent, conflicting inside reading.
+        const val CONFLICT_MARGIN_METERS = 50.0
+        const val NEAR_CAR_MARGIN_METERS = 10f
+        const val NEAR_ENTRY_TIMEOUT_MS = 3_000L
         const val FAST_LOCATION_TIMEOUT_MS = 1_500L   // cached-only lookup for the latency-sensitive proximity gate
     }
 }

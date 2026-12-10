@@ -1,50 +1,16 @@
-# scripts
+# Reading ZeekrMate diagnostic logs
 
-## decrypt_log.py - read an encrypted OpenZeekr log
+In Settings, open the log viewer and choose **Share (encrypted)** to export the full file. The copy button uses the same encryption. The person using the app can also read the log directly in the viewer.
 
-When a tester uses **Settings -> App -> Copy (encrypted)**, the copied text is NOT the
-plaintext log. It is a base64 blob that only the OpenZeekr developers can decrypt, so a log
-pasted into a GitHub issue / chat leaks no tokens, VIN, or DK/BLE key material.
+Starting with ZeekrMate 0.3.1.27, exports use Wysie’s dedicated RSA-4096 log key. The app builds from the public PEM in `tools/log-decrypt/public_key.pem`. Keep a protected backup of the matching private PEM. On the maintainer’s Mac the decryptor looks in `~/Library/Application Support/ZeekrMate/Logs/private_key.pem`. The APK signing key is independent.
 
-The app ships only the RSA-4096 **public** key (embedded in `core/.../util/LogCrypto.kt`). The
-matching **private** key is what decrypts a blob. It is **not** in the app and **not** in git.
+Run from the checkout with Python 3 and the `cryptography` package installed.
 
-### One-time setup
-
-Install the dependency:
-
-```
-pip install cryptography
+```sh
+python3 scripts/decrypt_log.py --in ~/Downloads/zeekrmate-log-example.txt
+pbpaste | python3 scripts/decrypt_log.py
 ```
 
-Obtain the private key. It lives at `tools/log-decrypt/private_key.pem`, which is **gitignored** -
-each developer must keep their own copy **offline and secure** (password manager / encrypted
-vault). If the key is lost, no previously copied log can ever be decrypted; if it leaks, anyone
-can read every copied log, so treat it like a signing key.
+The tool writes the verified plaintext to your terminal. To use an archived key or another machine, pass `--key /path/to/private_key.pem`. Exports created through 0.3.1.26 require the original OpenZeekr log private key. If the log is still visible after updating, export it again to use the ZeekrMate key.
 
-### Decrypt a blob
-
-```
-# from a file holding the pasted blob
-python3 scripts/decrypt_log.py --key tools/log-decrypt/private_key.pem --in blob.txt
-
-# from the clipboard (macOS)
-pbpaste | python3 scripts/decrypt_log.py --key tools/log-decrypt/private_key.pem
-
-# as an argument
-python3 scripts/decrypt_log.py --key tools/log-decrypt/private_key.pem "OZ...base64..."
-```
-
-The decrypted plaintext log is written to stdout.
-
-### Rotating the keypair
-
-```
-openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out tools/log-decrypt/private_key.pem
-openssl rsa -in tools/log-decrypt/private_key.pem -pubout -out tools/log-decrypt/public_key.pem
-openssl rsa -in tools/log-decrypt/private_key.pem -pubout -outform DER | base64 -w0
-```
-
-Paste the last command's output into `PUBLIC_KEY_B64` in
-`core/src/main/java/com/openzeekr/app/util/LogCrypto.kt`. Blobs made with the old public key can
-still be read with the old private key; keep old private keys until no old blobs remain.
+For a future rotation, create a new private PEM outside the checkout, archive the current key securely and replace the public PEM before building. Retain the private key for each generation of exports you need to read.

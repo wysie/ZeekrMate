@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">OpenZeekr</string>
+    <string name="app_name">ZeekrMate</string>
     <string name="send_to_car_label">Seol chuig Zeekr</string>
 
     <!-- AppRoot / navigation scaffold -->
@@ -49,7 +49,7 @@
     <string name="nav_support">Tacaíocht ❤️</string>
     <string name="nav_maybe_later">B\'fhéidir níos déanaí</string>
     <string name="nav_update_available_title">Nuashonrú ar fáil</string>
-    <string name="nav_update_available_body">Tá OpenZeekr %1$s ar fáil. Tá %2$s agat.</string>
+    <string name="nav_update_available_body">Tá ZeekrMate %1$s ar fáil. Tá %2$s agat.</string>
     <string name="nav_download">Íoslódáil</string>
     <string name="nav_later">Níos déanaí</string>
 
@@ -144,10 +144,10 @@
     <string name="settings_ble_logging">Logáil BLE</string>
     <string name="settings_ble_logging_desc">Logálann trácht BLE eochair-dhigiteach / gaireachta (ábhar eochrach).</string>
     <string name="settings_hero_lab">Saotharlann laoch (tástáil grafaicí)</string>
-    <string name="settings_pinging_vehicle">Ag ping-eáil na feithicle…</string>
-    <string name="settings_ping_ok">Ping OK - d\'fhreagair an carr (nasc ordaithe beo).</string>
-    <string name="settings_ping_no_reply">Ping: gan freagra - gan nascadh, nó tá an nasc i bhfostú (nasc ar an gcluaisín Eochair agus bain triail eile).</string>
-    <string name="settings_ping_vehicle_btn">Ping feithicil (dífhabhtú)</string>
+    <string name="settings_listening_for_vehicle">Ag fanacht le teachtaireacht ón gcarr…</string>
+    <string name="settings_vehicle_activity_received">Deimhníodh ceangal na heochrach digití.</string>
+    <string name="settings_vehicle_activity_unconfirmed">Ní bhfuarthas teachtaireacht nua ón gcarr. Níor deimhníodh ceangal na heochrach.</string>
+    <string name="settings_check_key_connection">Seiceáil ceangal na heochrach</string>
     <string name="settings_fetching_ccc">Ag fáil cód péireála CCC…</string>
     <string name="settings_ccc_result">Cód péireála CCC: %1$s\n(URL sparán BT,NFC cóipeáilte - oscail ar iPhone)\n\nBT,NFC: %2$s\n\nTaiscéaladh UWB: %3$s</string>
     <string name="settings_ccc_failed">Theip ar chód péireála CCC: %1$s</string>
@@ -272,8 +272,10 @@
     <string name="vehicle_pos_front_r">Tosaigh D</string>
     <string name="vehicle_pos_rear_l">Cúl C</string>
     <string name="vehicle_pos_rear_r">Cúl D</string>
-    <string name="vehicle_pos_driver">Tiománaí</string>
-    <string name="vehicle_pos_passenger">Paisinéir</string>
+    <string name="sched_seat_rear_left">An dara sraith ar chlé</string>
+    <string name="sched_seat_rear_right">An dara sraith ar dheis</string>
+    <string name="vehicle_pos_driver">Suíochán an tiománaí</string>
+    <string name="vehicle_pos_passenger">Suíochán an phaisinéara</string>
     <string name="vehicle_section_connectivity">Sonraí nascachta</string>
     <string name="vehicle_gb">%1$s GB</string>
     <string name="vehicle_stat_used">Úsáidte</string>
@@ -334,7 +336,7 @@
     <string name="vehicle_fridge_holding">Ag coinneáil na sprice</string>
     <string name="vehicle_fridge_running">Ar siúl</string>
     <string name="vehicle_fridge_off">As</string>
-    <string name="vehicle_fridge_set_temp">Socraigh an teocht (−6 go 50 °C)</string>
+    <string name="vehicle_fridge_set_temp">Socraigh an teocht (%1$d go %2$d °C)</string>
     <string name="vehicle_const_temp">Teocht chothrom</string>
     <string name="vehicle_defrost">Dísreoigh</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->
@@ -348,7 +350,7 @@
     <string name="onb_step_num_2">2</string>
     <string name="onb_step_num_3">3</string>
     <string name="onb_welcome_title">Fáilte</string>
-    <string name="onb_welcome_body">Cuireann sé seo OpenZeekr ar bun do do fheithicil Zeekr féin i dtrí chéim thapa:</string>
+    <string name="onb_welcome_body">Cuireann sé seo ZeekrMate ar bun do do fheithicil Zeekr féin i dtrí chéim thapa:</string>
     <string name="onb_bullet_login_title">Logáil isteach</string>
     <string name="onb_bullet_login_body">Sínigh isteach le do chuntas Zeekr chun an néal agus d\'fheithicil a bhaint amach.</string>
     <string name="onb_bullet_key_title">Eochair dhigiteach (roghnach)</string>
@@ -420,7 +422,7 @@
     <string name="setup_connecting_try_again">Ag nascadh leis an gcarr - bain triail eile as Calabraigh nuair atá sé nasctha</string>
     <string name="setup_reset">Athshocraigh</string>
     <string name="setup_calib_cleared">Calabrú glanta - díghlasáil ar chur chuige múchta</string>
-    <string name="setup_calib_needed">Teastaíonn siúlóid chalabraithe aon uaire ag do charr (~2 nóim) ón díghlasáil ar chur chuige. Go dtí sin fanann sé múchta.</string>
+    <string name="setup_calibration_recommended">Molaimid calabrú in aice le do charr chun go n-osclófar an glas agus tú ag druidim leis agus go gcuirfear an glas air agus tú ag imeacht ar bhealach níos iontaofa.</string>
     <string name="setup_calibrate_btn">Calabraigh ag do charr</string>
     <string name="setup_toggle_approach_title">Uathdhíghlasáil ar chur chuige</string>
     <string name="setup_toggle_approach_sub">Díghlasáil agus tú ag siúl i dtreo an chairr</string>
@@ -498,8 +500,8 @@
 
     <!-- ===== LogShare (logshare_) ===== -->
     <string name="logshare_failed_nothing">Theip ar an roinnt - níor roinneadh aon rud.</string>
-    <string name="logshare_email_subject">Log criptithe OpenZeekr %1$s</string>
-    <string name="logshare_email_body">Log dífhabhtaithe criptithe OpenZeekr ceangailte (inléite ag na forbróirí amháin).</string>
+    <string name="logshare_email_subject">Log criptithe ZeekrMate %1$s</string>
+    <string name="logshare_email_body">Log dífhabhtaithe criptithe ZeekrMate ceangailte (inléite ag na forbróirí amháin).</string>
     <string name="logshare_chooser_title">Seol log criptithe</string>
     <string name="logshare_ready">Log criptithe réidh le seoladh - roghnaigh d\'aip ríomhphoist.</string>
     <string name="logshare_failed_reason">Theip ar an roinnt: %1$s</string>
@@ -548,7 +550,7 @@
     <string name="sentry_level_unknown">"?"</string>
     <string name="sentry_download_clip">"  Íoslódáil gearrthóg"</string>
     <string name="sentry_upload_download">"  Uaslódáil + íoslódáil"</string>
-    <string name="sentry_clip_description">Gearrthóg Sentry OpenZeekr</string>
+    <string name="sentry_clip_description">Gearrthóg Sentry ZeekrMate</string>
     <string name="sentry_no_events">Gan imeachtaí Sentry sa raon</string>
     <string name="sentry_load_to_begin">Lódáil imeachtaí Sentry chun tosú</string>
     <string name="sentry_footage_note">Píosaí scannáin néil trí sentinel-monitoring-service. Teastaíonn SDK an tsoláthraí RTC le haghaidh amhairc bheo (gan sainaithint fós).</string>
@@ -768,7 +770,6 @@
     <string name="sec_enter_pin">Cuir isteach PIN</string>
     <string name="sec_glovebox_label">Bosca lámhainní</string>
     <string name="sec_visitor_label">Mód cuairteora</string>
-    <string name="sec_send_to_car_note">Ní cnaipe é seol-chuig-carr - cláraíonn OpenZeekr mar sprioc roinnte, mar sin téann bioráin a chuirtear i Maps díreach chuig nascleanúint an chairr.</string>
     <string name="sec_getting_location">Ag fáil do shuíomh…</string>
     <string name="sec_no_location_fix">Níorbh fhéidir suíomh a fháil - seiceáil an cead suímh agus go bhfuil an suíomh ar siúl.</string>
     <string name="sec_location_perm_needed">Teastaíonn cead suímh chun crios eisiaimh a chur leis.</string>
@@ -796,24 +797,18 @@
     <string name="sec_pin">PIN</string>
     <string name="sec_confirm">Deimhnigh</string>
     <!-- i18n: recovered English values (appended) -->
-    <string name="parking_blind_probe">Taiscéaladh dall (dífhabhtú) - féach logcat</string>
-    <string name="parking_blind_probe_hint">Scaoileann gach opcód páirceála/bogtha uair amháin, ag déanamh neamhairde de gheata an chairr. Ná rith ach amháin le spás glan timpeall an chairr - má ghlacann an carr le hordú uathrialach is féidir leis bogadh.</string>
     <string name="herolab_cd_back">Siar</string>
     <string name="herolab_title">Saotharlann Laoch</string>
     <string name="herolab_mode_still">Socair</string>
     <string name="herolab_mode_charging">Ag luchtú</string>
     <string name="herolab_mode_driving">Ag tiomáint</string>
     <!-- i18n: recovered English values (appended) -->
-    <string name="setup_probing">Ag taiscéaladh…</string>
-    <string name="setup_probe_rpa">Taiscéal tús RPA (0x0A)</string>
-    <string name="setup_probe_error">earráid: %1$s</string>
-    <string name="setup_car_reply">Freagra an chairr: %1$s</string>
 
     <!-- Android Auto tab (AndroidAutoScreen) -->
     <string name="aa_heading">Feabhsú Android Auto</string>
     <string name="aa_enable_feature">Cumasaigh feabhsú Android Auto</string>
     <string name="aa_enable_feature_desc">Cumasaíonn sé ródú EV agus foláirimh phóilíní ó Waze sa charr. Múchta de réir réamhshocraithe.</string>
-    <string name="aa_cert_error_desc">Níorbh fhéidir le OpenZeekr an teastas a theastaíonn uaidh a léamh ó Android Auto. Cinntigh go bhfuil Android Auto suiteáilte agus cothrom le dáta, agus bain arís é.</string>
+    <string name="aa_cert_error_desc">Níorbh fhéidir le ZeekrMate an teastas a theastaíonn uaidh a léamh ó Android Auto. Cinntigh go bhfuil Android Auto suiteáilte agus cothrom le dáta, agus bain arís é.</string>
     <string name="aa_what_header">Cad a dhéanann sé</string>
     <string name="aa_what_ev_routing">Cuireann sé ródú EV le Google Maps.</string>
     <string name="aa_what_police_alerts">Taispeánann sé foláirimh phóilíní ó Waze ar an bpainéal ionstraimí, ag teacht in áit na léarscáile tánaistí.</string>
@@ -822,7 +817,7 @@
     <string name="aa_setup_devmode_help">Conas na socruithe forbróra a chumasú (treoir Google)</string>
     <string name="aa_setup_step2">I socruithe forbróra Android Auto, múch Wireless Android Auto.</string>
     <string name="aa_setup_step3">Ón roghchlár trí phonc i socruithe Android Auto, roghnaigh agus tosaigh an Head unit server - caithfidh sé fanacht ar siúl.</string>
-    <string name="aa_setup_step4">Ag an gcéad cheangal, coinnigh do ghuthán ina dhúiseacht agus díghlasáilte - taispeánann Android dialóg chórais a iarann ort ligean do OpenZeekr dul isteach i Wi-Fi an chairr, agus caithfidh tú é a cheadú (ní féidir é a cheadú agus an scáileán glasáilte).</string>
+    <string name="aa_setup_step4">Ag an gcéad cheangal, coinnigh do ghuthán ina dhúiseacht agus díghlasáilte - taispeánann Android dialóg chórais a iarann ort ligean do ZeekrMate dul isteach i Wi-Fi an chairr, agus caithfidh tú é a cheadú (ní féidir é a cheadú agus an scáileán glasáilte).</string>
     <string name="aa_subtitle">Ionramhálaí Android Auto gan sreang: tosaíonn sé an carr trí Bluetooth, nascann sé an teilgean, instealladh samhail fuinnimh FE, agus is féidir leis póilíní Waze a tharraingt ar an bpainéal ionstraimí.</string>
     <string name="aa_android_version_notice">Ritheann an gléas seo Android %1$s. Teastaíonn Android 13 nó níos nuaí le haghaidh nasc Android Auto gan sreang; sábhálfar na socruithe thíos fós, ach ní féidir leis an tseirbhís tosú anseo.</string>
     <string name="aa_status_header">Stádas</string>
@@ -919,7 +914,7 @@
     <string name="journey_duration_hm">%1$d u %2$d nóim</string>
     <string name="journey_duration_m">%1$d nóim</string>
     <string name="settings_clip_ccc">Péireáil CCC</string>
-    <string name="settings_clip_config">Cumraíocht OpenZeekr</string>
+    <string name="settings_clip_config">Cumraíocht ZeekrMate</string>
     <string name="nav_scroll_left_cd">Scrollaigh na cluaisíní ar chlé</string>
     <string name="nav_scroll_right_cd">Scrollaigh na cluaisíní ar dheis</string>
 </resources>

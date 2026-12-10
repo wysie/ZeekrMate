@@ -1,5 +1,8 @@
 package com.openzeekr.app.ui
 
+import com.openzeekr.app.widget.WidgetVehicle
+import com.openzeekr.app.net.model.anyReportedOpen
+import com.openzeekr.app.net.model.reportedPanelOpen
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -34,6 +37,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -56,6 +60,7 @@ import com.openzeekr.app.config.SecretsConfig
 import com.openzeekr.app.ble.DkBleManager
 import com.openzeekr.app.ble.ProximityController
 import com.openzeekr.app.ble.ProximityService
+import com.openzeekr.app.net.model.VehicleInfo
 import com.openzeekr.app.net.model.VehicleStatusBean
 import com.openzeekr.app.remote.CallResult
 import com.openzeekr.app.remote.Category
@@ -70,47 +75,69 @@ fun ControlsScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
     val bleState by deps.ble.state.collectAsState()
     val bleReady = bleState == DkBleManager.State.SESSION_READY
 
-    fun fire(label: String, block: suspend () -> CallResult<*>) {
-        snackbar(context.getString(R.string.ctrl_fire_progress, label))
+    fun fire(cmd: Command, params: List<com.openzeekr.app.net.model.ServiceParameter> = emptyList()) {
+        val selection = com.openzeekr.app.widget.WidgetSelection.from(deps.config.current()) ?: return
         scope.launch {
-            when (val r = block()) {
-                is CallResult.Ok -> snackbar(context.getString(R.string.ctrl_fire_ok, label))
-                is CallResult.Err -> snackbar(context.getString(R.string.ctrl_fire_err, label, r.message))
+            val result = if (bleReady && (cmd == Command.LOCK || cmd == Command.UNLOCK)) {
+                val confirmed = runCatching { if (cmd == Command.LOCK) deps.lock.lock() else deps.lock.unlock() }.getOrDefault(false)
+                if (confirmed) CallResult.Ok(if (cmd == Command.LOCK) R.string.result_car_locked else R.string.result_car_unlocked)
+                else runVehicleAction(context, deps, selection, cmd, cloudOnly = true)
+            } else runVehicleAction(context, deps, selection, cmd, params, cloudOnly = true)
+            if (com.openzeekr.app.widget.WidgetSelection.from(deps.config.current()) != selection) return@launch
+            when (result) {
+                is CallResult.Ok -> {
+                    if (cmd == Command.LOCK && result.value == R.string.result_car_locked) {
+                        deps.sentryAutoArm.armIfLockedOutsideZones("manual lock")
+                    }
+                    snackbar(context.getString(result.value))
+                }
+                is CallResult.Err -> snackbar(result.message)
             }
-        }
-    }
-
-    // Unified door control: use the instant BLE digital key when the session is connected, and if the
-    // key path can't confirm (even after DkLockController's self-healing session refresh) fall back to
-    // the cloud (TSP) command, so a lock/unlock never silently no-ops. One button.
-    // Arm Sentry after a successful LOCK when the user opted in (skips geofenced exclusion zones; no-op
-    // otherwise). Same auto-Sentry path as the walk-away lock, so a manual app lock behaves consistently.
-    suspend fun armSentryIfLocked(lockIt: Boolean, res: CallResult<*>) {
-        if (lockIt && res is CallResult.Ok) deps.sentryAutoArm.armIfLockedOutsideZones("manual lock")
-    }
-
-    fun door(lockIt: Boolean) {
-        val name = if (lockIt) context.getString(R.string.ctrl_lock) else context.getString(R.string.ctrl_unlock)
-        val cmd = if (lockIt) Command.LOCK else Command.UNLOCK
-        if (bleReady) fire(name) {
-            val viaKey = runCatching { if (lockIt) deps.lock.lock() else deps.lock.unlock() }.getOrDefault(false)
-            val res = if (viaKey) CallResult.Ok("$name ok (key)") else deps.control.send(cmd)
-            armSentryIfLocked(lockIt, res)
-            res
-        }
-        else fire(name) {
-            val res = deps.control.send(cmd)
-            armSentryIfLocked(lockIt, res)
-            res
         }
     }
 
     // The grid shows cloud commands; Lock/Unlock live only in the unified quick
     // actions above, so drop them here to avoid duplicate BLE/API buttons.
-    val byCategory = remember(Unit) {
-        Command.entries.filter { it != Command.LOCK && it != Command.UNLOCK }.groupBy { it.category }
+    val cfg by deps.config.config.collectAsState()
+    val snapshot by deps.capabilities.state.collectAsState()
+    val caps = snapshot.forVehicle(cfg.vin)
+    val selection = com.openzeekr.app.widget.WidgetSelection.from(cfg)
+    val findModes = WidgetVehicle.findCarModes(context, selection, caps)
+    var info by remember(selection) { mutableStateOf<VehicleInfo?>(null) }
+    LaunchedEffect(selection) {
+        if (selection != null) deps.capabilities.ensureLoaded()
+    }
+    LaunchedEffect(selection, cfg.countryCode, caps.sunroof) {
+        if (selection != null && caps.sunroof && cfg.countryCode.equals("SG", ignoreCase = true)) {
+            info = (deps.control.vehicleInfo() as? CallResult.Ok)?.value
+        }
+    }
+    val glass = caps.canMoveRoofGlass(cfg.countryCode, cfg.vin, info)
+    var pinFor by remember(selection, cfg.isOwner) { mutableStateOf<Command?>(null) }
+    var locate by remember(selection) { mutableStateOf(false) }
+    if (locate) FindCarSheet(findModes, { locate = false }) { cmd -> locate = false; fire(cmd) }
+    val byCategory = remember(glass, caps, cfg.isOwner, findModes) {
+        Command.entries.filter { command ->
+            when (command) {
+                Command.FLASH, Command.FLASH_HORN, Command.HONK -> findModes.any { it.command == command }
+                Command.LOCK, Command.UNLOCK -> false
+                Command.WINDOW_OPEN, Command.WINDOW_CLOSE -> caps.windowControls.openClose
+                Command.WINDOW_VENT -> caps.windowControls.vent
+                Command.SUNROOF_OPEN, Command.SUNROOF_CLOSE -> glass
+                Command.SUNSHADE_OPEN, Command.SUNSHADE_CLOSE -> caps.sunshade
+                else -> command.securityControl?.available(caps, cfg.isOwner) ?: true
+            }
+        }.groupBy { it.category }
     }
 
+    pinFor?.let { cmd ->
+        if (byCategory[cmd.category]?.contains(cmd) == true) {
+            SecurityPinDialog(cmd, onDismiss = { pinFor = null }) { params ->
+                pinFor = null
+                fire(cmd, params)
+            }
+        } else LaunchedEffect(cmd) { pinFor = null }
+    }
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
@@ -123,10 +150,10 @@ fun ControlsScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 QuickAction(stringResource(R.string.ctrl_unlock), Icons.Filled.LockOpen, Modifier.weight(1f),
-                    accent = MaterialTheme.colorScheme.primary) { door(lockIt = false) }
-                QuickAction(stringResource(R.string.ctrl_lock), Icons.Filled.Lock, Modifier.weight(1f)) { door(lockIt = true) }
-                QuickAction(stringResource(R.string.ctrl_climate), Icons.Filled.Thermostat, Modifier.weight(1f)) { fire(context.getString(R.string.ctrl_climate_on)) { deps.control.send(Command.AC_ON) } }
-                QuickAction(stringResource(R.string.ctrl_locate), Icons.Filled.Campaign, Modifier.weight(1f)) { fire(context.getString(R.string.ctrl_flash_horn)) { deps.control.send(Command.FLASH_HORN) } }
+                    accent = MaterialTheme.colorScheme.primary) { fire(Command.UNLOCK) }
+                QuickAction(stringResource(R.string.ctrl_lock), Icons.Filled.Lock, Modifier.weight(1f)) { fire(Command.LOCK) }
+                QuickAction(stringResource(R.string.ctrl_climate), Icons.Filled.Thermostat, Modifier.weight(1f)) { fire(Command.AC_ON) }
+                if (findModes.isNotEmpty()) QuickAction(stringResource(R.string.ctrl_locate), Icons.Filled.Campaign, Modifier.weight(1f)) { locate = true }
             }
         }
 
@@ -143,7 +170,7 @@ fun ControlsScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     cmds.forEach { cmd ->
-                        CommandTile(cmd.title, iconFor(cmd), onClick = { fire(cmd.title) { deps.control.send(cmd) } })
+                        CommandTile(cmd.title, iconFor(cmd), onClick = { if (cmd.pinParameter != null) pinFor = cmd else fire(cmd) })
                     }
                 }
             }
@@ -249,7 +276,6 @@ private fun VehicleStatusCard(deps: Deps) {
                     StatusRow(stringResource(R.string.ctrl_odometer), maint?.odometer?.let { stringResource(R.string.ctrl_km_fmt, it) })
                     StatusRow(stringResource(R.string.ctrl_interior_temp), climate?.interiorTemp?.takeIf { it.isNotBlank() }?.let { stringResource(R.string.ctrl_celsius_fmt, it) })
                     StatusRow(stringResource(R.string.ctrl_exterior_temp), climate?.exteriorTemp?.takeIf { it.isNotBlank() }?.let { stringResource(R.string.ctrl_celsius_fmt, it) })
-                    // Doors/trunk: 0 = closed, anything else = open.
                     val doors = listOf(
                         stringResource(R.string.ctrl_door_driver) to safety?.doorOpenStatusDriver,
                         stringResource(R.string.ctrl_door_passenger) to safety?.doorOpenStatusPassenger,
@@ -257,10 +283,12 @@ private fun VehicleStatusCard(deps: Deps) {
                         stringResource(R.string.ctrl_door_passenger_rear) to safety?.doorOpenStatusPassengerRear,
                         stringResource(R.string.ctrl_door_trunk) to safety?.trunkOpenStatus,
                     )
-                    val open = doors.filter { (_, v) -> !v.isNullOrBlank() && v != "0" }.map { it.first }
-                    val anyKnown = doors.any { (_, v) -> !v.isNullOrBlank() }
-                    if (anyKnown) StatusRow(stringResource(R.string.ctrl_doors_trunk),
-                        if (open.isEmpty()) stringResource(R.string.ctrl_all_closed) else stringResource(R.string.ctrl_open_fmt, open.joinToString(", ")))
+                    val readings = doors.map { (name, raw) -> name to reportedPanelOpen(raw) }
+                    StatusRow(stringResource(R.string.ctrl_doors_trunk), when (anyReportedOpen(readings.map { it.second })) {
+                        true -> stringResource(R.string.ctrl_open_fmt, readings.filter { it.second == true }.joinToString(", ") { it.first })
+                        false -> stringResource(R.string.ctrl_all_closed)
+                        null -> stringResource(R.string.ctrl_status_incomplete)
+                    })
                     status?.updateTime?.let {
                         Text(stringResource(R.string.ctrl_updated_fmt, java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
                             .format(java.util.Date(it))),
@@ -335,18 +363,14 @@ private fun ProximityCard(deps: Deps) {
                         Text(stringResource(R.string.ctrl_proximity_unlock), fontWeight = FontWeight.SemiBold)
                         Text(
                             if (cfg.isProximityCalibrated) stringResource(R.string.ctrl_rssi_approach)
-                            else stringResource(R.string.ctrl_calibrate_hint),
+                            else stringResource(R.string.setup_calibration_recommended),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
                 Switch(
-                    // The persisted setting is the source of truth; the foreground key service reacts to
-                    // it. GATED on a proximity calibration existing (same as the Key-tab toggle): without
-                    // measured door/6 m anchors approach-unlock is unavailable.
-                    checked = cfg.proximityEnabled && cfg.isProximityCalibrated,
-                    enabled = cfg.isProximityCalibrated,
+                    checked = cfg.proximityEnabled,
                     onCheckedChange = { on ->
                         deps.config.update { it.copy(proximityEnabled = on) }
                         if (on) {

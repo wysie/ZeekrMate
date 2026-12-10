@@ -3,22 +3,48 @@ package com.openzeekr.app.remote
 import android.util.Base64
 import com.openzeekr.app.config.ConfigStore
 import com.openzeekr.app.net.ApiClient
+import com.openzeekr.app.net.model.BaseResponse
+import com.openzeekr.app.net.model.Inbox
+import com.openzeekr.app.net.model.InboxMessage
+import com.openzeekr.app.net.model.SwitchReceipts
+import com.openzeekr.app.net.model.forDisplay
+import com.openzeekr.app.net.model.InboxReadSummary
+import com.openzeekr.app.net.VehicleRequest
+import com.openzeekr.app.net.model.BookingTravelSetting
+import com.openzeekr.app.net.model.ChargingPlanV1
+import com.openzeekr.app.net.model.ChargingPlanV1Request
+import com.openzeekr.app.net.model.FridgeProtocol
+import com.openzeekr.app.net.model.GrilleFinish
 import com.openzeekr.app.net.model.LoginRequest
+import com.openzeekr.app.net.model.ModifyVehicleRequest
 import com.openzeekr.app.net.model.RemoteControlResponse
 import com.openzeekr.app.net.model.SentryLiveTokenReq
 import com.openzeekr.app.net.model.SentryUploadReq
 import com.openzeekr.app.net.model.SentryVideoDetail
-import com.openzeekr.app.net.model.ModifyVehicleRequest
 import com.openzeekr.app.net.model.ServiceParameter
 import com.openzeekr.app.net.model.VehicleGarage
 import com.openzeekr.app.net.model.VehicleInfo
 import com.openzeekr.app.net.model.VehicleStatus
 import com.openzeekr.app.net.model.VehicleStatusBean
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import com.openzeekr.app.net.model.matchesDeparture
+import com.openzeekr.app.net.model.nextDepartureSlot
+import com.openzeekr.app.net.model.reportedGrilleFinish
+import com.openzeekr.app.net.model.InboxCursor
+import com.openzeekr.app.net.model.InboxPage
+import com.openzeekr.app.net.model.readInboxPage
 import java.security.KeyFactory
 import java.security.spec.X509EncodedKeySpec
 import javax.crypto.Cipher
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.contentOrNull
 
 /** Thin result wrapper so the UI can show ok/error uniformly. */
 sealed interface CallResult<out T> {
@@ -27,8 +53,13 @@ sealed interface CallResult<out T> {
 }
 
 private inline fun <T> guarded(block: () -> T): CallResult<T> =
-    runCatching { CallResult.Ok(block()) }
-        .getOrElse { CallResult.Err(it.message ?: it.javaClass.simpleName) }
+    try {
+        CallResult.Ok(block())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        CallResult.Err(failure.userMessage())
+    }
 
 /**
  * User message for a sentry/sentinel failure. The `sentinel-monitoring-service` is
@@ -66,15 +97,26 @@ class AuthRepository(private val store: ConfigStore, private val client: ApiClie
 
 class RemoteControlRepository(private val store: ConfigStore, private val client: ApiClient) {
 
+    private val switchReceipts = SwitchReceipts()
+
+    fun displayMessage(message: InboxMessage): InboxMessage = message.forDisplay { event ->
+        val cfg = store.current()
+        if (cfg.accessToken.isBlank()) null
+        else switchReceipts.lookup(cfg.accountUuid.ifBlank { cfg.userId }, event)
+    }
+
     /** Last status key-structure we logged; used to dump the schema only when it changes (not per poll). */
     private var lastStatusKeyTree: String? = null
 
-    /** Process-wide cache of the azure vehicle-config lookup per VIN (one fetch yields both the real
-     *  exterior paint AND the model series name). A cached entry with both fields blank = looked up, none. */
+    /** Vehicle config per VIN. Retry lookups that returned no paint data. */
     private val configCache = java.util.concurrent.ConcurrentHashMap<String, VehicleConfigInfo>()
 
-    /** The two identity fields we read from the azure config endpoint. Blank string = present-but-empty. */
-    private data class VehicleConfigInfo(val colorName: String, val seriesName: String, val rightHandDrive: Boolean? = null)
+    private data class VehicleConfigInfo(
+        val paintValues: List<String>,
+        val seriesName: String,
+        val rightHandDrive: Boolean?,
+        val grilleFinish: GrilleFinish?,
+    )
 
     /**
      * Left- or right-hand drive, read from the vehicle-config payload. We have not identified a dedicated
@@ -110,11 +152,23 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
 
     /** Fire a catalog command. Physical-actuation ids (RDU_2/RDL_2/RDO/RDC) route through
      *  the ecarx device-api transport (System B); everything else through /ms-remote-control. */
-    suspend fun send(cmd: Command, extraParams: List<ServiceParameter> = emptyList()): CallResult<RemoteControlResponse> =
+    suspend fun send(
+        cmd: Command,
+        extraParams: List<ServiceParameter> = emptyList(),
+        vehicle: VehicleRequest? = null,
+    ): CallResult<RemoteControlResponse> =
         withContext(Dispatchers.IO) {
             guarded {
                 val cfg = store.current()
-                require(cfg.vin.isNotBlank()) { "VIN not configured" }
+                require(cfg.vin.isNotBlank()) { "Select a vehicle and try again." }
+                require(vehicle == null || vehicle.vin == cfg.vin) { "Selected vehicle changed" }
+                val target = if (cmd.securityControl != null) VehicleRequest(cfg.vin) else vehicle
+                cmd.securityControl?.let { feature ->
+                    require(!feature.ownerOnly || cfg.isOwner) { "Only the vehicle owner can use this control." }
+                    val equipment = (capabilities(cfg.vin) as? CallResult.Ok)?.value
+                    require(equipment?.known == true) { "Couldn’t check which controls this car supports. Try again." }
+                    require(feature.available(equipment, cfg.isOwner)) { "This control is unavailable for this car." }
+                }
                 // The vehicle only executes remote commands for the account's ONLINE
                 // device. Stock heartbeats app/hb continuously; refresh our online
                 // status right before the command so the TSP doesn't reject execution
@@ -124,26 +178,38 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
                 // yet the cloud still 200s - so the app used to report a false "done". Block only when the
                 // car is POSITIVELY unlocked; an unknown/unavailable lock state fails open (we don't want a
                 // transient status hiccup to block a command that would have worked).
-                if (cmd.requiresLocked && isCarLocked() == false) {
+                if (cmd.requiresLocked && isCarLocked(target) == false) {
                     error("The car must be locked for this to work. Lock it first, then try again.")
                 }
-                if (cmd.serviceId == "RCS") {
+                val response = if (cmd.serviceId == "RCS") {
                     // Charging (limit / start / stop) is its OWN service — ms-charge-manage, NOT
                     // ms-remote-control. Same body shape; different path. Routing RCS through
                     // ms-remote-control was the "charge setting returns error". (Captured 2026-09-16.)
-                    val resp = client.api.sendChargeControl(cmd.toRequest(extraParams = extraParams))
-                    resp.data ?: error(resp.message ?: "charge command failed (code=${resp.code})")
+                    val resp = client.api.sendChargeControl(cmd.toRequest(extraParams = extraParams), vehicle)
+                    resp.commandAcknowledgement(cmd.serviceId)
                 } else if (cmd.usesSystemB) {
                     // Flat body, PUT /remote-control/vehicle/telematics/{vin}, ecarx success sentinel.
-                    val resp = client.api.ecarxControl(cfg.vin, cmd.toEcarxRequest(cfg.userId, extraParams))
-                    if (!resp.ok) error(resp.message ?: "command failed (code=${resp.code})")
-                    resp.data ?: RemoteControlResponse(serviceId = cmd.serviceId, status = "ok")
+                    val resp = client.api.ecarxControl(cfg.vin, cmd.toEcarxRequest(cfg.userId, extraParams), vehicle)
+                    if (!resp.ok || resp.data?.isRejected == true) {
+                        error(vehicleRejection(resp.code?.toString(), resp.msg, resp.message))
+                    }
+                    resp.data ?: RemoteControlResponse(serviceId = cmd.serviceId)
                 } else {
                     // Body = command/serviceId/setting{serviceParameters,...}; the account is
                     // identified by the bearer token + X-VIN header, not a body field.
-                    val resp = client.api.sendControl(cmd.toRequest(extraParams = extraParams))
-                    resp.data ?: error(resp.message ?: "command failed (code=${resp.code})")
+                    cmd.securityControl?.let { feature ->
+                        val current = store.current()
+                        require(current.vin == cfg.vin && current.userId == cfg.userId && current.accountUuid == cfg.accountUuid &&
+                            (!feature.ownerOnly || current.isOwner)) { "Vehicle or account changed. Try again." }
+                    }
+                    val resp = client.api.sendControl(cmd.toRequest(extraParams = extraParams), target)
+                    resp.commandAcknowledgement(cmd.serviceId)
                 }
+                if (!response.operationId.isNullOrBlank()) {
+                    switchReceipts.record(cfg.accountUuid.ifBlank { cfg.userId }, cfg.vin,
+                        response.operationId, cmd.switchName(extraParams))
+                }
+                response
             }
         }
 
@@ -151,21 +217,76 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
      *  false=unlocked ("0"), null=unknown (status unavailable, empty, or any other value). The caller
      *  blocks only on a definite `false`, so a status failure fails open. Assumes [send] already
      *  heartbeated (online), so this read is fresh. */
-    private suspend fun isCarLocked(): Boolean? =
+    private suspend fun isCarLocked(vehicle: VehicleRequest?): Boolean? =
         runCatching {
-            client.api.vehicleStatus().data
+            client.api.vehicleStatus(vehicle = vehicle).data
                 ?.let { VehicleStatus.parse(it) }
                 ?.additionalVehicleStatus?.drivingSafetyStatus?.centralLockingStatus
         }.getOrNull()?.let { when (it) { "1" -> true; "0" -> false; else -> null } }
 
     /** Per-VIN supported functions (drives button visibility). Fail-open on error. */
-    suspend fun capabilities(): CallResult<com.openzeekr.app.net.model.VehicleCapabilities> = withContext(Dispatchers.IO) {
-        guarded { com.openzeekr.app.net.model.VehicleCapabilityParse.parse(client.api.vehicleCapability().data) }
+    suspend fun capabilities(vin: String): CallResult<com.openzeekr.app.net.model.VehicleCapabilities> = withContext(Dispatchers.IO) {
+        guarded {
+            val response = client.api.vehicleCapability(VehicleRequest(vin))
+            response.requireVehicleAcceptance("Couldn’t check which controls this car supports.")
+            com.openzeekr.app.net.model.VehicleCapabilityParse.parse(response.data)
+        }
+    }
+
+    suspend fun fridgeStatus(vin: String = store.current().vin): CallResult<FridgeStatus> =
+        withContext(Dispatchers.IO) {
+            guarded {
+                require(vin.isNotBlank() && store.current().vin == vin) { "Selected vehicle changed" }
+                val response = client.api.fridgeStatus(VehicleRequest(vin))
+                response.requireVehicleAcceptance("The car’s fridge status is unavailable.")
+                FridgeStatus.fromVtm(response.data ?: error("The car’s fridge status is unavailable."))
+            }
+        }
+
+    suspend fun sendFridge(
+        protocol: FridgeProtocol,
+        on: Boolean,
+        temperature: Double,
+        thermostat: Boolean,
+        durationMinutes: Int?,
+        temperatureLimits: FridgeTemperatureLimits,
+        vin: String,
+    ): CallResult<FridgeChange> {
+        if (on && !temperatureLimits.allows(temperature)) {
+            return CallResult.Err("Temperature is outside the refrigerator's supported range")
+        }
+        val target = if (on) temperature else temperatureLimits.normalize(temperature)
+        val (command, parameters) = protocol.command(on, target, thermostat, durationMinutes)
+        val sent = send(command, parameters, VehicleRequest(vin))
+        if (sent is CallResult.Err) return sent
+        if (protocol != FridgeProtocol.ZAJ) return CallResult.Ok(FridgeChange.AcceptedWithoutReadback)
+
+        val pending = FridgeChange.AwaitingReport(on, target, thermostat, durationMinutes)
+        val confirmed = awaitMatchingVehicleReport(8_000L, listOf(500L, 1_200L, 1_200L, 1_200L),
+            selected = { store.current().vin == vin },
+            read = { (fridgeStatus(vin) as? CallResult.Ok)?.value }, matches = pending::matches)
+        currentCoroutineContext().ensureActive()
+        if (store.current().vin != vin) return CallResult.Err("Selected vehicle changed")
+        // The car accepted the command. A stale or missing status is inconclusive.
+        return CallResult.Ok(confirmed?.let { FridgeChange.Confirmed(it) } ?: pending)
     }
 
     /** The car's connectivity data-plan usage (eSIM "traffic volume"). VIN via X-VIN header. */
-    suspend fun trafficReport(): CallResult<com.openzeekr.app.net.model.TrafficReport> = withContext(Dispatchers.IO) {
-        guarded { client.api.trafficReport().data ?: error("no data-usage data") }
+    suspend fun trafficReport(vin: String): CallResult<com.openzeekr.app.net.model.TrafficReport> = withContext(Dispatchers.IO) {
+        guarded {
+            require(vin.isNotBlank() && store.current().vin == vin) { "Selected vehicle changed" }
+            val response = client.api.trafficReport(VehicleRequest(vin))
+            response.requireVehicleAcceptance("Vehicle data usage is unavailable.")
+            response.data ?: error("Vehicle data usage is unavailable.")
+        }
+    }
+
+    suspend fun chargeLimit(vin: String): CallResult<Int> = withContext(Dispatchers.IO) {
+        guarded {
+            require(vin.isNotBlank() && store.current().vin == vin) { "Selected vehicle changed" }
+            val response = client.api.chargeLimit(VehicleRequest(vin))
+            parseChargeLimitTenths(response.data) ?: error(response.message ?: "Charge limit unavailable")
+        }
     }
 
     /**
@@ -174,12 +295,12 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
      * the cloud has us marked ONLINE and returns a fresh snapshot. VIN rides in the
      * X-VIN header; the query params (latest=false, target=new) mirror the stock app.
      */
-    suspend fun status(): CallResult<VehicleStatusBean> = withContext(Dispatchers.IO) {
+    suspend fun status(vin: String = store.current().vin): CallResult<VehicleStatusBean> = withContext(Dispatchers.IO) {
         guarded {
-            val cfg = store.current()
-            require(cfg.vin.isNotBlank()) { "VIN not configured" }
+            require(vin.isNotBlank() && store.current().vin == vin) { "Selected vehicle changed" }
             runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
-            val resp = client.api.vehicleStatus()
+            val resp = client.api.vehicleStatus(vehicle = VehicleRequest(vin))
+            resp.requireVehicleAcceptance("Vehicle status is unavailable.")
             val obj = resp.data ?: error(resp.message ?: "status failed (code=${resp.code})")
             // PII-safe: log only the key STRUCTURE (names, never values like VIN/GPS/SOC) so an
             // unexpected shape can be diagnosed. The schema is static across polls, so log it only
@@ -199,11 +320,12 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
      *  The raw `data` mixes strings, nulls and arrays, so we flatten tolerantly: primitives keep
      *  their content, and the glovebox array is reduced to a synthetic `gloveboxLocked` ("1"/"0")
      *  read off boxId 3's `status` — the toggles bind to that instead of the raw array. */
-    suspend fun controlState(): CallResult<Map<String, String>> = withContext(Dispatchers.IO) {
+    suspend fun controlState(vin: String = store.current().vin): CallResult<Map<String, String>> = withContext(Dispatchers.IO) {
         guarded {
-            val cfg = store.current()
-            require(cfg.vin.isNotBlank()) { "VIN not configured" }
-            val data = client.api.remoteControlState().data ?: error("state failed")
+            require(vin.isNotBlank() && store.current().vin == vin) { "Selected vehicle changed" }
+            val response = client.api.remoteControlState(VehicleRequest(vin))
+            response.requireVehicleAcceptance("Vehicle security status is unavailable.")
+            val data = response.data ?: error("Vehicle security status is unavailable.")
             buildMap {
                 for ((k, v) in data) {
                     if (v is kotlinx.serialization.json.JsonNull) continue
@@ -218,6 +340,12 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
             }
         }
     }
+
+    suspend fun awaitControlState(vin: String, control: com.openzeekr.app.net.model.SecurityControl, enabled: Boolean): Boolean =
+        awaitMatchingVehicleReport(14_000L, listOf(500L, 1_400L, 1_400L, 2_500L, 4_000L),
+            selected = { store.current().vin == vin },
+            read = { (controlState(vin) as? CallResult.Ok)?.value?.let(control::reportedState) },
+            matches = { it == enabled }) != null
 
     /** Garage lookup: the car's model / colour / render / nickname (best-effort). Also
      *  refreshes the persisted `isOwner` flag so provisioning picks owner vs shared correctly
@@ -255,14 +383,16 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
             // internal platform code like "CC1E"), so the hero mis-tints and CarCatalog.forModel can't map
             // the car. The AUTHORITATIVE source for both is the azure config endpoint: data.exDecoration.
             // featureName ("Mystic Lilac"/"Tech Grey") and data.seriesName ("Zeekr 7GT EU"/"Zeekr 001 ...").
-            // Prefer them whenever present (one call, cached per VIN); fall back to the vehicle-list values
-            // only when the lookup fails or a field is blank.
+            // Prefer config values and keep the vehicle-list paint names and codes as additional candidates.
             val colored = if (info != null && activeVin.isNotBlank()) {
                 val cfg = vehicleConfigInfo(activeVin)
+                val paints = (cfg?.paintValues.orEmpty() + listOfNotNull(info.colorName) + info.alternatePaintValues).distinct()
                 info.copy(
-                    colorName = cfg?.colorName?.ifBlank { null } ?: info.colorName,
+                    colorName = paints.firstOrNull(),
+                    alternatePaintValues = paints.drop(1),
                     model = cfg?.seriesName?.ifBlank { null } ?: info.model,
                     rightHandDrive = cfg?.rightHandDrive,
+                    grilleFinish = cfg?.grilleFinish ?: info.grilleFinish,
                 )
             } else info
             colored?.also { if (it.isOwner != store.current().isOwner) store.update { c -> c.copy(isOwner = it.isOwner) } }
@@ -283,24 +413,33 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
         val info = runCatching {
             val url = "${store.current().azureHost}/overseas-app/ucd/service/vehicle/config/$vin"
             val data = client.api.vehicleConfig(url).data as? kotlinx.serialization.json.JsonObject
+                ?: return@runCatching null
             fun str(v: kotlinx.serialization.json.JsonElement?) =
-                (v as? kotlinx.serialization.json.JsonPrimitive)?.content?.trim().orEmpty()
-            val color = str(
-                (data?.get("exDecoration") as? kotlinx.serialization.json.JsonObject)?.get("featureName"),
+                (v as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val exterior = data["exDecoration"] as? kotlinx.serialization.json.JsonObject
+            val paints = listOf(str(exterior?.get("featureName")), str(exterior?.get("featureCode")))
+                .filter { it.isNotBlank() }
+            VehicleConfigInfo(
+                paints, seriesName = str(data["seriesName"]), rightHandDrive = steeringSide(data),
+                grilleFinish = reportedGrilleFinish(data),
             )
-            val series = str(data?.get("seriesName"))
-            VehicleConfigInfo(colorName = color, seriesName = series, rightHandDrive = steeringSide(data))
         }.getOrNull()
-        configCache[vin] = info ?: VehicleConfigInfo("", "")   // cache the miss too (don't re-fetch every poll)
+        if (info != null && info.paintValues.isNotEmpty()) configCache[vin] = info
         com.openzeekr.app.util.Logx.d("veh",
-            "config for …${vin.takeLast(4)}: paint=${info?.colorName?.ifBlank { null } ?: "(none)"} " +
+            "config for …${vin.takeLast(4)}: paint=${info?.paintValues?.firstOrNull() ?: "(none)"} " +
                 "series=${info?.seriesName?.ifBlank { null } ?: "(none)"}")
         return info
     }
 
     /** Rename the car (cloud). vehicleId is optional; the backend also keys off X-VIN. */
-    suspend fun renameVehicle(name: String, vehicleId: String? = null): CallResult<Unit> = withContext(Dispatchers.IO) {
-        guarded { client.api.modifyVehicle(ModifyVehicleRequest(id = vehicleId, vehNickname = name)); Unit }
+    suspend fun renameVehicle(name: String, vehicleId: String? = null, vin: String = store.current().vin): CallResult<Unit> = withContext(Dispatchers.IO) {
+        guarded {
+            val response = client.api.modifyVehicle(ModifyVehicleRequest(id = vehicleId, vehNickname = name), VehicleRequest(vin))
+            response.requireVehicleAcceptance()
+            check(response.success == true || !response.code.isNullOrBlank() || response.data != null) {
+                "The server didn’t confirm the new name."
+            }
+        }
     }
 }
 
@@ -347,10 +486,7 @@ class ShareRepository(private val store: ConfigStore, private val client: ApiCli
                         shareId = invite.shareId, toUserId = uid, isAccept = accept,
                     )
                 )
-                // Success = success flag OR the standard "000000" code. Only treat a clearly-failed
-                // response (not successful AND a non-OK code) as an error.
-                val ok = resp.success || resp.code == null || resp.code == "000000"
-                if (!ok) throw IllegalStateException(resp.message ?: "accept failed (${resp.code})")
+                resp.requireAcknowledgement("Invitation response unconfirmed. Refresh your invitations.")
                 com.openzeekr.app.util.Logx.d("share", "${if (accept) "accepted" else "declined"} shareId=${invite.shareId}")
                 if (!accept) return@guarded null
                 // Pull the fresh list so the newly shared car enters the garage, then activate it.
@@ -381,25 +517,45 @@ class ShareRepository(private val store: ConfigStore, private val client: ApiCli
         guarded {
             val cfg = store.current()
             val ids = listOf(cfg.userId, cfg.accountUuid).filter { it.isNotBlank() }.distinct()
-            if (ids.isEmpty()) return@guarded emptyList()
-            var all = emptyList<com.openzeekr.app.net.model.ShareGrant>()
+            check(ids.isNotEmpty()) { "Sign in to check vehicle sharing." }
+            val grants = linkedMapOf<String, com.openzeekr.app.net.model.ShareGrant>()
             for (id in ids) {
-                all = com.openzeekr.app.net.model.ShareOwner.parseList(client.api.ownerShareList(userId = id).data)
-                com.openzeekr.app.util.Logx.d("share", "owner/list(userId=…${id.takeLast(6)}): ${all.size} share(s)")
-                if (all.isNotEmpty()) break
+                var page = 1
+                while (true) {
+                    val response = client.api.ownerShareList(userId = id, current = page, pageSize = 50, vehicle = VehicleRequest(cfg.vin))
+                    response.requireVehicleAcceptance("Sharing list unavailable.")
+                    val rows = com.openzeekr.app.net.model.ShareOwner.rows(response.data)
+                        ?: error("The service did not return a sharing list.")
+                    val items = com.openzeekr.app.net.model.ShareOwner.parseList(rows)
+                    check(items.size == rows.size) { "The sharing list is incomplete." }
+                    val before = grants.size
+                    items.forEach { grants[it.shareId] = it }
+                    if (rows.size < 50) break
+                    check(grants.size > before && ++page <= 100) { "The sharing list is incomplete." }
+                }
+                if (grants.isNotEmpty()) break
             }
-            all
+            grants.values.toList()
         }
     }
 
     /** Revoke a share the owner granted (ends the other person's access). Minimal body = {shareId}. */
     suspend fun revoke(share: com.openzeekr.app.net.model.ShareGrant): CallResult<Unit> = withContext(Dispatchers.IO) {
         guarded {
+            val selected = store.current()
+            val vehicle = VehicleRequest(selected.vin)
+            require(vehicle.vin.isNotBlank()) { "Select the vehicle before changing sharing." }
             val resp = client.api.ownerShareCancel(
-                com.openzeekr.app.net.model.OwnerCancelShareRequest(shareId = share.shareId),
+                com.openzeekr.app.net.model.OwnerCancelShareRequest(shareId = share.shareId), vehicle,
             )
-            val ok = resp.success || resp.code == null || resp.code == "000000"
-            if (!ok) throw IllegalStateException(resp.message ?: "revoke failed (${resp.code})")
+            resp.requireVehicleAcceptance("Revocation was rejected.")
+            val roster = (myShares() as? CallResult.Ok)?.value
+                ?: error("Unable to confirm removal. Refresh sharing to check access.")
+            val current = store.current()
+            check(current.vin == selected.vin && current.accountUuid == selected.accountUuid && current.userId == selected.userId) {
+                "The account or vehicle changed. Refresh sharing to check access."
+            }
+            check(roster.none { it.shareId == share.shareId }) { "This person still appears in the sharing list. Refresh to check again." }
             com.openzeekr.app.util.Logx.d("share", "revoked shareId=${share.shareId}")
             Unit
         }
@@ -415,11 +571,12 @@ class ShareRepository(private val store: ConfigStore, private val client: ApiCli
      * + album), shareType 2 (permanent). The owner and car are derived server-side (bearer + X-VIN
      * header). Returns Ok on an accepted create; the UI reloads the list and shows success/fail.
      */
-    suspend fun createShare(email: String): CallResult<Unit> = withContext(Dispatchers.IO) {
+    suspend fun createShare(email: String, vin: String): CallResult<Unit> = withContext(Dispatchers.IO) {
         guarded {
             val addr = email.trim()
             require(addr.contains('@') && addr.length >= 3) { "Enter a valid email address" }
             val cfg = store.current()
+            require(vin.isNotBlank() && cfg.vin == vin) { "The selected vehicle changed." }
             val resp = client.api.ownerShareCreate(
                 com.openzeekr.app.net.model.OwnerCreateShareRequest(
                     toUserEmail = addr,
@@ -427,14 +584,11 @@ class ShareRepository(private val store: ConfigStore, private val client: ApiCli
                     shareType = 2,
                     serviceCodeList = listOf("digital-key", "remote-control", "view-vehicle-location", "view-vehicle-album"),
                     supportSubSharing = 0,
-                    vin = cfg.vin.ifBlank { null },
+                    vin = vin,
                     systemType = "GEEA2.0",
-                ),
+                ), VehicleRequest(vin),
             )
-            val ok = resp.success || resp.code == null || resp.code == "000000"
-            if (!ok) throw IllegalStateException(
-                resp.message?.takeIf { it.isNotBlank() } ?: "the server rejected the share (code ${resp.code})",
-            )
+            resp.requireAcknowledgement("Invitation unconfirmed. Refresh sharing before trying again.")
             com.openzeekr.app.util.Logx.d("share", "createShare(${addr.substringBefore('@')}@…) accepted")
             Unit
         }
@@ -449,36 +603,37 @@ class ShareRepository(private val store: ConfigStore, private val client: ApiCli
  * capture while an update is actually available).
  */
 class OtaRepository(private val store: ConfigStore, private val client: ApiClient) {
-    suspend fun checkUpdate(): CallResult<com.openzeekr.app.net.model.OtaStatus> = withContext(Dispatchers.IO) {
+    suspend fun checkUpdate(vin: String): CallResult<com.openzeekr.app.net.model.OtaStatus> = withContext(Dispatchers.IO) {
         guarded {
             val cfg = store.current()
-            val vin = cfg.vin
-            require(vin.isNotBlank()) { "No active car selected" }
+            require(vin.isNotBlank() && vin == cfg.vin) { "The selected vehicle changed." }
             // The versionV2 body wants the raw platform codes (modelCode=year, seriesCode/vehicleModelNo=
             // appModelCode); pull them from the vehicle-list for the active VIN.
             val all = VehicleGarage.parseAll(client.api.vehicleList(needSharedCar = true).data)
-            val info = all.firstOrNull { it.vin == vin } ?: all.firstOrNull()
-            val seriesCode = info?.appModelCode.orEmpty()
+            val info = requireNotNull(all.firstOrNull { it.vin == vin }) { "The selected vehicle is missing from your garage." }
+            val seriesCode = info.appModelCode.orEmpty()
             val url = "${cfg.azureHost.trimEnd('/')}/overseas-app/ota/os/versionV2"
             val resp = client.api.otaVersion(
                 url,
                 com.openzeekr.app.net.model.OtaVersionRequest(
-                    modelCode = info?.appYearCode.orEmpty(),
+                    modelCode = info.appYearCode.orEmpty(),
                     seriesCode = seriesCode,
                     vehicleModelNo = seriesCode,
                     vehicleVin = vin,
                 ),
+                VehicleRequest(vin),
             )
             // Server can answer HTTP 200 with success=false (data null) - e.g. a SHARED (non-owner)
             // account: code 3000013 "human-vehicle relationship cannot be operated". Don't parse null
             // into an empty status (that showed a silent "Current version: Unknown"); surface it. (#23)
-            if (!resp.success) {
+            if (resp.success != true) {
                 throw IllegalStateException(
                     if (resp.code == "3000013" || resp.msg?.contains("relationship", ignoreCase = true) == true)
                         "Software updates are managed by the car's owner account - not available on a shared key."
                     else resp.msg?.takeIf { it.isNotBlank() } ?: "the update check was rejected by the server",
                 )
             }
+            resp.requireAcknowledgement("Vehicle update status unavailable.")
             com.openzeekr.app.net.model.Ota.parse(resp.data)
         }
     }
@@ -488,31 +643,31 @@ class OtaRepository(private val store: ConfigStore, private val client: ApiClien
      * manual kick (status still NEWBORN/NEW). Returns the fresh status after the call so the UI can poll.
      * The package download + flash happen on the car; we only orchestrate and read `newStatus`/`progress`.
      */
-    suspend fun startDownload(): CallResult<com.openzeekr.app.net.model.OtaStatus> = withContext(Dispatchers.IO) {
+    suspend fun startDownload(vin: String): CallResult<com.openzeekr.app.net.model.OtaStatus> = withContext(Dispatchers.IO) {
         guarded {
             val cfg = store.current()
-            val vin = cfg.vin
-            require(vin.isNotBlank()) { "No active car selected" }
+            require(vin.isNotBlank() && vin == cfg.vin) { "The selected vehicle changed." }
             val all = VehicleGarage.parseAll(client.api.vehicleList(needSharedCar = true).data)
-            val info = all.firstOrNull { it.vin == vin } ?: all.firstOrNull()
-            val seriesCode = info?.appModelCode.orEmpty()
+            val info = requireNotNull(all.firstOrNull { it.vin == vin }) { "The selected vehicle is missing from your garage." }
+            val seriesCode = info.appModelCode.orEmpty()
             val base = cfg.azureHost.trimEnd('/')
-            runCatching {
-                client.api.otaDownload(
+            client.api.otaDownload(
                     "$base/overseas-app/ota/os/download",
                     com.openzeekr.app.net.model.OtaActionRequest(vehicleModelNo = seriesCode, vehicleVin = vin),
-                )
-            }
+                VehicleRequest(vin),
+            ).requireAcknowledgement("Download request unconfirmed.")
             // Re-read status straight after so the UI reflects the new phase (DOWNLOAD-STARTED/PROGRESS).
             val resp = client.api.otaVersion(
                 "$base/overseas-app/ota/os/versionV2",
                 com.openzeekr.app.net.model.OtaVersionRequest(
-                    modelCode = info?.appYearCode.orEmpty(),
+                    modelCode = info.appYearCode.orEmpty(),
                     seriesCode = seriesCode,
                     vehicleModelNo = seriesCode,
                     vehicleVin = vin,
                 ),
+                VehicleRequest(vin),
             )
+            resp.requireAcknowledgement("Vehicle update status unavailable.")
             com.openzeekr.app.net.model.Ota.parse(resp.data)
         }
     }
@@ -524,26 +679,26 @@ class OtaRepository(private val store: ConfigStore, private val client: ApiClien
      * current versionV2 first for the assignment id / order id / versions the body needs. Returns the fresh
      * status after. The car does the actual flash; HTTP 200 just means the command was accepted.
      */
-    suspend fun install(now: Boolean, scheduledTime: String? = null): CallResult<com.openzeekr.app.net.model.OtaStatus> =
+    suspend fun install(vin: String, now: Boolean, scheduledTime: String? = null): CallResult<com.openzeekr.app.net.model.OtaStatus> =
         withContext(Dispatchers.IO) {
             guarded {
                 val cfg = store.current()
-                val vin = cfg.vin
-                require(vin.isNotBlank()) { "No active car selected" }
+                require(vin.isNotBlank() && vin == cfg.vin) { "The selected vehicle changed." }
                 if (!now) require(!scheduledTime.isNullOrBlank()) { "No scheduled time" }
                 val all = VehicleGarage.parseAll(client.api.vehicleList(needSharedCar = true).data)
-                val info = all.firstOrNull { it.vin == vin } ?: all.firstOrNull()
-                val seriesCode = info?.appModelCode.orEmpty()
+                val info = requireNotNull(all.firstOrNull { it.vin == vin }) { "The selected vehicle is missing from your garage." }
+                val seriesCode = info.appModelCode.orEmpty()
                 val base = cfg.azureHost.trimEnd('/')
                 val versionUrl = "$base/overseas-app/ota/os/versionV2"
                 suspend fun check() = com.openzeekr.app.net.model.Ota.parse(
                     client.api.otaVersion(
                         versionUrl,
                         com.openzeekr.app.net.model.OtaVersionRequest(
-                            modelCode = info?.appYearCode.orEmpty(),
+                            modelCode = info.appYearCode.orEmpty(),
                             seriesCode = seriesCode, vehicleModelNo = seriesCode, vehicleVin = vin,
                         ),
-                    ).data
+                        VehicleRequest(vin),
+                    ).also { it.requireAcknowledgement("Vehicle update status unavailable.") }.data
                 )
                 val st = check()
                 val assignId = requireNotNull(st.availableAssignmentId) { "No assignment to install" }
@@ -560,7 +715,8 @@ class OtaRepository(private val store: ConfigStore, private val client: ApiClien
                         vehicleTargetVersion = st.targetVersion.orEmpty(),
                         vehicleVin = vin,
                     ),
-                )
+                    VehicleRequest(vin),
+                ).requireAcknowledgement("Installation request unconfirmed.")
                 check()   // re-read so the UI reflects INSTALLATION-CONSENT-* immediately
             }
         }
@@ -571,24 +727,24 @@ class OtaRepository(private val store: ConfigStore, private val client: ApiClien
      * remote control stays blocked. Cancel aborts the assignment so the cloud can re-sync. Does NOT finalize
      * the update. Returns the fresh status after. Reads versionV2 first for the assignment id / order / versions.
      */
-    suspend fun cancel(): CallResult<com.openzeekr.app.net.model.OtaStatus> = withContext(Dispatchers.IO) {
+    suspend fun cancel(vin: String): CallResult<com.openzeekr.app.net.model.OtaStatus> = withContext(Dispatchers.IO) {
         guarded {
             val cfg = store.current()
-            val vin = cfg.vin
-            require(vin.isNotBlank()) { "No active car selected" }
+            require(vin.isNotBlank() && vin == cfg.vin) { "The selected vehicle changed." }
             val all = VehicleGarage.parseAll(client.api.vehicleList(needSharedCar = true).data)
-            val info = all.firstOrNull { it.vin == vin } ?: all.firstOrNull()
-            val seriesCode = info?.appModelCode.orEmpty()
+            val info = requireNotNull(all.firstOrNull { it.vin == vin }) { "The selected vehicle is missing from your garage." }
+            val seriesCode = info.appModelCode.orEmpty()
             val base = cfg.azureHost.trimEnd('/')
             val versionUrl = "$base/overseas-app/ota/os/versionV2"
             suspend fun check() = com.openzeekr.app.net.model.Ota.parse(
                 client.api.otaVersion(
                     versionUrl,
                     com.openzeekr.app.net.model.OtaVersionRequest(
-                        modelCode = info?.appYearCode.orEmpty(),
+                        modelCode = info.appYearCode.orEmpty(),
                         seriesCode = seriesCode, vehicleModelNo = seriesCode, vehicleVin = vin,
                     ),
-                ).data
+                    VehicleRequest(vin),
+                ).also { it.requireAcknowledgement("Vehicle update status unavailable.") }.data
             )
             val st = check()
             val assignId = requireNotNull(st.availableAssignmentId) { "No assignment to cancel" }
@@ -603,7 +759,8 @@ class OtaRepository(private val store: ConfigStore, private val client: ApiClien
                     vehicleTargetVersion = st.targetVersion.orEmpty(),
                     vehicleVin = vin,
                 ),
-            )
+                VehicleRequest(vin),
+            ).requireAcknowledgement("Cancellation request unconfirmed.")
             check()
         }
     }
@@ -620,98 +777,109 @@ class InboxRepository(private val store: ConfigStore, private val client: ApiCli
     /** Inbox base URL, region-derived (…/overseas-app/member/inbox). See the companion note on auth. */
     private val INBOX: String get() = store.current().inboxUrl
 
-    /**
-     * The message list. Uses the grouped `/inbox/home` landing (latest preview per category) —
-     * the paged `/inbox` list 400s without a per-category `customTypeId` we can't know up front,
-     * so home is the one call that returns messages with no params. Only page 1 fetches; later
-     * pages return empty (home isn't paged), which the UI treats as "no more".
-     */
-    suspend fun messages(page: Int = 1, pageSize: Int = 30): CallResult<List<com.openzeekr.app.net.model.InboxMessage>> =
-        withContext(Dispatchers.IO) {
-            guarded {
-                if (page > 1) return@guarded emptyList()
-                val cfg = store.current()
-                require(cfg.overseasReady) { NOT_CONFIGURED }
-                runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
-                // /home gives the four groups + each group's `customTypeId`; the FULL per-category
-                // history comes from the paged /inbox list filtered by that id (captured stock flow:
-                // GET /inbox?pageNumber=&pageSize=&customTypeId=<id>&vin= — vin sent EMPTY). We fetch
-                // page 1 of every category and merge, so the list is the real history, not just the
-                // one-preview-per-group /home fallback.
-                val home = client.api.inboxHome("$INBOX/home").data
-                val categories = com.openzeekr.app.net.model.Inbox.homeCategories(home)
-                if (categories.isEmpty()) return@guarded com.openzeekr.app.net.model.Inbox.parseHome(home)
-                val merged = LinkedHashMap<String, com.openzeekr.app.net.model.InboxMessage>()
-                for ((cat, hints) in categories) {
-                    val list = runCatching {
-                        com.openzeekr.app.net.model.Inbox.parse(
-                            client.api.inbox(INBOX, pageNumber = 1, pageSize = pageSize, customTypeId = cat, vin = "").data)
-                    }.getOrDefault(emptyList())
-                    for (m in list) {
-                        merged.putIfAbsent(
-                            m.id ?: "${m.title}:${m.timeMs}",
-                            m.copy(categoryHints = (m.categoryHints + hints).distinct()),
-                        )
-                    }
+    suspend fun messagePage(cursor: InboxCursor? = null, polling: Boolean = false): CallResult<InboxPage> = withContext(Dispatchers.IO) {
+        guarded {
+            val first = cursor ?: run {
+                require(store.current().overseasReady) { NOT_CONFIGURED }
+                try {
+                    com.openzeekr.app.net.AccountLogin(store).heartbeat()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // The inbox request can still succeed with the existing session.
                 }
-                merged.values.sortedByDescending { it.timeMs ?: 0L }
+                val home = client.api.inboxHome("$INBOX/home").checked().data
+                val categories = Inbox.homeCategories(home)
+                if (categories.isEmpty()) return@guarded InboxPage(Inbox.parseHome(home), null)
+                InboxCursor(1, categories)
+            }
+            readInboxPage(first, 30) { category ->
+                try {
+                    val response = client.api.inbox(INBOX, pageNumber = first.page, pageSize = 30, customTypeId = category, vin = "").checked()
+                    Inbox.parse(response.data)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    // The screen retries the whole page. Background alerts from other categories can still arrive.
+                    if (!polling) throw failure
+                    emptyList()
+                }
             }
         }
+    }
 
-    /** Unread badge count = Σ the /home groups' `sum`. (No `/unread` GET — that route 500s.) */
-    suspend fun unreadCount(): CallResult<Int> = withContext(Dispatchers.IO) {
+    private fun <T> BaseResponse<T>.checked(): BaseResponse<T> {
+        check(success != false && (success == true || code == null || code in setOf("000000", "0", "200"))) {
+            msg ?: message ?: "Inbox request failed ($code)"
+        }
+        return this
+    }
+
+    private suspend fun fetchSummary(): InboxReadSummary {
+        val home = client.api.inboxHome("$INBOX/home").checked()
+        return Inbox.readSummary(requireNotNull(home.data) { "Missing inbox summary" })
+    }
+
+    suspend fun readSummary(): CallResult<InboxReadSummary> = withContext(Dispatchers.IO) {
         guarded {
-            if (!store.current().overseasReady) return@guarded 0
+            require(store.current().overseasReady) { NOT_CONFIGURED }
             runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
-            com.openzeekr.app.net.model.Inbox.homeUnread(client.api.inboxHome("$INBOX/home").data)
+            fetchSummary()
         }
     }
 
-    /** Mark a single message read. */
-    suspend fun markRead(id: String): CallResult<Unit> = withContext(Dispatchers.IO) {
-        guarded { require(store.current().overseasReady) { NOT_CONFIGURED }; client.api.inboxMarkRead("$INBOX/$id"); Unit }
+    suspend fun unreadCount(): CallResult<Int> = when (val result = readSummary()) {
+        is CallResult.Ok -> CallResult.Ok(result.value.knownUnread)
+        is CallResult.Err -> result
     }
 
-    /**
-     * Mark every message read. Stock never calls a bulk `/read-all` in ANY capture; the only verified
-     * read operation is `PUT /inbox/{id}` (same as single mark-read). So we mark each currently-fetched
-     * message individually (guaranteed to work), and additionally fire the reversed `/read-all` as a
-     * best-effort catch-all for anything beyond the fetched page (ignored if that route isn't valid).
-     */
-    suspend fun markAllRead(): CallResult<Unit> = withContext(Dispatchers.IO) {
+    suspend fun markRead(id: String): CallResult<Unit> = withContext(Dispatchers.IO) {
+        guarded {
+            require(store.current().overseasReady) { NOT_CONFIGURED }
+            client.api.inboxMarkRead("$INBOX/$id").checked()
+            Unit
+        }
+    }
+
+    /** Read visible messages and walk deeper pages of categories with outstanding unread counts. */
+    suspend fun markAllRead(visible: List<InboxMessage>): CallResult<Unit> = withContext(Dispatchers.IO) {
         guarded {
             val cfg = store.current()
             require(cfg.overseasReady) { NOT_CONFIGURED }
-            // The ONLY verified read op is PUT /inbox/{id}. Issue #42: the old code marked just page 1 of
-            // the merged list, but unread can sit on DEEPER pages of a category (e.g. SYSTEM had 19 unread
-            // on pages 2-3 while page 1 was all-read), so the badge never cleared. Use the /home per-category
-            // `unReadNum` to target ONLY categories that actually have unread, then page through each one
-            // until we've marked that many (or run out of pages) - skipping the many all-read categories.
-            val home = client.api.inboxHome("$INBOX/home").data
-            val targets = com.openzeekr.app.net.model.Inbox.unreadCategories(home) // customTypeId -> unread count
-            var marked = 0
-            for ((cat, want) in targets) {
-                var page = 1
-                var got = 0
-                while (page <= MARK_ALL_MAX_PAGES && got < want) {
-                    val list = runCatching {
-                        com.openzeekr.app.net.model.Inbox.parse(
-                            client.api.inbox(INBOX, pageNumber = page, pageSize = MARK_PAGE_SIZE, customTypeId = cat, vin = "").data)
-                    }.getOrDefault(emptyList())
-                    if (list.isEmpty()) break
-                    for (id in list.filter { !it.read }.mapNotNull { it.id }) {
-                        runCatching { client.api.inboxMarkRead("$INBOX/$id") }
-                        got++; marked++
-                    }
-                    if (list.size < MARK_PAGE_SIZE) break // last page
-                    page++
+            val summary = fetchSummary()
+            val marked = mutableSetOf<String>()
+            suspend fun mark(id: String) {
+                if (id !in marked) {
+                    client.api.inboxMarkRead("$INBOX/$id").checked()
+                    marked.add(id)
                 }
             }
-            // Best-effort catch-all for anything the per-category walk missed (ignored if the route 404s).
-            runCatching {
-                client.api.inboxReadAll("$INBOX/read-all", com.openzeekr.app.net.model.MarkAllReadRequest(vin = cfg.vin.ifBlank { null }))
+            val visibleUnread = summary.reconcile(visible).filterNot { it.read }
+            visibleUnread.mapNotNull { it.id }.forEach { mark(it) }
+            for ((category, count) in summary.counts) {
+                var remaining = count - visibleUnread.filter { it.category == category }.mapNotNull { it.id }.distinct().size
+                for (page in 1..MARK_ALL_MAX_PAGES) {
+                    if (remaining <= 0) break
+                    val response = client.api.inbox(INBOX, pageNumber = page, pageSize = MARK_PAGE_SIZE, customTypeId = category, vin = "").checked()
+                    val rows = Inbox.parse(response.data)
+                    for (row in rows) {
+                        val id = row.id ?: continue
+                        if (!row.read && id !in marked) {
+                            mark(id)
+                            remaining--
+                        }
+                    }
+                    if (rows.size < MARK_PAGE_SIZE) break
+                }
             }
-            com.openzeekr.app.util.Logx.d("inbox", "markAllRead: marked $marked across ${targets.size} categor(y/ies) with unread")
+            // Keep the bulk fallback for regions that support it. The UI verifies the subsequent readback.
+            try {
+                client.api.inboxReadAll("$INBOX/read-all", com.openzeekr.app.net.model.MarkAllReadRequest(vin = cfg.vin.ifBlank { null }))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Individual PUTs above are the supported path in regions without this endpoint.
+            }
             Unit
         }
     }
@@ -754,11 +922,11 @@ class JourneyRepository(private val store: ConfigStore, private val client: ApiC
      * the same getVehicleState object that drives sentry/valet - field `journalLogState` ("1"=on/"0"=off).
      * Returns null when the field is absent (so the UI shows "unknown" rather than a wrong state).
      */
-    suspend fun loggingEnabled(): CallResult<Boolean?> = withContext(Dispatchers.IO) {
+    suspend fun loggingEnabled(vin: String): CallResult<Boolean?> = withContext(Dispatchers.IO) {
         guarded {
             val cfg = store.current()
-            require(cfg.vin.isNotBlank()) { "VIN not configured" }
-            com.openzeekr.app.net.model.Journey.parseLoggingState(client.api.remoteControlState().data)
+            require(vin.isNotBlank() && cfg.vin == vin) { "Select a vehicle and try again." }
+            com.openzeekr.app.net.model.Journey.parseLoggingState(client.api.remoteControlState(VehicleRequest(vin)).also { it.requireVehicleAcceptance() }.data)
         }
     }
 
@@ -769,10 +937,10 @@ class JourneyRepository(private val store: ConfigStore, private val client: ApiC
      * vehicle-relayed, so a 200 means ACCEPTED/queued; it applies when the car is awake and the UI
      * re-reads [loggingEnabled] (journalLogState) to confirm.
      */
-    suspend fun setLogging(on: Boolean): CallResult<Unit> = withContext(Dispatchers.IO) {
+    suspend fun setLogging(vin: String, on: Boolean): CallResult<Unit> = withContext(Dispatchers.IO) {
         guarded {
             val cfg = store.current()
-            require(cfg.vin.isNotBlank()) { "VIN not configured" }
+            require(vin.isNotBlank() && cfg.vin == vin) { "Select a vehicle and try again." }
             runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
             val resp = client.api.journalLogOnOff(
                 com.openzeekr.app.net.model.RemoteControlRequest(
@@ -786,9 +954,9 @@ class JourneyRepository(private val store: ConfigStore, private val client: ApiC
                         ),
                     ),
                 ),
+                VehicleRequest(vin),
             )
-            val ok = resp.success || resp.code == null || resp.code == "000000"
-            if (!ok) error(resp.message ?: "journey-log switch failed (code=${resp.code})")
+            resp.commandAcknowledgement("JOU")
             com.openzeekr.app.util.Logx.d("journey", "setLogging(${if (on) "on" else "off"}) accepted (queued; confirm via readback)")
             Unit
         }
@@ -806,7 +974,7 @@ class JourneyRepository(private val store: ConfigStore, private val client: ApiC
     ): CallResult<com.openzeekr.app.net.model.JourneyPage> = withContext(Dispatchers.IO) {
         guarded {
             val cfg = store.current()
-            require(cfg.vin.isNotBlank()) { "VIN not configured" }
+            require(cfg.vin.isNotBlank()) { "Select a vehicle and try again." }
             val now = System.currentTimeMillis()
             // Explicit [startMs]/[endMs] (the export date-range picker) override the rolling [days] window
             // the list view uses. Export only the chosen range so a multi-year history isn't pulled whole.
@@ -923,11 +1091,11 @@ class NavRepository(private val store: ConfigStore, private val client: ApiClien
 
     /** Push [name] @ ([lat],[lon]) WGS-84 to the car. [address]/[city] are optional labels. */
     suspend fun sendToCar(
-        lat: Double, lon: Double, name: String, address: String = "", city: String = "",
+        lat: Double, lon: Double, name: String, address: String = "", city: String = "", vin: String,
     ): CallResult<Unit> = withContext(Dispatchers.IO) {
         guarded {
             val cfg = store.current()
-            require(cfg.vin.isNotBlank()) { "VIN not configured" }
+            require(vin.isNotBlank() && cfg.vin == vin) { "The selected vehicle changed. Share the destination again." }
             val resp = client.api.sendToCar(
                 com.openzeekr.app.net.model.SendToCarRequest(
                     address = address,
@@ -938,9 +1106,12 @@ class NavRepository(private val store: ConfigStore, private val client: ApiClien
                     latitude = lat,
                     name = name.ifBlank { "Destination" },
                     source = "zeekr",
-                ),
+                ), VehicleRequest(vin),
             )
-            if (!resp.success && resp.data == null) error(resp.message ?: "send-to-car failed (code=${resp.code})")
+            resp.requireVehicleAcceptance("The car didn’t accept the destination.")
+            require(resp.success == true || resp.code == "000000" || resp.data != null || !resp.sessionId.isNullOrBlank()) {
+                "Zeekr’s service didn’t confirm receipt of the destination."
+            }
             Unit
         }
     }
@@ -964,177 +1135,165 @@ class ScheduleRepository(private val store: ConfigStore, private val client: Api
 
     // ---- scheduled charging (V1 charging-plan; single daily window per timerId) ----
 
-    /** Read the current charging plan (V1). Returns the sparse read-back bean; a car with no plan
-     *  yet returns mostly-null fields. GET has no params — the VIN rides the X-VIN header. */
-    suspend fun chargePlan(): CallResult<com.openzeekr.app.net.model.ChargingPlanV1> =
-        withContext(Dispatchers.IO) {
-            guarded {
-                requireVin()
-                runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
-                client.api.getChargingPlan().data ?: com.openzeekr.app.net.model.ChargingPlanV1()
+    /** Read the single charging window for the selected vehicle. */
+    suspend fun chargePlan(vin: String): CallResult<ChargingPlanV1> = withContext(Dispatchers.IO) {
+        guarded {
+            requireSelectedVehicle(vin)
+            runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
+            val response = client.api.getChargingPlan(VehicleRequest(vin))
+            requireSelectedVehicle(vin)
+            response.data ?: if (response.success == true || response.code == "000000") {
+                ChargingPlanV1()
+            } else {
+                error(response.msg ?: response.message ?: "Charge schedule read failed (code=${response.code})")
             }
         }
+    }
 
-    /**
-     * Set (or disable) the single charge window (V1 `setChargingPlan`).
-     *
-     * @param enabled       true → command "start" (window active); false → "stop" (disabled, times dropped)
-     * @param startTime     "HH:mm" — only sent when [enabled]
-     * @param endTime       "HH:mm" — only sent when [enabled]
-     * @param keepCharging  the "charging will continue if the limit isn't reached at end time" option
-     *                      → wire `target` "1" (on) / "2" (off)
-     * @param timerId       reuse the read-back timerId ("2" on this car); a fresh plan uses "2"
-     * @param scheduledTime the read-back epoch-ms trigger to reuse; blank → computed from [startTime]
-     *
-     * VEHICLE-RELAYED async op: the POST only QUEUES (returns a sessionId); it applies once the CAR
-     * is online/awake and acks it — HTTP 200 is NOT "saved". We heartbeat (RVS), then poll
-     * getChargingPlan until `command` matches and `dataSource=="APP"` (the car took our write).
-     */
+    /** Submit a window once, then wait briefly for the exact setting to appear in the read-back. */
     suspend fun setChargePlan(
+        vin: String,
         enabled: Boolean,
         startTime: String,
         endTime: String,
         keepCharging: Boolean,
-        timerId: String,
-        scheduledTime: String,
-    ): CallResult<Unit> =
-        withContext(Dispatchers.IO) {
-            guarded {
-                requireVin()
-                runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
-                val command = if (enabled) CMD_CREATE else CMD_DELETE   // "start" / "stop"
-                val sched = scheduledTime.ifBlank { nextTriggerMs(startTime) }
-                val resp = client.api.setChargingPlan(
-                    com.openzeekr.app.net.model.ChargingPlanV1Request(
-                        bcCycleActive = false,
-                        bcTempActive = false,
-                        command = command,
-                        // Omit start/end on stop (matches stock: nulls drop from the wire).
-                        startTime = if (enabled) startTime else null,
-                        endTime = if (enabled) endTime else null,
-                        scheduledTime = sched,
-                        target = if (keepCharging) TARGET_KEEP_ON else TARGET_KEEP_OFF,
-                        timerId = timerId.ifBlank { DEFAULT_TIMER_ID },
-                    ),
-                )
-                if (!resp.success && resp.data == null) error(resp.message ?: "charge schedule failed (code=${resp.code})")
-                // Confirm the car actually applied it: read-back command matches + dataSource flipped to APP.
-                val applied = pollUntil {
-                    val cur = client.api.getChargingPlan().data ?: return@pollUntil false
-                    cur.command == command && cur.dataSource.equals("APP", ignoreCase = true)
-                }
-                if (!applied) error(CAR_ASLEEP)
-                Unit
+        previous: ChargingPlanV1?,
+    ): CallResult<ChargePlanConfirmation> = withContext(Dispatchers.IO) {
+        guarded {
+            requireSelectedVehicle(vin)
+            val vehicle = VehicleRequest(vin)
+            val request = chargePlanRequest(enabled, startTime, endTime, keepCharging, previous)
+            runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
+            val response = client.api.setChargingPlan(request, vehicle)
+            response.requireVehicleAcceptance("The car didn’t accept the charging schedule.")
+            if (response.success != true && response.code != "000000" && response.sessionId == null && response.data == null) {
+                error(response.msg ?: response.message ?: "Charge schedule write failed (code=${response.code})")
             }
+            val confirmed = withTimeoutOrNull(CHARGE_CONFIRMATION_TIMEOUT_MS) {
+                awaitChargePlan(request) { client.api.getChargingPlan(vehicle).data }
+            }
+            requireSelectedVehicle(vin)
+            ChargePlanConfirmation(request, confirmed)
+        }
+    }
+
+    /** Re-check an accepted write without queuing it a second time. */
+    suspend fun checkChargePlan(vin: String, request: ChargingPlanV1Request): CallResult<ChargePlanConfirmation> =
+        when (val result = chargePlan(vin)) {
+            is CallResult.Ok -> CallResult.Ok(ChargePlanConfirmation(request, result.value.takeIf { it.confirms(request) }))
+            is CallResult.Err -> result
         }
 
-    /** Epoch-ms of the next occurrence of "HH:mm" from now (local time), as a string. Matches the
-     *  stock `scheduledTime` (the next start trigger). Falls back to now+1h if the time is unparseable. */
-    private fun nextTriggerMs(hhmm: String): String {
-        val parts = hhmm.split(":")
-        val h = parts.getOrNull(0)?.toIntOrNull()
-        val m = parts.getOrNull(1)?.toIntOrNull()
-        val cal = java.util.Calendar.getInstance()
-        if (h == null || m == null) { cal.add(java.util.Calendar.HOUR_OF_DAY, 1); return cal.timeInMillis.toString() }
-        cal.set(java.util.Calendar.HOUR_OF_DAY, h)
-        cal.set(java.util.Calendar.MINUTE, m)
-        cal.set(java.util.Calendar.SECOND, 0)
-        cal.set(java.util.Calendar.MILLISECOND, 0)
-        if (cal.timeInMillis <= System.currentTimeMillis()) cal.add(java.util.Calendar.DAY_OF_MONTH, 1)
-        return cal.timeInMillis.toString()
+    private fun requireSelectedVehicle(vin: String) {
+        require(vin.isNotBlank()) { "VIN not configured" }
+        require(store.current().vin == vin) { "Selected vehicle changed" }
     }
 
     // ---- departure / booking-travel schedules ----
 
+    private val departuresMutex = Mutex()
+    private val pendingDepartureSlots = mutableMapOf<String, MutableSet<Int>>()
+
+    suspend fun hasPendingDeparture(vin: String): Boolean =
+        departuresMutex.withLock { !pendingDepartureSlots[vin].isNullOrEmpty() }
+
     /** List the current departure schedules (may be empty). */
-    suspend fun departures(): CallResult<List<com.openzeekr.app.net.model.BookingTravelSetting>> =
+    suspend fun departures(vin: String, refreshSession: Boolean = true, requireList: Boolean = false): CallResult<List<BookingTravelSetting>> =
         withContext(Dispatchers.IO) {
             guarded {
-                requireVin()
-                runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
-                // #36 diagnostic: if the car's readback shape changed and the strict model throws, surface
-                // WHY (the missing/changed field) instead of a bare failure on the schedule screen.
-                runCatching { client.api.getTravelPlans().data ?: emptyList() }
-                    .onFailure { com.openzeekr.app.util.Logx.w("schedule", "departures(): getTravelPlans parse FAILED: ${it.message}") }
-                    .getOrThrow()
-            }
-        }
-
-    /** Create a departure schedule (command "start"). btId is ignored server-side for a create. */
-    suspend fun createDeparture(setting: com.openzeekr.app.net.model.BookingTravelSetting): CallResult<Unit> =
-        sendTravel(CMD_CREATE, setting)
-
-    /** Update an existing departure schedule (command "edit"); [setting].btId picks the entry. */
-    suspend fun updateDeparture(setting: com.openzeekr.app.net.model.BookingTravelSetting): CallResult<Unit> =
-        sendTravel(CMD_UPDATE, setting)
-
-    /** Delete a departure schedule (command "stop"); [setting].btId picks the entry. */
-    suspend fun deleteDeparture(setting: com.openzeekr.app.net.model.BookingTravelSetting): CallResult<Unit> =
-        sendTravel(CMD_DELETE, setting)
-
-    /**
-     * Async, vehicle-relayed op (same model as [setChargePlan]): the POST only QUEUES the command on the
-     * cloud and it is relayed to the car when the car is online. The SERVER is authoritative about the
-     * outcome (issue #36), so we trust its response rather than polling the readback:
-     *  - a `sessionId` (or success) means the op was accepted/queued. When the car is OFFLINE the queued
-     *    create does NOT appear in getTravelPlan until the car comes online and drains the queue, so a
-     *    readback poll can never confirm it - which is exactly why the old poll always reported a false
-     *    "car asleep" and each retry left another "BookTravel"/sts=0 entry (a piled-up queued command).
-     *  - code 088028 ("vehicle not online, cached-command count exceeds the maximum") means the car is
-     *    offline AND that queue is now FULL, so nothing more can be accepted until it's cleared/drained.
-     */
-    private suspend fun sendTravel(
-        command: String,
-        setting: com.openzeekr.app.net.model.BookingTravelSetting,
-    ): CallResult<Unit> =
-        withContext(Dispatchers.IO) {
-            guarded {
-                requireVin()
-                runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
-                val resp = client.api.setTravelPlan(
-                    com.openzeekr.app.net.model.SetTravelPlanRequest(command = command, serviceId = SERVICE_ID_TRAVEL, setting = setting),
-                )
-                val sessionId = resp.data?.sessionId ?: resp.sessionId
-                when {
-                    resp.success || sessionId != null -> Unit // accepted / queued
-                    resp.code == CODE_QUEUE_FULL -> error(QUEUE_FULL)
-                    else -> error(resp.message ?: "departure schedule failed (code=${resp.code})")
+                require(vin.isNotBlank() && vin == store.current().vin) { "Selected vehicle changed" }
+                departuresMutex.withLock {
+                    requireSelectedVehicle(vin)
+                    if (refreshSession) runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
+                    readDepartures(VehicleRequest(vin), requireList)
                 }
             }
         }
 
-    private fun requireVin() = require(store.current().vin.isNotBlank()) { "VIN not configured" }
-
-    /** Poll [check] (tolerant of transient errors) every [delayMs] up to [attempts] times; true on
-     *  the first success. Used to confirm a queued schedule op actually landed on the vehicle. */
-    private suspend fun pollUntil(attempts: Int = 8, delayMs: Long = 2000L, check: suspend () -> Boolean): Boolean {
-        repeat(attempts) { i ->
-            if (runCatching { check() }.getOrDefault(false)) return true
-            if (i < attempts - 1) kotlinx.coroutines.delay(delayMs)
+    private suspend fun readDepartures(vehicle: VehicleRequest, requireList: Boolean = false): List<BookingTravelSetting> {
+        val response = client.api.getTravelPlans(vehicle)
+        require(response.success == true || response.code == "000000" || (response.code == null && response.data != null)) {
+            response.msg ?: response.message ?: "Departure schedule list unavailable"
         }
-        return false
+        if (requireList) requireNotNull(response.data) { "Departure schedule list unavailable" }
+        val visible = response.data.orEmpty().filter { it.displaySts == 1 }
+        pendingDepartureSlots[vehicle.vin]?.removeAll(visible.map { it.btId }.toSet())
+        return visible
     }
+
+    /** Create a departure schedule in the first free slot (command "start"). */
+    suspend fun createDeparture(vin: String, setting: BookingTravelSetting): CallResult<Boolean> =
+        sendTravel(vin, CMD_CREATE, setting)
+
+    /** Update an existing departure schedule (command "edit"); [setting].btId picks the entry. */
+    suspend fun updateDeparture(vin: String, setting: BookingTravelSetting): CallResult<Boolean> =
+        sendTravel(vin, CMD_UPDATE, setting)
+
+    /** Delete a departure schedule (command "stop"); [setting].btId picks the entry. */
+    suspend fun deleteDeparture(vin: String, setting: BookingTravelSetting): CallResult<Boolean> =
+        sendTravel(vin, CMD_DELETE, setting.copy(sts = 0, displaySts = 0))
+
+    /** Reserve and submit once. Confirmation retries only the list read, including for delete. */
+    private suspend fun sendTravel(
+        vin: String,
+        command: String,
+        setting: BookingTravelSetting,
+    ): CallResult<Boolean> =
+        withContext(Dispatchers.IO) {
+            guarded {
+                require(vin.isNotBlank() && vin == store.current().vin) { "Selected vehicle changed" }
+                val expected = departuresMutex.withLock {
+                    runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
+                    val vehicle = VehicleRequest(vin)
+                    val pending = pendingDepartureSlots.getOrPut(vin) { mutableSetOf() }
+                    val target = if (command == CMD_CREATE) {
+                        val slot = nextDepartureSlot(readDepartures(vehicle), pending)
+                            ?: error("All five departure schedule slots are in use or pending")
+                        // A queued create may be absent from read-back. Reserve its slot before the POST
+                        // so a lost response cannot cause the next create to reuse it in this session.
+                        pending.add(slot)
+                        setting.copy(btId = slot)
+                    } else {
+                        require(setting.btId > 0) { "Departure schedule has no valid ID" }
+                        setting
+                    }
+                    val resp = client.api.setTravelPlan(
+                        com.openzeekr.app.net.model.SetTravelPlanRequest(command = command, serviceId = SERVICE_ID_TRAVEL, setting = target),
+                        vehicle,
+                    )
+                    val sessionId = resp.data?.sessionId ?: resp.sessionId
+                    try {
+                        resp.requireVehicleAcceptance("The car didn’t accept the departure schedule.")
+                        require(resp.success == true || resp.code == "000000" || sessionId != null) {
+                            "Zeekr’s service didn’t confirm receipt of the departure schedule."
+                        }
+                    } catch (rejection: IllegalStateException) {
+                        if (command == CMD_CREATE) pending.remove(target.btId)
+                        throw rejection
+                    }
+                    target
+                }
+                withTimeoutOrNull(12_000L) {
+                    for (gap in listOf(500L, 1_000L, 2_000L, 3_000L, 4_000L)) {
+                        delay(gap)
+                        requireSelectedVehicle(vin)
+                        val read = departures(vin, refreshSession = false, requireList = true)
+                        if (read !is CallResult.Ok) continue
+                        val slot = read.value.firstOrNull { it.btId == expected.btId }
+                        if (if (command == CMD_DELETE) slot == null else slot?.matchesDeparture(expected) == true) return@withTimeoutOrNull true
+                    }
+                    false
+                } ?: false
+            }
+        }
+
+    private fun requireVin() = require(store.current().vin.isNotBlank()) { "VIN not configured" }
 
     private companion object {
         const val SERVICE_ID_TRAVEL = "ZAO"   // booking-travel (departure) service id
         const val CMD_CREATE = "start"
         const val CMD_UPDATE = "edit"
         const val CMD_DELETE = "stop"
-        // V1 charge-plan `target` = the "keep charging past end time until the limit is reached" mode.
-        const val TARGET_KEEP_ON = "1"
-        const val TARGET_KEEP_OFF = "2"
-        const val DEFAULT_TIMER_ID = "2"      // this car's plan slot; reuse the read-back timerId on edit
-        // Charge-plan verify (charge plans ARE stored and readback-confirmable, unlike queued departures).
-        const val CAR_ASLEEP =
-            "The car didn't confirm the change in time - it's asleep or offline. The cloud queued it but the " +
-                "car must be awake to apply it. Wake the car (unlock it, open the Zeekr app, or plug it in " +
-                "to charge) and try again."
-        // Server code for "vehicle not online and the cached-command queue is full".
-        const val CODE_QUEUE_FULL = "088028"
-        const val QUEUE_FULL =
-            "The car is offline and its pending-command queue is full, so the cloud can't accept any more " +
-                "departure changes (not even deletes - those are queued too). Bring the car online (unlock " +
-                "it, open the Zeekr app, or drive it) so it drains the queue; then your schedule applies " +
-                "and you can tidy up the leftover \"BookTravel\" entries."
+        const val CHARGE_CONFIRMATION_TIMEOUT_MS = 20_000L
     }
 }

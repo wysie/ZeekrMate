@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">OpenZeekr</string>
+    <string name="app_name">ZeekrMate</string>
     <string name="send_to_car_label">Trimite la Zeekr</string>
 
     <!-- AppRoot / navigation scaffold -->
@@ -48,7 +48,7 @@
     <string name="nav_support">Susține ❤️</string>
     <string name="nav_maybe_later">Poate mai târziu</string>
     <string name="nav_update_available_title">Actualizare disponibilă</string>
-    <string name="nav_update_available_body">OpenZeekr %1$s este disponibil. Tu ai %2$s.</string>
+    <string name="nav_update_available_body">ZeekrMate %1$s este disponibil. Tu ai %2$s.</string>
     <string name="nav_download">Descarcă</string>
     <string name="nav_later">Mai târziu</string>
 
@@ -143,10 +143,10 @@
     <string name="settings_ble_logging">Jurnalizare BLE</string>
     <string name="settings_ble_logging_desc">Jurnalizează traficul BLE de cheie digitală / proximitate (material de cheie).</string>
     <string name="settings_hero_lab">Hero lab (test grafică)</string>
-    <string name="settings_pinging_vehicle">Se trimite ping vehiculului…</string>
-    <string name="settings_ping_ok">Ping OK - mașina a răspuns (legătura de comandă e activă).</string>
-    <string name="settings_ping_no_reply">Ping: niciun răspuns - neconectat sau legătura e blocată (conectează-te din fila Cheie și încearcă din nou).</string>
-    <string name="settings_ping_vehicle_btn">Ping vehicul (depanare)</string>
+    <string name="settings_listening_for_vehicle">Se așteaptă un mesaj de la vehicul…</string>
+    <string name="settings_vehicle_activity_received">Conexiunea cheii digitale a fost confirmată.</string>
+    <string name="settings_vehicle_activity_unconfirmed">Niciun mesaj nou de la vehicul. Conexiunea cheii nu a fost confirmată.</string>
+    <string name="settings_check_key_connection">Verifică conexiunea cheii</string>
     <string name="settings_fetching_ccc">Se obține codul de asociere CCC…</string>
     <string name="settings_ccc_result">Cod de asociere CCC: %1$s\n(URL portofel BT,NFC copiat - deschide pe un iPhone)\n\nBT,NFC: %2$s\n\nSondă UWB: %3$s</string>
     <string name="settings_ccc_failed">Codul de asociere CCC a eșuat: %1$s</string>
@@ -271,8 +271,10 @@
     <string name="vehicle_pos_front_r">Față dreapta</string>
     <string name="vehicle_pos_rear_l">Spate stânga</string>
     <string name="vehicle_pos_rear_r">Spate dreapta</string>
-    <string name="vehicle_pos_driver">Șofer</string>
-    <string name="vehicle_pos_passenger">Pasager</string>
+    <string name="sched_seat_rear_left">Rândul al doilea, stânga</string>
+    <string name="sched_seat_rear_right">Rândul al doilea, dreapta</string>
+    <string name="vehicle_pos_driver">Scaunul șoferului</string>
+    <string name="vehicle_pos_passenger">Scaunul pasagerului</string>
     <string name="vehicle_section_connectivity">Date de conectivitate</string>
     <string name="vehicle_gb">%1$s GB</string>
     <string name="vehicle_stat_used">Utilizat</string>
@@ -333,7 +335,7 @@
     <string name="vehicle_fridge_holding">Menține ținta</string>
     <string name="vehicle_fridge_running">Funcționează</string>
     <string name="vehicle_fridge_off">Oprit</string>
-    <string name="vehicle_fridge_set_temp">Setează temperatura (−6 până la 50 °C)</string>
+    <string name="vehicle_fridge_set_temp">Setează temperatura (%1$d până la %2$d °C)</string>
     <string name="vehicle_const_temp">Temp. const.</string>
     <string name="vehicle_defrost">Dezghețare</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->
@@ -347,7 +349,7 @@
     <string name="onb_step_num_2">2</string>
     <string name="onb_step_num_3">3</string>
     <string name="onb_welcome_title">Bun venit</string>
-    <string name="onb_welcome_body">Aceasta configurează OpenZeekr pentru propriul tău vehicul Zeekr în trei pași rapizi:</string>
+    <string name="onb_welcome_body">Aceasta configurează ZeekrMate pentru propriul tău vehicul Zeekr în trei pași rapizi:</string>
     <string name="onb_bullet_login_title">Autentificare</string>
     <string name="onb_bullet_login_body">Conectează-te cu contul tău Zeekr pentru a ajunge la cloud și la vehiculul tău.</string>
     <string name="onb_bullet_key_title">Cheie digitală (opțional)</string>
@@ -419,7 +421,7 @@
     <string name="setup_connecting_try_again">Se conectează la mașină - încearcă din nou Calibrare odată conectat</string>
     <string name="setup_reset">Resetează</string>
     <string name="setup_calib_cleared">Calibrare ștearsă - deblocarea la apropiere dezactivată</string>
-    <string name="setup_calib_needed">Deblocarea la apropiere necesită o plimbare de calibrare unică la mașina ta (~2 min). Până atunci rămâne dezactivată.</string>
+    <string name="setup_calibration_recommended">Recomandăm calibrarea lângă mașină pentru deblocare mai fiabilă la apropiere și blocare mai fiabilă la îndepărtare.</string>
     <string name="setup_calibrate_btn">Calibrează la mașina ta</string>
     <string name="setup_toggle_approach_title">Deblocare automată la apropiere</string>
     <string name="setup_toggle_approach_sub">Deblochează când te apropii de mașină</string>
@@ -497,8 +499,8 @@
 
     <!-- ===== LogShare (logshare_) ===== -->
     <string name="logshare_failed_nothing">Partajarea a eșuat - nimic partajat.</string>
-    <string name="logshare_email_subject">Jurnal criptat OpenZeekr %1$s</string>
-    <string name="logshare_email_body">Jurnal de depanare criptat OpenZeekr atașat (lizibil doar de către dezvoltatori).</string>
+    <string name="logshare_email_subject">Jurnal criptat ZeekrMate %1$s</string>
+    <string name="logshare_email_body">Jurnal de depanare criptat ZeekrMate atașat (lizibil doar de către dezvoltatori).</string>
     <string name="logshare_chooser_title">Trimite jurnalul criptat</string>
     <string name="logshare_ready">Jurnalul criptat e gata de trimis - alege aplicația ta de email.</string>
     <string name="logshare_failed_reason">Partajarea a eșuat: %1$s</string>
@@ -547,7 +549,7 @@
     <string name="sentry_level_unknown">"?"</string>
     <string name="sentry_download_clip">"  Descarcă clipul"</string>
     <string name="sentry_upload_download">"  Încarcă + descarcă"</string>
-    <string name="sentry_clip_description">Clip Sentry OpenZeekr</string>
+    <string name="sentry_clip_description">Clip Sentry ZeekrMate</string>
     <string name="sentry_no_events">Niciun eveniment Sentry în interval</string>
     <string name="sentry_load_to_begin">Încarcă evenimentele Sentry pentru a începe</string>
     <string name="sentry_footage_note">Înregistrări din cloud prin sentinel-monitoring-service. Vizualizarea live necesită SDK-ul furnizorului RTC (încă neidentificat).</string>
@@ -767,7 +769,6 @@
     <string name="sec_enter_pin">Introdu PIN</string>
     <string name="sec_glovebox_label">Torpedou</string>
     <string name="sec_visitor_label">Mod vizitator</string>
-    <string name="sec_send_to_car_note">Trimiterea către mașină nu e un buton - OpenZeekr se înregistrează ca țintă de partajare, așa că un pin lăsat în Maps ajunge direct în navigația mașinii.</string>
     <string name="sec_getting_location">Se obține locația ta…</string>
     <string name="sec_no_location_fix">Nu s-a putut obține o poziție - verifică permisiunea de locație și dacă locația este activată.</string>
     <string name="sec_location_perm_needed">Este nevoie de permisiunea de locație pentru a adăuga o zonă de excludere.</string>
@@ -795,24 +796,18 @@
     <string name="sec_pin">PIN</string>
     <string name="sec_confirm">Confirmă</string>
     <!-- i18n: recovered English values (appended) -->
-    <string name="parking_blind_probe">Sondare oarbă (depanare) - urmărește logcat</string>
-    <string name="parking_blind_probe_hint">Declanșează o dată toate opcodurile de parcare/mișcare, ignorând gate-ul mașinii. Rulează doar cu spațiu liber în jurul mașinii - dacă mașina acceptă o comandă autonomă, se poate mișca.</string>
     <string name="herolab_cd_back">Înapoi</string>
     <string name="herolab_title">Hero Lab</string>
     <string name="herolab_mode_still">Staționar</string>
     <string name="herolab_mode_charging">Se încarcă</string>
     <string name="herolab_mode_driving">În mers</string>
     <!-- i18n: recovered English values (appended) -->
-    <string name="setup_probing">Se sondează…</string>
-    <string name="setup_probe_rpa">Sondează pornirea RPA (0x0A)</string>
-    <string name="setup_probe_error">eroare: %1$s</string>
-    <string name="setup_car_reply">Răspunsul mașinii: %1$s</string>
 
     <!-- Android Auto tab (AndroidAutoScreen) -->
     <string name="aa_heading">Îmbunătățire Android Auto</string>
     <string name="aa_enable_feature">Activează îmbunătățirea Android Auto</string>
     <string name="aa_enable_feature_desc">Activează rutarea pentru vehicule electrice și alertele de poliție de la Waze în mașină. Dezactivat implicit.</string>
-    <string name="aa_cert_error_desc">OpenZeekr nu a putut citi certificatul de care are nevoie din Android Auto. Asigură-te că Android Auto este instalat și actualizat, apoi extrage-l din nou.</string>
+    <string name="aa_cert_error_desc">ZeekrMate nu a putut citi certificatul de care are nevoie din Android Auto. Asigură-te că Android Auto este instalat și actualizat, apoi extrage-l din nou.</string>
     <string name="aa_what_header">Ce face</string>
     <string name="aa_what_ev_routing">Adaugă rutarea pentru vehicule electrice în Google Maps.</string>
     <string name="aa_what_police_alerts">Afișează alertele de poliție de la Waze pe bord, înlocuind harta secundară.</string>
@@ -821,7 +816,7 @@
     <string name="aa_setup_devmode_help">Cum să activezi setările pentru dezvoltatori (ghid Google)</string>
     <string name="aa_setup_step2">În setările pentru dezvoltatori din Android Auto, dezactivează Wireless Android Auto.</string>
     <string name="aa_setup_step3">Din meniul cu trei puncte din setările Android Auto, selectează și pornește Head unit server - trebuie să rămână în funcțiune.</string>
-    <string name="aa_setup_step4">La prima conectare, menține telefonul activ și deblocat - Android afișează un dialog de sistem care îți cere să permiți OpenZeekr să se conecteze la Wi-Fi-ul mașinii, și trebuie să îl aprobi (nu poate fi aprobat cât timp ecranul este blocat).</string>
+    <string name="aa_setup_step4">La prima conectare, menține telefonul activ și deblocat - Android afișează un dialog de sistem care îți cere să permiți ZeekrMate să se conecteze la Wi-Fi-ul mașinii, și trebuie să îl aprobi (nu poate fi aprobat cât timp ecranul este blocat).</string>
     <string name="aa_subtitle">Manipulator Android Auto wireless: pornește mașina prin Bluetooth, face puntea pentru proiecție, injectează un model energetic de vehicul electric și poate desena poliția din Waze pe panoul de bord.</string>
     <string name="aa_android_version_notice">Acest dispozitiv rulează Android %1$s. Puntea Android Auto wireless necesită Android 13 sau mai nou; setările de mai jos se salvează în continuare, dar serviciul nu poate porni aici.</string>
     <string name="aa_status_header">Stare</string>
@@ -918,7 +913,7 @@
     <string name="journey_duration_hm">%1$d h %2$d min</string>
     <string name="journey_duration_m">%1$d min</string>
     <string name="settings_clip_ccc">Asociere CCC</string>
-    <string name="settings_clip_config">Configurație OpenZeekr</string>
+    <string name="settings_clip_config">Configurație ZeekrMate</string>
     <string name="nav_scroll_left_cd">Derulează filele la stânga</string>
     <string name="nav_scroll_right_cd">Derulează filele la dreapta</string>
 </resources>

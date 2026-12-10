@@ -3,6 +3,16 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.19 · 2026-12-10
+
+- A confirmed lock from another control now allows a subsequent return to unlock the car. A confirmed parked location inside an exclusion zone pauses automatic proximity actions. Outside the zone or with location unknown, the configured approach and walk-away rules apply.
+- Bluetooth connection checks wait for an authenticated response. The parking diagnostics have been removed from distributed builds. Android Auto Enhancement checks the installed Android Auto package and no longer downloads APKs.
+- Key removal and sharing report service failures. Sharing shows the recipient, permissions and duration before sending. Revoking access checks the grant list again.
+- Editing a charging window preserves battery-conditioning options. Charging, climate and fridge controls use the equipment and readings available for the selected car, including third-row seats where supported.
+- Vehicle software updates use the selected vehicle and show rejected requests. Send to Car names and retains the selected vehicle.
+- Departure schedules warn before discarding edits and before saving with less than 15 minutes to prepare. Trip recording waits for confirmation, and capped trip exports report their limit.
+- The map and widget distinguish location restrictions from failed refreshes. The widget dates cached locations. Wear OS shows unknown lock and charge-port readings, and diagnostic exports include the app version and build.
+
 ## [0.3.1] - 2026-12-02
 
 ### Fixed

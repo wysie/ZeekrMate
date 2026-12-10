@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="wear_getting_key">Qed tinġieb iċ-ċavetta mit-telefon…</string>
-    <string name="wear_open_on_phone">Iftaħ OpenZeekr fuq it-telefon</string>
+    <string name="wear_open_on_phone">Iftaħ ZeekrMate fuq it-telefon</string>
     <string name="wear_retry">Erġa\' pprova</string>
     <string name="wear_key_phone_not_connected">It-telefon mhux konness. Iftaħ l-app tal-arloġġ fuq it-telefon</string>
     <string name="wear_key_asking">Qed tintalab iċ-ċavetta mit-telefon…</string>

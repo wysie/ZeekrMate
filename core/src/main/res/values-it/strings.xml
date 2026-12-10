@@ -19,7 +19,7 @@
     <string name="notification_channel_other_description">Può includere allarmi di sicurezza recapitati in background e altri avvisi dell\'auto senza una categoria riconosciuta</string>
 
     <!-- ProximityService foreground digital-key service -->
-    <string name="proximity_notif_title">Chiave digitale OpenZeekr attiva</string>
+    <string name="proximity_notif_title">Chiave digitale ZeekrMate attiva</string>
     <string name="proximity_notif_text">Mantiene la tua chiave connessa per bloccare/sbloccare</string>
     <string name="proximity_channel_name">Chiave digitale</string>
 </resources>

@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">OpenZeekr</string>
+    <string name="app_name">ZeekrMate</string>
     <string name="send_to_car_label">Odeslat do Zeekr</string>
 
     <!-- AppRoot / navigation scaffold -->
@@ -48,7 +48,7 @@
     <string name="nav_support">Podpořit ❤️</string>
     <string name="nav_maybe_later">Možná později</string>
     <string name="nav_update_available_title">Dostupná aktualizace</string>
-    <string name="nav_update_available_body">OpenZeekr %1$s je k dispozici. Máte %2$s.</string>
+    <string name="nav_update_available_body">ZeekrMate %1$s je k dispozici. Máte %2$s.</string>
     <string name="nav_download">Stáhnout</string>
     <string name="nav_later">Později</string>
 
@@ -143,10 +143,10 @@
     <string name="settings_ble_logging">Protokolování BLE</string>
     <string name="settings_ble_logging_desc">Protokoluje provoz BLE digitálního klíče / přiblížení (materiál klíče).</string>
     <string name="settings_hero_lab">Hero lab (test grafiky)</string>
-    <string name="settings_pinging_vehicle">Pingování vozidla…</string>
-    <string name="settings_ping_ok">Ping OK - auto odpovědělo (linka příkazů je živá).</string>
-    <string name="settings_ping_no_reply">Ping: bez odpovědi - nepřipojeno, nebo je linka zaseknutá (připojte se na kartě Klíč a zkuste znovu).</string>
-    <string name="settings_ping_vehicle_btn">Pingnout vozidlo (ladění)</string>
+    <string name="settings_listening_for_vehicle">Čeká se na zprávu z vozidla…</string>
+    <string name="settings_vehicle_activity_received">Připojení digitálního klíče bylo potvrzeno.</string>
+    <string name="settings_vehicle_activity_unconfirmed">Z vozidla nepřišla nová zpráva. Připojení klíče nebylo potvrzeno.</string>
+    <string name="settings_check_key_connection">Ověřit připojení klíče</string>
     <string name="settings_fetching_ccc">Načítání párovacího kódu CCC…</string>
     <string name="settings_ccc_result">Párovací kód CCC: %1$s\n(URL peněženky BT,NFC zkopírována - otevřete na iPhonu)\n\nBT,NFC: %2$s\n\nSonda UWB: %3$s</string>
     <string name="settings_ccc_failed">Párovací kód CCC selhal: %1$s</string>
@@ -271,8 +271,10 @@
     <string name="vehicle_pos_front_r">Přední P</string>
     <string name="vehicle_pos_rear_l">Zadní L</string>
     <string name="vehicle_pos_rear_r">Zadní P</string>
-    <string name="vehicle_pos_driver">Řidič</string>
-    <string name="vehicle_pos_passenger">Spolujezdec</string>
+    <string name="sched_seat_rear_left">Druhá řada vlevo</string>
+    <string name="sched_seat_rear_right">Druhá řada vpravo</string>
+    <string name="vehicle_pos_driver">Sedadlo řidiče</string>
+    <string name="vehicle_pos_passenger">Sedadlo spolujezdce</string>
     <string name="vehicle_section_connectivity">Data konektivity</string>
     <string name="vehicle_gb">%1$s GB</string>
     <string name="vehicle_stat_used">Využito</string>
@@ -333,7 +335,7 @@
     <string name="vehicle_fridge_holding">Udržuje cílovou teplotu</string>
     <string name="vehicle_fridge_running">Běží</string>
     <string name="vehicle_fridge_off">Vypnuto</string>
-    <string name="vehicle_fridge_set_temp">Nastavte teplotu (−6 až 50 °C)</string>
+    <string name="vehicle_fridge_set_temp">Nastavte teplotu (%1$d až %2$d °C)</string>
     <string name="vehicle_const_temp">Stálá tepl.</string>
     <string name="vehicle_defrost">Odmrazování</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->
@@ -347,7 +349,7 @@
     <string name="onb_step_num_2">2</string>
     <string name="onb_step_num_3">3</string>
     <string name="onb_welcome_title">Vítejte</string>
-    <string name="onb_welcome_body">Toto nastaví OpenZeekr pro vaše vlastní vozidlo Zeekr ve třech rychlých krocích:</string>
+    <string name="onb_welcome_body">Toto nastaví ZeekrMate pro vaše vlastní vozidlo Zeekr ve třech rychlých krocích:</string>
     <string name="onb_bullet_login_title">Přihlaste se</string>
     <string name="onb_bullet_login_body">Přihlaste se účtem Zeekr pro přístup do cloudu a k vašemu vozidlu.</string>
     <string name="onb_bullet_key_title">Digitální klíč (volitelně)</string>
@@ -419,7 +421,7 @@
     <string name="setup_connecting_try_again">Připojování k autu - po spojení zkuste Kalibrovat znovu</string>
     <string name="setup_reset">Resetovat</string>
     <string name="setup_calib_cleared">Kalibrace vymazána - odemknutí při příchodu vypnuto</string>
-    <string name="setup_calib_needed">Odemknutí při příchodu vyžaduje jednorázovou kalibrační procházku u vašeho auta (~2 min). Do té doby zůstává vypnuté.</string>
+    <string name="setup_calibration_recommended">Pro spolehlivější odemykání při přiblížení a zamykání při vzdálení doporučujeme kalibraci u vozu.</string>
     <string name="setup_calibrate_btn">Kalibrovat u vašeho auta</string>
     <string name="setup_toggle_approach_title">Automatické odemknutí při příchodu</string>
     <string name="setup_toggle_approach_sub">Odemkne, když přicházíte k autu</string>
@@ -497,8 +499,8 @@
 
     <!-- ===== LogShare (logshare_) ===== -->
     <string name="logshare_failed_nothing">Sdílení selhalo - nic nesdíleno.</string>
-    <string name="logshare_email_subject">Šifrovaný protokol OpenZeekr %1$s</string>
-    <string name="logshare_email_body">Šifrovaný ladicí protokol OpenZeekr v příloze (čitelný jen pro vývojáře).</string>
+    <string name="logshare_email_subject">Šifrovaný protokol ZeekrMate %1$s</string>
+    <string name="logshare_email_body">Šifrovaný ladicí protokol ZeekrMate v příloze (čitelný jen pro vývojáře).</string>
     <string name="logshare_chooser_title">Odeslat šifrovaný protokol</string>
     <string name="logshare_ready">Šifrovaný protokol připraven k odeslání - vyberte svou e-mailovou aplikaci.</string>
     <string name="logshare_failed_reason">Sdílení selhalo: %1$s</string>
@@ -547,7 +549,7 @@
     <string name="sentry_level_unknown">"?"</string>
     <string name="sentry_download_clip">"  Stáhnout klip"</string>
     <string name="sentry_upload_download">"  Nahrát + stáhnout"</string>
-    <string name="sentry_clip_description">Klip Sentry OpenZeekr</string>
+    <string name="sentry_clip_description">Klip Sentry ZeekrMate</string>
     <string name="sentry_no_events">Žádné události Sentry v rozsahu</string>
     <string name="sentry_load_to_begin">Načtěte události Sentry pro začátek</string>
     <string name="sentry_footage_note">Cloudové záznamy přes sentinel-monitoring-service. Živý náhled vyžaduje SDK poskytovatele RTC (zatím neidentifikováno).</string>
@@ -767,7 +769,6 @@
     <string name="sec_enter_pin">Zadejte PIN</string>
     <string name="sec_glovebox_label">Schránka</string>
     <string name="sec_visitor_label">Režim návštěvníka</string>
-    <string name="sec_send_to_car_note">Odeslat do auta není tlačítko - OpenZeekr se registruje jako cíl sdílení, takže špendlík upuštěný v Mapách jde rovnou do navigace auta.</string>
     <string name="sec_getting_location">Zjišťování vaší polohy…</string>
     <string name="sec_no_location_fix">Nepodařilo se získat polohu - zkontrolujte oprávnění k poloze a že je poloha zapnutá.</string>
     <string name="sec_location_perm_needed">K přidání zóny vyloučení je potřeba oprávnění k poloze.</string>
@@ -795,24 +796,18 @@
     <string name="sec_pin">PIN</string>
     <string name="sec_confirm">Potvrdit</string>
     <!-- i18n: recovered English values (appended) -->
-    <string name="parking_blind_probe">Slepá sonda (ladění) - sledujte logcat</string>
-    <string name="parking_blind_probe_hint">Odešle všechny opcody parkování/pohybu jednou, ignoruje bránu auta. Spouštějte jen s volným prostorem kolem auta - pokud auto přijme autonomní příkaz, může se rozjet.</string>
     <string name="herolab_cd_back">Zpět</string>
     <string name="herolab_title">Hero Lab</string>
     <string name="herolab_mode_still">Stojící</string>
     <string name="herolab_mode_charging">Nabíjení</string>
     <string name="herolab_mode_driving">Jízda</string>
     <!-- i18n: recovered English values (appended) -->
-    <string name="setup_probing">Sondování…</string>
-    <string name="setup_probe_rpa">Sonda startu RPA (0x0A)</string>
-    <string name="setup_probe_error">chyba: %1$s</string>
-    <string name="setup_car_reply">Odpověď auta: %1$s</string>
 
     <!-- Android Auto tab (AndroidAutoScreen) -->
     <string name="aa_heading">Vylepšení Android Auto</string>
     <string name="aa_enable_feature">Zapnout vylepšení Android Auto</string>
     <string name="aa_enable_feature_desc">Zapne plánování tras pro elektromobily a policejní upozornění z Waze v autě. Ve výchozím stavu vypnuto.</string>
-    <string name="aa_cert_error_desc">OpenZeekr nedokázal načíst certifikát, který potřebuje z Android Auto. Zkontrolujte, že je Android Auto nainstalované a aktuální, a poté jej znovu extrahujte.</string>
+    <string name="aa_cert_error_desc">ZeekrMate nedokázal načíst certifikát, který potřebuje z Android Auto. Zkontrolujte, že je Android Auto nainstalované a aktuální, a poté jej znovu extrahujte.</string>
     <string name="aa_what_header">Co to dělá</string>
     <string name="aa_what_ev_routing">Přidá plánování tras pro elektromobily do Google Maps.</string>
     <string name="aa_what_police_alerts">Zobrazuje policejní upozornění z Waze na přístrojové desce a nahrazuje druhou mapu.</string>
@@ -821,7 +816,7 @@
     <string name="aa_setup_devmode_help">Jak zapnout vývojářská nastavení (návod Google)</string>
     <string name="aa_setup_step2">Ve vývojářských nastaveních Android Auto vypněte Wireless Android Auto.</string>
     <string name="aa_setup_step3">V nabídce se třemi tečkami v nastavení Android Auto vyberte a spusťte Head unit server - musí zůstat spuštěný.</string>
-    <string name="aa_setup_step4">Při prvním připojení udržujte telefon probuzený a odemčený - Android zobrazí systémový dialog s žádostí, abyste umožnili aplikaci OpenZeekr připojit se k Wi-Fi vozidla, a musíte jej potvrdit (nelze jej potvrdit, když je obrazovka uzamčená).</string>
+    <string name="aa_setup_step4">Při prvním připojení udržujte telefon probuzený a odemčený - Android zobrazí systémový dialog s žádostí, abyste umožnili aplikaci ZeekrMate připojit se k Wi-Fi vozidla, a musíte jej potvrdit (nelze jej potvrdit, když je obrazovka uzamčená).</string>
     <string name="aa_subtitle">Manipulátor bezdrátového Android Auto: zprovozní vůz přes Bluetooth, přemostí projekci, vloží energetický model elektromobilu a umí vykreslit policii z Waze na přístrojovém štítu.</string>
     <string name="aa_android_version_notice">Toto zařízení používá Android %1$s. Přemostění bezdrátového Android Auto vyžaduje Android 13 nebo novější; nastavení níže se stále ukládají, ale službu zde nelze spustit.</string>
     <string name="aa_status_header">Stav</string>
@@ -918,7 +913,7 @@
     <string name="journey_duration_hm">%1$d h %2$d min</string>
     <string name="journey_duration_m">%1$d min</string>
     <string name="settings_clip_ccc">Párování CCC</string>
-    <string name="settings_clip_config">Konfigurace OpenZeekr</string>
+    <string name="settings_clip_config">Konfigurace ZeekrMate</string>
     <string name="nav_scroll_left_cd">Posunout karty doleva</string>
     <string name="nav_scroll_right_cd">Posunout karty doprava</string>
 </resources>

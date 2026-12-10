@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.EvStation
@@ -136,7 +138,7 @@ fun WearApp() {
     // reflect for up to ~20 s, so we show the action's result immediately and clear it once a
     // snapshot confirms (or keep it if the cloud never catches up — the watch's action is truth).
     var lockOverride by remember { mutableStateOf<Boolean?>(null) }
-    val lockedState = lockOverride ?: (snap?.locked == true)
+    val lockedState = lockOverride ?: snap?.locked
     LaunchedEffect(snap?.locked) {
         if (lockOverride != null && snap?.locked == lockOverride) lockOverride = null
     }
@@ -190,10 +192,10 @@ fun WearApp() {
     fun cloud(c: WearControl, label: String, arg: String? = null) {
         if (busy) return
         busy = true
-        message = context.getString(R.string.wear_msg_progress, label)
+        message = null
         scope.launch {
-            val err = PhoneLink.control(context, c, arg)
-            message = if (err == null) context.getString(R.string.wear_msg_ok, label) else context.getString(R.string.wear_msg_fail, label, err)
+            val outcome = PhoneLink.control(context, c, arg)
+            message = outcome ?: context.getString(R.string.wear_msg_ok, label)
             busy = false
             PhoneLink.querySnapshot(context) // reflect the result once the car applies it
         }
@@ -295,6 +297,10 @@ fun WearApp() {
                         // gated on cloud reachability.
                         if (standDown) {
                             item { OzNote(stringResource(R.string.wear_use_phone)) }
+                        } else if (lockedState == null) {
+                            item { OzNote(stringResource(R.string.wear_lock_unknown)) }
+                            item { OzButton(stringResource(R.string.wear_explicit_lock), Icons.Filled.Lock, OzButtonStyle.Tonal, enabled = !busy) { act(true) } }
+                            item { OzButton(stringResource(R.string.wear_explicit_unlock), Icons.Filled.LockOpen, OzButtonStyle.Tonal, enabled = !busy) { act(false) } }
                         } else {
                             item { LockPill(locked = lockedState, busy = busy) { act(lockIt = !lockedState) } }
                         }
@@ -517,6 +523,7 @@ private fun ClimateCard(
 @Composable
 private fun ChargeCard(snap: WearVehicleSnapshot?, enabled: Boolean, run: (WearControl, Int) -> Unit) {
     val portOpen = snap?.portOpen == true
+    val portKnown = snap?.portStateKnown ?: portOpen
     val plugged = snap?.pluggedIn == true
     val charging = snap?.charging == true
     OzCard {
@@ -526,20 +533,22 @@ private fun ChargeCard(snap: WearVehicleSnapshot?, enabled: Boolean, run: (WearC
             state = stringResource(when {
                 charging -> R.string.wear_on
                 plugged -> R.string.wear_plugged
+                !portKnown -> R.string.wear_port_unknown
                 portOpen -> R.string.wear_port_open
                 else -> R.string.wear_unplugged
             }),
             stateColor = when { charging -> Oz.neon; plugged -> Oz.accent; portOpen -> Oz.energy; else -> Oz.muted },
         )
         when {
-            portOpen && plugged && charging ->
+            charging ->
                 OzButton(stringResource(R.string.wear_stop_charging), Icons.Filled.PowerSettingsNew, OzButtonStyle.Danger, enabled = enabled) {
                     run(WearControl.CHARGE_STOP, R.string.wear_stop_charging)
                 }
-            portOpen && plugged ->
+            plugged ->
                 OzButton(stringResource(R.string.wear_start_charging), Icons.Filled.Bolt, OzButtonStyle.Primary, enabled = enabled) {
                     run(WearControl.CHARGE_START, R.string.wear_start_charging)
                 }
+            !portKnown -> OzNote(stringResource(R.string.wear_port_unknown))
             portOpen ->
                 OzButton(stringResource(R.string.wear_close_port), Icons.Filled.EvStation, OzButtonStyle.Tonal, enabled = enabled) {
                     run(WearControl.CHARGE_PORT_CLOSE, R.string.wear_close_port)

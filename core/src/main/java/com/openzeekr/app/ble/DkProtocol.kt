@@ -118,7 +118,6 @@ object DkProtocol {
     const val CTRL_TRUNK_LOCK: Byte = 0x07
     const val CTRL_ENGINE_REMOTE_START: Byte = 0x08
     const val CTRL_KEY_INSIDE: Byte = 0x09
-    const val CTRL_RPA_START: Byte = 0x0A
     const val CTRL_KEY_OUTSIDE: Byte = 0x0B
     const val CTRL_WINDOW_UP: Byte = 0x0C
     const val CTRL_WINDOW_DOWN: Byte = 0x0D

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="wear_getting_key">Se obține cheia de la telefon…</string>
-    <string name="wear_open_on_phone">Deschide OpenZeekr pe telefon</string>
+    <string name="wear_open_on_phone">Deschide ZeekrMate pe telefon</string>
     <string name="wear_retry">Reîncearcă</string>
     <string name="wear_key_phone_not_connected">Telefon neconectat. Deschide aplicația ceasului pe telefon</string>
     <string name="wear_key_asking">Se cere cheia de la telefon…</string>

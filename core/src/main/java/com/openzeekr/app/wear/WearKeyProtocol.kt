@@ -14,6 +14,13 @@ object WearKeyProtocol {
 
     /** Phone → watch: "the key was removed — purge your cached copy." (Sent on Remove key / sign-out.) */
     const val PATH_PURGE = "/openzeekr/purge-key"
+    const val REVOKED_KEY_PREFIX = "/openzeekr/revoked/"
+
+    /** A durable watch revocation identifies only the removed key, even after another key is issued. */
+    fun revocationPath(keyId: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(keyId.toByteArray(Charsets.UTF_8))
+        return REVOKED_KEY_PREFIX + digest.joinToString("") { "%02x".format(it) }
+    }
 
     // ---- BLE-link arbitration (the car allows only ONE peer, so watch and phone can't both
     // hold the DK session; the watch checks with the phone before touching the car) ----

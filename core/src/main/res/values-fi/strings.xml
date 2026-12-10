@@ -19,7 +19,7 @@
     <string name="notification_channel_other_description">Voi sisältää taustalla toimitettavia turvahälytyksiä ja muita autohälytyksiä ilman tunnistettua luokkaa</string>
 
     <!-- ProximityService foreground digital-key service -->
-    <string name="proximity_notif_title">OpenZeekr digitaalinen avain aktiivinen</string>
+    <string name="proximity_notif_title">ZeekrMate digitaalinen avain aktiivinen</string>
     <string name="proximity_notif_text">Pitää avaimesi yhdistettynä lukitusta/avausta varten</string>
     <string name="proximity_channel_name">Digitaalinen avain</string>
 </resources>

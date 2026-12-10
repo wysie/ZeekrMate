@@ -6,7 +6,9 @@ import android.location.Geocoder
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
+import com.openzeekr.app.net.MapsLinkGuard
 import com.openzeekr.app.remote.CallResult
+import com.openzeekr.app.util.BoundedRead
 import com.openzeekr.app.util.Logx
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -42,14 +44,18 @@ class SendToCarActivity : Activity() {
                     finish(); return@withContext
                 }
                 if (isFinishing || isDestroyed) return@withContext
+                val cfg = deps.config.current()
+                val vin = cfg.vin
+                if (vin.isBlank()) { toast("Select a vehicle first."); finish(); return@withContext }
+                val target = cfg.carNickname.ifBlank { "Zeekr" } + " · " + vin.takeLast(4)
                 android.app.AlertDialog.Builder(this@SendToCarActivity)
-                    .setTitle("Send to your Zeekr?")
+                    .setTitle("Send to $target?")
                     .setMessage("Send “${dest.name}” to the car's navigation?")
                     .setPositiveButton("Send") { _, _ ->
                         deps.appScope.launch {
-                            when (val r = deps.nav.sendToCar(dest.lat, dest.lon, dest.name, dest.address, dest.city)) {
-                                is CallResult.Ok -> toast("Sent to Zeekr ✓")
-                                is CallResult.Err -> toast("Send failed: ${r.message}")
+                            when (val r = deps.nav.sendToCar(dest.lat, dest.lon, dest.name, dest.address, dest.city, vin)) {
+                                is CallResult.Ok -> toast(getString(R.string.result_destination_queued))
+                                is CallResult.Err -> toast(r.message)
                             }
                         }
                         finish()
@@ -75,8 +81,20 @@ class SendToCarActivity : Activity() {
         // Maps/share flows put the payload in ClipData, not EXTRA_TEXT.
         val blobs = buildList {
             intent.data?.let { uri ->
-                uri.getQueryParameter("q")?.let { add(it) }
-                uri.getQueryParameter("destination")?.let { add(it) }
+                // Android only exposes query parameters on hierarchical URIs. For navigation
+                // schemes, the encoded parameters are part of the opaque URI instead.
+                val query = when {
+                    uri.isHierarchical -> uri
+                    uri.scheme.equals("geo", ignoreCase = true) -> {
+                        val encodedQuery = uri.encodedSchemeSpecificPart?.substringAfter('?', "")
+                        Uri.Builder().encodedQuery(encodedQuery).build()
+                    }
+                    uri.scheme.equals("google.navigation", ignoreCase = true) ->
+                        Uri.Builder().encodedQuery(uri.encodedSchemeSpecificPart).build()
+                    else -> null
+                }
+                query?.getQueryParameter("q")?.let { add(it) }
+                query?.getQueryParameter("destination")?.let { add(it) }
                 add(uri.schemeSpecificPart ?: uri.toString())
             }
             intent.dataString?.let { add(it) }
@@ -104,9 +122,7 @@ class SendToCarActivity : Activity() {
 
         // 2) A Google Maps link — usually a SHORT maps.app.goo.gl with no coords in the text. Follow
         //    its redirects and scan the resolved URL(s)/body for the place coordinates.
-        candidates.firstOrNull {
-            it.startsWith("http") && ("goo.gl" in it || "google." in it || "maps." in it || "/maps" in it)
-        }?.let { link ->
+        candidates.firstOrNull { MapsLinkGuard.isExpandableMapsLink(it) }?.let { link ->
             val expanded = expandUrl(link)
             Logx.d("sendToCar", "expanded ${link.take(90)} -> ${expanded.length} chars")
             coordsInText(expanded)?.let { (lat, lon) -> return Destination(lat, lon, label(candidates), "", "") }
@@ -174,55 +190,52 @@ class SendToCarActivity : Activity() {
     private fun expandUrl(start: String): String {
         val out = StringBuilder(start).append('\n')
         var url = start
+        val deadline = System.nanoTime() + EXPAND_DEADLINE_MS * 1_000_000L
         runCatching {
-            var hop = 0
-            while (hop < 6) {
-                hop++
-                // SSRF guard: this activity is exported and expands a caller-supplied URL BEFORE the
-                // user confirms, so only follow http/https to PUBLIC hosts - never a private, loopback,
-                // link-local or cloud-metadata target, checked on the initial URL and every redirect.
-                if (!isSafeHttpUrl(url)) { out.append("[blocked: non-public URL]\n"); break }
-                val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
-                    instanceFollowRedirects = false
-                    connectTimeout = 6000; readTimeout = 6000
-                    requestMethod = "GET"
-                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android)")
-                }
-                val code = conn.responseCode
-                out.append(conn.url).append('\n')
-                val loc = conn.getHeaderField("Location")
-                if (code in 300..399 && loc != null) {
-                    out.append(loc).append('\n')
-                    url = if (loc.startsWith("http")) loc else java.net.URL(java.net.URL(url), loc).toString()
-                    conn.disconnect()
-                } else {
-                    runCatching { conn.inputStream.bufferedReader().use { it.readText() } }
-                        .getOrNull()?.let { out.append(it.take(40000)) }
-                    conn.disconnect()
-                    break
-                }
+            repeat(6) {
+                if (System.nanoTime() - deadline >= 0) return@runCatching
+                val hopUrl = MapsLinkGuard.safeHop(url) ?: return@runCatching
+                val request = okhttp3.Request.Builder().url(hopUrl).get()
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android)").build()
+                val call = expandClient.newCall(request)
+                call.timeout().deadlineNanoTime(deadline)
+                val redirect = call.execute().use { response ->
+                    out.append(response.request.url).append('\n')
+                    if (response.code in 300..399) {
+                        response.header("Location")
+                    } else {
+                        if (response.isSuccessful) {
+                            response.body?.byteStream()?.let { stream ->
+                                val body = BoundedRead.readCapped(stream, EXPAND_MAX_BYTES, deadline)
+                                out.append(body.toString(Charsets.UTF_8).take(40_000))
+                            }
+                        }
+                        null
+                    }
+                } ?: return@runCatching
+                out.append(redirect).append('\n')
+                url = hopUrl.resolve(redirect)?.toString() ?: return@runCatching
             }
         }
         return out.toString()
     }
 
-    /** True only for an http/https URL whose host resolves entirely to PUBLIC addresses - blocks the
-     *  SSRF vectors (localhost, 127/10/172.16-31/192.168 private ranges, 169.254 link-local incl. the
-     *  cloud metadata IP, IPv6 loopback/ULA, multicast, wildcard). Any resolve failure = not safe. */
-    private fun isSafeHttpUrl(raw: String): Boolean = runCatching {
-        val u = java.net.URL(raw)
-        val scheme = u.protocol?.lowercase()
-        if (scheme != "http" && scheme != "https") return false
-        val host = u.host?.trim('[', ']') ?: return false
-        if (host.isBlank() || host.equals("localhost", ignoreCase = true)) return false
-        java.net.InetAddress.getAllByName(host).isNotEmpty() &&
-            java.net.InetAddress.getAllByName(host).all { a ->
-                !a.isLoopbackAddress && !a.isSiteLocalAddress && !a.isLinkLocalAddress &&
-                    !a.isAnyLocalAddress && !a.isMulticastAddress && a.hostAddress != "169.254.169.254"
-            }
-    }.getOrDefault(false)
-
     private companion object {
+        private const val EXPAND_MAX_BYTES = 64 * 1024
+        private const val EXPAND_DEADLINE_MS = 10_000L
+
+        // Redirects are followed by hand so every hop is re-validated; NO_PROXY so the target host is
+        // resolved by PublicOnlyDns here rather than by a proxy.
+        private val expandClient by lazy {
+            okhttp3.OkHttpClient.Builder()
+                .dns(MapsLinkGuard.PublicOnlyDns)
+                .proxy(java.net.Proxy.NO_PROXY)
+                .followRedirects(false).followSslRedirects(false)
+                .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+        }
+
         // Ordered: the maps "data"/`@`/query markers point at the PLACE; the generic pair is a last
         // resort (≥2 decimals, so it ignores zoom levels / version-like numbers).
         private val coordPatterns = listOf(

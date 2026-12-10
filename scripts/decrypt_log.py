@@ -1,28 +1,12 @@
 #!/usr/bin/env python3
-"""
-Decrypt an OpenZeekr encrypted log blob (from Settings -> "Copy (encrypted)").
-
-The app encrypts a copied log with the OpenZeekr RSA-4096 PUBLIC key; only the holder of
-the matching PRIVATE key (the developers) can read it. This tool does that decryption.
-
-Blob layout (base64, NO_WRAP), matching core/.../util/LogCrypto.kt:
-    magic "OZ" (2) | version (1) | wrappedKeyLen (2, big-endian) | wrappedKey | IV (12) | GCM(ct+tag)
-  - wrappedKey : AES-256 key, RSA-OAEP(SHA-256, MGF1-SHA-256) wrapped
-  - GCM(ct+tag): AES-256-GCM ciphertext with the 16-byte tag appended (JCA layout)
-
-Usage:
-    python3 decrypt_log.py --key tools/log-decrypt/private_key.pem --in blob.txt
-    pbpaste | python3 decrypt_log.py --key tools/log-decrypt/private_key.pem        # blob on stdin
-    python3 decrypt_log.py --key private_key.pem "<base64 blob string>"
-
-Requires the 'cryptography' package (pip install cryptography). RSA-OAEP + AES-GCM are not
-available from the Python stdlib alone.
-"""
+"""Decrypt an exported ZeekrMate diagnostic log. See scripts/README.md."""
 import argparse
 import base64
 import sys
+from pathlib import Path
 
 try:
+    from cryptography.exceptions import InvalidTag
     from cryptography.hazmat.primitives.asymmetric import padding
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -30,7 +14,9 @@ try:
 except ImportError:
     sys.exit("This tool needs the 'cryptography' package:  pip install cryptography")
 
-MAGIC = b"OZ"
+DEFAULT_KEY = Path.home() / "Library/Application Support/ZeekrMate/Logs/private_key.pem"
+MAGIC = b"ZM"
+LEGACY_MAGIC = b"OZ"
 VERSION = 1
 IV_LEN = 12
 
@@ -48,25 +34,33 @@ def _unwrap_aes_key(wrapped: bytes, private_key_pem: bytes) -> bytes:
 
 
 def decrypt(blob_b64: str, private_key_pem: bytes, allow_truncated: bool = False) -> str:
-    raw = base64.b64decode(blob_b64.strip())
-    if raw[:2] != MAGIC:
-        raise ValueError("bad magic - not an OpenZeekr log blob")
+    raw = base64.b64decode("".join(blob_b64.split()), validate=True)
+    if len(raw) < 5 or raw[:2] not in (MAGIC, LEGACY_MAGIC):
+        raise ValueError("Unrecognised or incomplete log header. Share the encrypted log file and try again.")
     version = raw[2]
     if version != VERSION:
         raise ValueError(f"unsupported blob version {version} (this tool handles v{VERSION})")
     wrapped_len = (raw[3] << 8) | raw[4]
+    if not wrapped_len or len(raw) < 5 + wrapped_len + IV_LEN:
+        raise ValueError("The encrypted log is incomplete. Export the log as a file and try again.")
     off = 5
     wrapped = raw[off:off + wrapped_len]; off += wrapped_len
     iv = raw[off:off + IV_LEN]; off += IV_LEN
     ct = raw[off:]
 
-    aes_key = _unwrap_aes_key(wrapped, private_key_pem)
+    try:
+        aes_key = _unwrap_aes_key(wrapped, private_key_pem)
+    except ValueError as exc:
+        if raw[:2] == LEGACY_MAGIC:
+            raise ValueError("This older export needs the matching OpenZeekr log private key. "
+                             "If the log is still visible, export it again from the updated ZeekrMate app.") from exc
+        raise ValueError("Unable to unwrap the log key. Check the private key and the exported file.") from exc
     try:
         plaintext = AESGCM(aes_key).decrypt(iv, ct, None)
         return plaintext.decode("utf-8", errors="replace")
-    except Exception:
+    except InvalidTag as exc:
         if not allow_truncated:
-            raise
+            raise ValueError("Log authentication failed. Request the complete original encrypted file.") from exc
         # The blob was truncated (a clipboard/field char cap is the usual cause), so the GCM tag is
         # missing/wrong and authenticated decryption fails. GCM's confidentiality layer is just
         # AES-CTR, so we can still recover the ciphertext we DO have - unauthenticated - by running
@@ -84,8 +78,8 @@ def decrypt(blob_b64: str, private_key_pem: bytes, allow_truncated: bool = False
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Decrypt an OpenZeekr encrypted log blob.")
-    ap.add_argument("--key", required=True, help="path to the RSA private key PEM (dev-held, offline)")
+    ap = argparse.ArgumentParser(description="Decrypt a ZeekrMate diagnostic log.")
+    ap.add_argument("--key", type=Path, default=DEFAULT_KEY, help="RSA private key PEM (defaults to the ZeekrMate Logs folder on macOS)")
     ap.add_argument("--in", dest="infile", help="file holding the base64 blob (default: stdin)")
     ap.add_argument("--allow-truncated", action="store_true",
                     help="if the GCM tag fails (truncated blob), recover the ciphertext we have "
@@ -108,4 +102,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, ValueError, TypeError) as exc:
+        sys.exit(str(exc))

@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,17 +17,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,6 +45,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +64,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
@@ -68,11 +76,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openzeekr.app.Deps
 import com.openzeekr.app.R
+import androidx.compose.runtime.key
+import com.openzeekr.app.net.model.VehicleInfo
+import com.openzeekr.app.net.model.GrilleFinish
 import com.openzeekr.app.config.SecretsConfig
 import com.openzeekr.app.remote.CallResult
 import com.openzeekr.app.ui.theme.Brand
 import com.openzeekr.app.ui.theme.ThemeKeys
 import com.openzeekr.app.ui.theme.paletteFor
+import com.openzeekr.app.net.UpdateResult
 import com.openzeekr.app.util.Logx
 import kotlinx.coroutines.launch
 
@@ -97,7 +109,14 @@ internal class SettingsField(
  * is in SettingsStudio.kt.
  */
 @Composable
-fun SettingsScreen(deps: Deps, modifier: Modifier = Modifier) {
+fun SettingsScreen(
+    deps: Deps,
+    modifier: Modifier = Modifier,
+    vehicleInfo: VehicleInfo?,
+    onOpenAndroidAuto: () -> Unit,
+    onShowAppUpdate: () -> Unit,
+    onOpenVehicleUpdates: (() -> Unit)?,
+) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val store = deps.config
@@ -105,6 +124,7 @@ fun SettingsScreen(deps: Deps, modifier: Modifier = Modifier) {
     var cfg by remember { mutableStateOf(store.current()) }
     var status by remember { mutableStateOf("") }
     var signingIn by remember { mutableStateOf(false) }
+    var signingOut by remember { mutableStateOf(false) }
     var showHeroLab by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
     // Which log category is pending a sensitive-data confirmation: "http", "ble", or null.
@@ -175,17 +195,13 @@ fun SettingsScreen(deps: Deps, modifier: Modifier = Modifier) {
         else { store.update { it.copy(logBle = false) }; Logx.setBle(false) }
     }
 
-    // Debug: send a liveness ping (non-actuating 0x0110/0x0A) and report whether the car
-    // replied (it acks 0x0111). Verifies the DK COMMAND session is actually alive, not just
-    // the GATT link. Needs a live key session - connect on the Key tab first. The full reply
-    // frame is in the log above when BLE logging is on.
+    // A quiet authenticated link can be healthy. Listen once, without disturbing it.
     fun pingVehicle() {
-        say(SettingsStatusArea.Diagnostics, ctx.getString(R.string.settings_pinging_vehicle))
+        say(SettingsStatusArea.Diagnostics, ctx.getString(R.string.settings_listening_for_vehicle))
         scope.launch {
-            val ok = runCatching { deps.ble.session.ping(2_000L) }.getOrDefault(false)
-            Logx.d("ble", "manual ping -> ${if (ok) "reply (command link alive)" else "no reply"}")
-            say(SettingsStatusArea.Diagnostics, if (ok) ctx.getString(R.string.settings_ping_ok)
-                else ctx.getString(R.string.settings_ping_no_reply))
+            val ok = deps.ble.session.awaitVehicleActivity(6_000L)
+            say(SettingsStatusArea.Diagnostics, if (ok) ctx.getString(R.string.settings_vehicle_activity_received)
+                else ctx.getString(R.string.settings_vehicle_activity_unconfirmed))
         }
     }
 
@@ -241,20 +257,25 @@ fun SettingsScreen(deps: Deps, modifier: Modifier = Modifier) {
         store.update { it.copy(devMode = false) }; verTaps = 0; say(SettingsStatusArea.Developer, ctx.getString(R.string.settings_dev_mode_off))
     }
 
-    fun openUpdate(url: String) {
-        runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-    }
     fun checkUpdates() {
         say(SettingsStatusArea.About, ctx.getString(R.string.settings_checking_updates))
         scope.launch {
-            val u = deps.checkForUpdate()
-            say(SettingsStatusArea.About, if (u != null) ctx.getString(R.string.settings_update_found, u.version) else ctx.getString(R.string.settings_update_latest))
+            val message = when (val result = deps.checkForUpdate()) {
+                is UpdateResult.Available -> {
+                    onShowAppUpdate()
+                    ctx.getString(R.string.settings_update_found, result.release.version)
+                }
+                UpdateResult.Current -> ctx.getString(R.string.settings_update_latest)
+                UpdateResult.NoRelease -> ctx.getString(R.string.settings_update_no_release)
+                UpdateResult.Unavailable -> ctx.getString(R.string.settings_update_unavailable)
+            }
+            say(SettingsStatusArea.About, message)
         }
     }
-    fun openDonate() {
+    fun openLink(url: String) {
         runCatching {
             ctx.startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse(REVOLUT_URL))
+                Intent(Intent.ACTION_VIEW, Uri.parse(url))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
         }.onFailure {
@@ -293,6 +314,70 @@ fun SettingsScreen(deps: Deps, modifier: Modifier = Modifier) {
     val buildLabel = if (baked) stringResource(R.string.settings_build_private) else stringResource(R.string.settings_build_clean)
     // In-app update check against the GitHub releases (runs once on launch; button re-checks).
     val update by deps.updateAvailable.collectAsState()
+    var showShortcutPicker by remember(liveCfg.vin) { mutableStateOf(false) }
+    if (showShortcutPicker) VehicleShortcutSettings(deps, liveCfg) { showShortcutPicker = false }
+    val vehicleAppearance: @Composable () -> Unit = {
+        val vin = liveCfg.vin
+        if (loggedIn && vin.isNotBlank()) {
+            StudioNavRow(stringResource(R.string.shortcut_edit), onClick = { showShortcutPicker = true })
+        }
+        val model = vehicleInfo?.takeIf { vin.isNotBlank() && it.vin == vin }?.let {
+            CarCatalog.findModel(it.model, it.appModelCode, it.appInnerCode)
+        }
+        if (model != null) key(vin) {
+            val savedPaint = liveCfg.vehiclePaintOverrides[vin]
+            val paint = CarCatalog.colorFor(model, vehicleInfo.colorName, vehicleInfo.alternatePaintValues, savedPaint)
+            VehiclePaintPicker(model, paint, savedPaint) { choice ->
+                store.update { current ->
+                    val overrides = current.vehiclePaintOverrides
+                    if (current.vin != vin) current else current.copy(
+                        vehiclePaintOverrides = if (choice == null) overrides - vin else overrides + (vin to choice),
+                    )
+                }
+            }
+            if (model.key == "009") {
+                val savedGrille = liveCfg.vehicleGrilleOverrides[vin]
+                VehicleGrillePicker(savedGrille ?: vehicleInfo.grilleFinish ?: GrilleFinish.BODY_COLOUR, savedGrille) { choice ->
+                    store.update { current ->
+                        val overrides = current.vehicleGrilleOverrides
+                        if (current.vin != vin) current else current.copy(
+                            vehicleGrilleOverrides = if (choice == null) overrides - vin else overrides + (vin to choice),
+                        )
+                    }
+                }
+            }
+        }
+    }
+    val vehicleTools: @Composable () -> Unit = {
+        val rows: @Composable () -> Unit = {
+            StudioSwitchRow(
+                stringResource(R.string.settings_slide_to_unlock), liveCfg.slideToUnlock,
+                subtitle = stringResource(R.string.settings_slide_to_unlock_hint),
+            ) { enabled ->
+                store.update { it.copy(slideToUnlock = enabled) }
+                scope.launch { com.openzeekr.app.widget.QuickActionWidget.refreshAll(ctx.applicationContext) }
+            }
+            StudioDivider()
+            StudioNavRow(stringResource(R.string.nav_tab_android_auto), icon = Icons.Filled.Cast, onClick = onOpenAndroidAuto)
+            onOpenVehicleUpdates?.let {
+                StudioDivider()
+                StudioNavRow(stringResource(R.string.settings_vehicle_updates), icon = Icons.Filled.SystemUpdate, onClick = it)
+            }
+        }
+        if (Brand.isStudio) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                StudioCardTitle(stringResource(R.string.settings_vehicle_tools), modifier = Modifier.padding(bottom = 4.dp))
+                StudioDivider()
+                rows()
+                StudioDivider()
+            }
+        } else {
+            SettingsCard {
+                CardTitle(stringResource(R.string.settings_vehicle_tools))
+                rows()
+            }
+        }
+    }
 
     if (Brand.isStudio) {
         // The Studio look: same state, same actions, same dialogs; only the layout is different.
@@ -307,12 +392,16 @@ fun SettingsScreen(deps: Deps, modifier: Modifier = Modifier) {
             ),
             StudioSettingsActions(
                 onEmail = { v -> set { it.copy(email = v) } }, onPassword = { v -> set { it.copy(password = v) } }, onSignIn = ::signIn,
-                onCheckSharedCars = ::checkSharedCars, onSignOut = { confirmSignOut = true },
+                onCheckSharedCars = ::checkSharedCars, onSignOut = { if (!signingOut) confirmSignOut = true },
                 onHttpLogging = ::setHttpLogging, onBleLogging = ::setBleLogging, onPing = ::pingVehicle, onCcc = ::fetchCcc,
                 onHeroLab = { showHeroLab = true }, onDevModeOff = ::devModeOff, onVersionTap = ::versionTap,
-                onOpenUpdate = { update?.let { openUpdate(it.url) } }, onCheckUpdates = ::checkUpdates, onDonate = ::openDonate,
+                onOpenUpdate = onShowAppUpdate, onCheckUpdates = ::checkUpdates, onOpenLink = ::openLink,
             ),
-            appearance = { ThemePicker(liveCfg.theme, ::pickTheme) },
+            appearance = {
+                ThemePicker(liveCfg.theme, ::pickTheme)
+                vehicleAppearance()
+            },
+            vehicleTools = vehicleTools,
             region = { RegionSection(liveCfg, store) { deps.onEndpointChanged() } },
             secrets = if (baked) null else {
                 {
@@ -368,16 +457,20 @@ fun SettingsScreen(deps: Deps, modifier: Modifier = Modifier) {
                 ) { Text(stringResource(R.string.settings_check_for_shared_cars)) }
                 OutlinedButton(
                     onClick = { confirmSignOut = true },
+                    enabled = !signingOut,
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(stringResource(R.string.settings_sign_out)) }
             }
         }
+
+        vehicleTools()
 
         // -------- appearance --------
         SettingsCard {
             CardTitle(stringResource(R.string.settings_appearance))
             Text(stringResource(R.string.settings_appearance_hint), color = Brand.muted, fontSize = 12.5.sp)
             ThemePicker(liveCfg.theme, ::pickTheme)
+            vehicleAppearance()
         }
 
         // -------- units --------
@@ -423,7 +516,7 @@ fun SettingsScreen(deps: Deps, modifier: Modifier = Modifier) {
                 Text(stringResource(R.string.settings_hero_lab))
             }
             OutlinedButton(onClick = ::pingVehicle, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.settings_ping_vehicle_btn))
+                Text(stringResource(R.string.settings_check_key_connection))
             }
             OutlinedButton(onClick = ::fetchCcc, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.settings_ccc_btn))
@@ -444,28 +537,11 @@ fun SettingsScreen(deps: Deps, modifier: Modifier = Modifier) {
             if (liveCfg.devMode) Box(Modifier.fillMaxWidth().clickable(onClick = ::devModeOff)) { InfoRow(stringResource(R.string.settings_developer_mode), stringResource(R.string.settings_dev_mode_on_tap)) }
             InfoRow(stringResource(R.string.settings_build), buildLabel)
             update?.let { u ->
-                Box(Modifier.fillMaxWidth().clickable { openUpdate(u.url) }) { InfoRow(stringResource(R.string.settings_update_available), stringResource(R.string.settings_update_download, u.version)) }
+                Box(Modifier.fillMaxWidth().clickable(onClick = onShowAppUpdate)) { InfoRow(stringResource(R.string.settings_update_available), stringResource(R.string.settings_update_download, u.version)) }
             }
             OutlinedButton(onClick = ::checkUpdates, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.settings_check_updates_btn)) }
             Spacer(Modifier.size(4.dp))
-            Text(
-                stringResource(R.string.settings_about_blurb),
-                color = Brand.muted, fontSize = 12.sp,
-            )
-            Text(
-                stringResource(R.string.settings_credits),
-                color = Brand.faint, fontSize = 11.5.sp, modifier = Modifier.padding(top = 6.dp),
-            )
-            Row(
-                Modifier.padding(top = 8.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = ::openDonate)
-                    .padding(vertical = 6.dp, horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Filled.Favorite, null, tint = Brand.crit, modifier = Modifier.size(14.dp))
-                Text(stringResource(R.string.settings_donate), color = Brand.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            }
+            ProjectCredits(::openLink)
         }
         Spacer(Modifier.height(16.dp))
     }
@@ -482,14 +558,28 @@ fun SettingsScreen(deps: Deps, modifier: Modifier = Modifier) {
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = {
                     confirmSignOut = false
-                    scope.launch {
-                        // Revoke + wipe the DK (cloud remove + local wipe + purge watch), then the account.
-                        runCatching { deps.provisioning.removeKey() }
-                        runCatching { com.openzeekr.app.wear.PhoneKeyPush.purgeWatches(ctx) }
-                        // Unregister our FCM push token from the message-centre before clearing the account.
-                        runCatching { deps.push.disableOnLogout() }
-                        store.signOut()
-                        cfg = store.current(); deps.onEndpointChanged(); say(SettingsStatusArea.Account, ctx.getString(R.string.settings_signed_out))
+                    signingOut = true
+                    deps.appScope.launch {
+                        try {
+                            val removal = deps.provisioning.removeKey()
+                            val failure = removal.exceptionOrNull()
+                            if (failure != null) {
+                                say(SettingsStatusArea.Account, ctx.getString(
+                                    R.string.vehicle_cmd_fail, ctx.getString(R.string.settings_sign_out),
+                                    failure.message ?: failure.javaClass.simpleName,
+                                ))
+                                return@launch
+                            }
+                            runCatching { com.openzeekr.app.wear.PhoneKeyPush.purgeWatches(ctx, removal.getOrNull()) }
+                            // Unregister our FCM token while the account can still authenticate.
+                            runCatching { deps.push.disableOnLogout() }
+                            store.signOut()
+                            cfg = store.current()
+                            deps.onEndpointChanged()
+                            say(SettingsStatusArea.Account, ctx.getString(R.string.settings_signed_out))
+                        } finally {
+                            signingOut = false
+                        }
                     }
                 }) { Text(stringResource(R.string.settings_sign_out), color = Brand.crit) }
             },
@@ -710,31 +800,49 @@ private fun UnitRow(label: String, options: List<Pair<String, String>>, selected
     }
 }
 
-/** The four looks, each as a small preview tile; the selected one is outlined. */
+/** The four looks. Give labels more room on narrow screens or at large font sizes. */
 @Composable
 private fun ThemePicker(selectedKey: String, onSelect: (String) -> Unit) {
     val selected = if (selectedKey in ThemeKeys.ALL) selectedKey else ThemeKeys.DEFAULT
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ThemeKeys.ALL.forEach { key ->
-            val label = stringResource(when (key) {
-                ThemeKeys.LIGHT -> R.string.settings_theme_light
-                ThemeKeys.DARK -> R.string.settings_theme_dark
-                ThemeKeys.CLASSIC -> R.string.settings_theme_classic
-                else -> R.string.settings_theme_auto
-            })
-            val on = key == selected
-            Column(
-                Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
-                    .background(if (on) Brand.tint(Brand.accent) else Brand.surface2)
-                    .border(1.5.dp, if (on) Brand.accent else Brand.line, RoundedCornerShape(14.dp))
-                    .selectable(selected = on, role = Role.RadioButton) { onSelect(key) }
-                    .padding(horizontal = 6.dp, vertical = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                ThemeSwatch(key)
-                // Shrinks to fit: in some languages the label is twice as long as "Auto".
-                AutoSizeText(label, color = if (on) Brand.accent else Brand.text, maxFontSize = 12.5.sp, minFontSize = 8.5.sp,
-                    fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, modifier = Modifier.fillMaxWidth())
+    val studio = Brand.isStudio
+    BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
+        val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val optionsPerRow = if (maxWidth < 300.dp * fontScale) 2 else 4
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            ThemeKeys.ALL.chunked(optionsPerRow).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { key ->
+                        val label = stringResource(when (key) {
+                            ThemeKeys.LIGHT -> R.string.settings_theme_light
+                            ThemeKeys.DARK -> R.string.settings_theme_dark
+                            ThemeKeys.CLASSIC -> R.string.settings_theme_classic
+                            else -> R.string.settings_theme_auto
+                        })
+                        val selectedOption = key == selected
+                        val shape = MaterialTheme.shapes.small
+                        val option = Modifier.weight(1f).clip(shape).background(
+                            when {
+                                selectedOption -> Brand.tint(Brand.accent)
+                                studio -> Color.Transparent
+                                else -> Brand.surface2
+                            },
+                        )
+                        val frame = if (selectedOption || !studio) {
+                            option.border(1.dp, if (selectedOption) Brand.accent else Brand.line, shape)
+                        } else option
+                        Column(
+                            frame.selectable(selected = selectedOption, role = Role.RadioButton) { onSelect(key) }
+                                .padding(horizontal = 4.dp, vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            ThemeSwatch(key)
+                            Text(label, color = if (selectedOption) Brand.accent else Brand.muted, fontSize = 12.sp,
+                                fontWeight = if (selectedOption) FontWeight.SemiBold else FontWeight.Medium,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        }
+                    }
+                }
             }
         }
     }
@@ -777,7 +885,7 @@ private fun CardTitle(text: String) = Text(text, fontWeight = FontWeight.Bold, f
 @Composable
 private fun SettingsCard(content: @Composable () -> Unit) {
     Column(
-        Modifier.fillMaxWidth().cardSurface(if (Brand.isStudio) 22.dp else 16.dp).padding(16.dp),
+        Modifier.fillMaxWidth().cardSurface(if (Brand.isStudio) cardRadius else 16.dp).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) { content() }
 }
@@ -811,7 +919,7 @@ private fun LogViewer() {
     fun share() { copyMsg = shareEncryptedLog(ctx) }
     // Clipboard copy kept as a fallback for short logs; warns that long logs truncate.
     fun copy() {
-        val blob = com.openzeekr.app.util.LogCrypto.encryptToBase64(Logx.dump())
+        val blob = com.openzeekr.app.util.LogCrypto.encryptToBase64(diagnosticLog(ctx))
         if (blob != null && blob.length > CLIPBOARD_MAX_CHARS) {
             // A 5000-line log encrypts to ~1 MB: past the binder limit, so setText would
             // crash (TransactionTooLargeException), and no paste target keeps it intact anyway.
@@ -847,10 +955,51 @@ private fun LogViewer() {
         }
         if (copyMsg.isNotBlank()) Text(copyMsg, color = Brand.muted, fontSize = 11.sp)
         else Text(stringResource(R.string.settings_log_share_hint), color = Brand.faint, fontSize = 11.sp)
-        if (lines.isEmpty()) Text(stringResource(R.string.settings_log_empty), color = Brand.muted, fontSize = 12.sp)
-        else Column {
-            shown.forEach { Text(it, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = Brand.muted) }
+        LogTextArea(shown)
+    }
+}
+
+@Composable
+internal fun LogTextArea(lines: List<String>) {
+    Box(
+        Modifier.fillMaxWidth().height(160.dp)
+            .clip(MaterialTheme.shapes.small).background(Brand.surface),
+    ) {
+        if (lines.isEmpty()) {
+            Text(stringResource(R.string.settings_log_empty), Modifier.padding(8.dp), fontSize = 12.sp, color = Brand.muted)
+        } else {
+            val scroll = rememberLazyListState()
+            val readingHistory by remember {
+                derivedStateOf { scroll.firstVisibleItemIndex > 0 || scroll.firstVisibleItemScrollOffset > 0 }
+            }
+            // Keep the entries under the reader's finger as new lines arrive and the log tail rolls over.
+            val history = remember(readingHistory) { lines }
+            val visible = if (readingHistory) history else lines
+            LazyColumn(
+                modifier = Modifier.matchParentSize(),
+                state = scroll,
+                reverseLayout = true,
+                verticalArrangement = Arrangement.Top,
+                contentPadding = PaddingValues(8.dp),
+            ) {
+                items(visible.size) { index ->
+                    Text(visible[visible.lastIndex - index], fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp, lineHeight = 15.sp, color = Brand.muted)
+                }
+            }
         }
     }
 }
 
+@Composable
+internal fun ProjectCredits(openLink: (String) -> Unit) {
+    Text(stringResource(R.string.zeekrmate_about), fontSize = 13.sp, color = Brand.muted)
+    StudioNavRow(stringResource(R.string.zeekrmate_github), onClick = { openLink("https://github.com/wysie/ZeekrMate") })
+
+    StudioCardTitle(stringResource(R.string.openzeekr_original_credits))
+    Text(stringResource(R.string.openzeekr_creator), fontSize = 13.sp, color = Brand.muted)
+    Text(stringResource(R.string.settings_credits), fontSize = 12.5.sp, color = Brand.muted)
+    StudioNavRow(stringResource(R.string.openzeekr_github), onClick = { openLink("https://github.com/borconi/openzeekr") })
+    Text(stringResource(R.string.zeekrmate_donation_info), fontSize = 13.sp, color = Brand.muted)
+    StudioNavRow(stringResource(R.string.zeekrmate_donate), icon = Icons.Filled.Favorite, onClick = { openLink(REVOLUT_URL) })
+}

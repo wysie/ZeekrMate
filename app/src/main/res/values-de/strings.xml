@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">OpenZeekr</string>
+    <string name="app_name">ZeekrMate</string>
     <string name="send_to_car_label">An Zeekr senden</string>
 
     <!-- AppRoot / navigation scaffold -->
@@ -49,7 +49,7 @@
     <string name="nav_support">Unterstützen ❤️</string>
     <string name="nav_maybe_later">Vielleicht später</string>
     <string name="nav_update_available_title">Update verfügbar</string>
-    <string name="nav_update_available_body">OpenZeekr %1$s ist verfügbar. Du hast %2$s.</string>
+    <string name="nav_update_available_body">ZeekrMate %1$s ist verfügbar. Du hast %2$s.</string>
     <string name="nav_download">Herunterladen</string>
     <string name="nav_later">Später</string>
 
@@ -144,10 +144,10 @@
     <string name="settings_ble_logging">BLE-Protokollierung</string>
     <string name="settings_ble_logging_desc">Protokolliert BLE-Verkehr für Digitalschlüssel / Annäherung (Schlüsselmaterial).</string>
     <string name="settings_hero_lab">Hero-Lab (Grafiktest)</string>
-    <string name="settings_pinging_vehicle">Fahrzeug wird angepingt…</string>
-    <string name="settings_ping_ok">Ping OK - das Auto hat geantwortet (Befehlsverbindung aktiv).</string>
-    <string name="settings_ping_no_reply">Ping: keine Antwort - nicht verbunden oder die Verbindung hängt (im Tab Schlüssel verbinden und erneut versuchen).</string>
-    <string name="settings_ping_vehicle_btn">Fahrzeug anpingen (Debug)</string>
+    <string name="settings_listening_for_vehicle">Warten auf eine Meldung vom Fahrzeug…</string>
+    <string name="settings_vehicle_activity_received">Die Verbindung zum digitalen Schlüssel ist bestätigt.</string>
+    <string name="settings_vehicle_activity_unconfirmed">Keine neue Meldung vom Fahrzeug. Die Schlüsselverbindung ist unbestätigt.</string>
+    <string name="settings_check_key_connection">Schlüsselverbindung prüfen</string>
     <string name="settings_fetching_ccc">CCC-Kopplungscode wird abgerufen…</string>
     <string name="settings_ccc_result">CCC-Kopplungscode: %1$s\n(BT,NFC-Wallet-URL kopiert - auf einem iPhone öffnen)\n\nBT,NFC: %2$s\n\nUWB-Prüfung: %3$s</string>
     <string name="settings_ccc_failed">CCC-Kopplungscode fehlgeschlagen: %1$s</string>
@@ -272,8 +272,10 @@
     <string name="vehicle_pos_front_r">Vorne R</string>
     <string name="vehicle_pos_rear_l">Hinten L</string>
     <string name="vehicle_pos_rear_r">Hinten R</string>
-    <string name="vehicle_pos_driver">Fahrer</string>
-    <string name="vehicle_pos_passenger">Beifahrer</string>
+    <string name="sched_seat_rear_left">Zweite Reihe links</string>
+    <string name="sched_seat_rear_right">Zweite Reihe rechts</string>
+    <string name="vehicle_pos_driver">Fahrersitz</string>
+    <string name="vehicle_pos_passenger">Beifahrersitz</string>
     <string name="vehicle_section_connectivity">Konnektivitätsdaten</string>
     <string name="vehicle_gb">%1$s GB</string>
     <string name="vehicle_stat_used">Verbraucht</string>
@@ -334,7 +336,7 @@
     <string name="vehicle_fridge_holding">Zieltemperatur halten</string>
     <string name="vehicle_fridge_running">Läuft</string>
     <string name="vehicle_fridge_off">Aus</string>
-    <string name="vehicle_fridge_set_temp">Temperatur einstellen (−6 bis 50 °C)</string>
+    <string name="vehicle_fridge_set_temp">Temperatur einstellen (%1$d bis %2$d °C)</string>
     <string name="vehicle_const_temp">Konst. Temp</string>
     <string name="vehicle_defrost">Enteisen</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->
@@ -348,7 +350,7 @@
     <string name="onb_step_num_2">2</string>
     <string name="onb_step_num_3">3</string>
     <string name="onb_welcome_title">Willkommen</string>
-    <string name="onb_welcome_body">Dies richtet OpenZeekr für dein eigenes Zeekr-Fahrzeug in drei schnellen Schritten ein:</string>
+    <string name="onb_welcome_body">Dies richtet ZeekrMate für dein eigenes Zeekr-Fahrzeug in drei schnellen Schritten ein:</string>
     <string name="onb_bullet_login_title">Anmelden</string>
     <string name="onb_bullet_login_body">Melde dich mit deinem Zeekr-Konto an, um die Cloud und dein Fahrzeug zu erreichen.</string>
     <string name="onb_bullet_key_title">Digitalschlüssel (optional)</string>
@@ -420,7 +422,7 @@
     <string name="setup_connecting_try_again">Verbindung zum Auto wird hergestellt - versuche Kalibrieren erneut, sobald verbunden</string>
     <string name="setup_reset">Zurücksetzen</string>
     <string name="setup_calib_cleared">Kalibrierung gelöscht - Annäherungs-Entriegelung ausgeschaltet</string>
-    <string name="setup_calib_needed">Die Annäherungs-Entriegelung benötigt einen einmaligen Kalibrierungsgang an deinem Auto (~2 Min). Bis dahin bleibt sie aus.</string>
+    <string name="setup_calibration_recommended">Kalibriere am Fahrzeug, damit es beim Annähern zuverlässiger entriegelt und beim Entfernen zuverlässiger verriegelt.</string>
     <string name="setup_calibrate_btn">Am Auto kalibrieren</string>
     <string name="setup_toggle_approach_title">Auto-Entriegelung bei Annäherung</string>
     <string name="setup_toggle_approach_sub">Entriegeln, wenn du zum Auto gehst</string>
@@ -498,8 +500,8 @@
 
     <!-- ===== LogShare (logshare_) ===== -->
     <string name="logshare_failed_nothing">Teilen fehlgeschlagen - nichts geteilt.</string>
-    <string name="logshare_email_subject">OpenZeekr verschlüsseltes Protokoll %1$s</string>
-    <string name="logshare_email_body">OpenZeekr verschlüsseltes Debug-Protokoll angehängt (nur von den Entwicklern lesbar).</string>
+    <string name="logshare_email_subject">ZeekrMate verschlüsseltes Protokoll %1$s</string>
+    <string name="logshare_email_body">ZeekrMate verschlüsseltes Debug-Protokoll angehängt (nur von den Entwicklern lesbar).</string>
     <string name="logshare_chooser_title">Verschlüsseltes Protokoll senden</string>
     <string name="logshare_ready">Verschlüsseltes Protokoll bereit zum Senden - wähle deine E-Mail-App.</string>
     <string name="logshare_failed_reason">Teilen fehlgeschlagen: %1$s</string>
@@ -548,7 +550,7 @@
     <string name="sentry_level_unknown">"?"</string>
     <string name="sentry_download_clip">"  Clip herunterladen"</string>
     <string name="sentry_upload_download">"  Hochladen + herunterladen"</string>
-    <string name="sentry_clip_description">OpenZeekr Sentry-Clip</string>
+    <string name="sentry_clip_description">ZeekrMate Sentry-Clip</string>
     <string name="sentry_no_events">Keine Sentry-Ereignisse im Zeitraum</string>
     <string name="sentry_load_to_begin">Sentry-Ereignisse laden, um zu beginnen</string>
     <string name="sentry_footage_note">Cloud-Aufnahmen über sentinel-monitoring-service. Live-Ansicht benötigt das RTC-Anbieter-SDK (noch nicht identifiziert).</string>
@@ -768,7 +770,6 @@
     <string name="sec_enter_pin">PIN eingeben</string>
     <string name="sec_glovebox_label">Handschuhfach</string>
     <string name="sec_visitor_label">Besuchermodus</string>
-    <string name="sec_send_to_car_note">Send-to-Car ist kein Knopf - OpenZeekr registriert sich als Freigabeziel, sodass ein in Maps abgelegter Pin direkt zur Navigation des Autos geht.</string>
     <string name="sec_getting_location">Dein Standort wird ermittelt…</string>
     <string name="sec_no_location_fix">Konnte keine Standortbestimmung erhalten - prüfe die Standortberechtigung und ob der Standort aktiviert ist.</string>
     <string name="sec_location_perm_needed">Zum Hinzufügen einer Ausschlusszone wird die Standortberechtigung benötigt.</string>
@@ -796,24 +797,18 @@
     <string name="sec_pin">PIN</string>
     <string name="sec_confirm">Bestätigen</string>
     <!-- i18n: recovered English values (appended) -->
-    <string name="parking_blind_probe">Blindtest (Debug) - logcat beobachten</string>
-    <string name="parking_blind_probe_hint">Feuert alle Park-/Bewegungs-Opcodes einmal ab und ignoriert das Gate des Autos. Nur mit freiem Raum um das Auto ausführen - wenn das Auto einen autonomen Befehl akzeptiert, kann es sich bewegen.</string>
     <string name="herolab_cd_back">Zurück</string>
     <string name="herolab_title">Hero Lab</string>
     <string name="herolab_mode_still">Stillstand</string>
     <string name="herolab_mode_charging">Lädt</string>
     <string name="herolab_mode_driving">Fährt</string>
     <!-- i18n: recovered English values (appended) -->
-    <string name="setup_probing">Wird geprüft…</string>
-    <string name="setup_probe_rpa">RPA-Start prüfen (0x0A)</string>
-    <string name="setup_probe_error">Fehler: %1$s</string>
-    <string name="setup_car_reply">Antwort des Autos: %1$s</string>
 
     <!-- Android Auto tab (AndroidAutoScreen) -->
     <string name="aa_heading">Android-Auto-Erweiterung</string>
     <string name="aa_enable_feature">Android-Auto-Erweiterung aktivieren</string>
     <string name="aa_enable_feature_desc">Aktiviert E-Auto-Routenplanung und Waze-Polizeiwarnungen im Auto. Standardmäßig aus.</string>
-    <string name="aa_cert_error_desc">OpenZeekr konnte das benötigte Zertifikat nicht aus Android Auto lesen. Stelle sicher, dass Android Auto installiert und aktuell ist, und extrahiere es dann erneut.</string>
+    <string name="aa_cert_error_desc">ZeekrMate konnte das benötigte Zertifikat nicht aus Android Auto lesen. Stelle sicher, dass Android Auto installiert und aktuell ist, und extrahiere es dann erneut.</string>
     <string name="aa_what_header">Was sie macht</string>
     <string name="aa_what_ev_routing">Fügt E-Auto-Routenplanung zu Google Maps hinzu.</string>
     <string name="aa_what_police_alerts">Zeigt Polizeiwarnungen von Waze im Kombiinstrument an und ersetzt die zweite Karte.</string>
@@ -822,7 +817,7 @@
     <string name="aa_setup_devmode_help">So aktivierst du die Entwicklereinstellungen (Google-Anleitung)</string>
     <string name="aa_setup_step2">Schalte in den Entwicklereinstellungen von Android Auto Wireless Android Auto aus.</string>
     <string name="aa_setup_step3">Wähle im Drei-Punkte-Menü der Android-Auto-Einstellungen den Head unit server aus und starte ihn - er muss laufen bleiben.</string>
-    <string name="aa_setup_step4">Halte dein Telefon bei der ersten Verbindung wach und entsperrt - Android zeigt einen Systemdialog an, in dem du OpenZeekr erlauben musst, dem Wi-Fi des Autos beizutreten, und du musst ihn bestätigen (er kann bei gesperrtem Bildschirm nicht bestätigt werden).</string>
+    <string name="aa_setup_step4">Halte dein Telefon bei der ersten Verbindung wach und entsperrt - Android zeigt einen Systemdialog an, in dem du ZeekrMate erlauben musst, dem Wi-Fi des Autos beizutreten, und du musst ihn bestätigen (er kann bei gesperrtem Bildschirm nicht bestätigt werden).</string>
     <string name="aa_subtitle">Manipulator für kabelloses Android Auto: startet das Auto über Bluetooth, überbrückt die Projektion, spielt ein E-Auto-Energiemodell ein und kann Waze-Polizei im Kombiinstrument anzeigen.</string>
     <string name="aa_android_version_notice">Dieses Gerät läuft mit Android %1$s. Die Überbrückung von kabellosem Android Auto benötigt Android 13 oder neuer; die Einstellungen unten werden weiterhin gespeichert, aber der Dienst kann hier nicht starten.</string>
     <string name="aa_status_header">Status</string>
@@ -919,7 +914,7 @@
     <string name="journey_duration_hm">%1$d h %2$d min</string>
     <string name="journey_duration_m">%1$d min</string>
     <string name="settings_clip_ccc">CCC-Kopplung</string>
-    <string name="settings_clip_config">OpenZeekr-Konfiguration</string>
+    <string name="settings_clip_config">ZeekrMate-Konfiguration</string>
     <string name="nav_scroll_left_cd">Tabs nach links scrollen</string>
     <string name="nav_scroll_right_cd">Tabs nach rechts scrollen</string>
 </resources>

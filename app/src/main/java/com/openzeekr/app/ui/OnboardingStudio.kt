@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -30,6 +29,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,9 +74,7 @@ internal fun StudioOnbWelcome(nav: OnbStudioNav) {
     ) {
         StudioCard(spacing = 14.dp) {
             OnbNumberedRow(stringResource(R.string.onb_step_num_1), stringResource(R.string.onb_bullet_login_title), stringResource(R.string.onb_bullet_login_body))
-            StudioDivider()
             OnbNumberedRow(stringResource(R.string.onb_step_num_2), stringResource(R.string.onb_bullet_key_title), stringResource(R.string.onb_bullet_key_body))
-            StudioDivider()
             OnbNumberedRow(stringResource(R.string.onb_step_num_3), stringResource(R.string.onb_bullet_done_title), stringResource(R.string.onb_bullet_done_body))
         }
         OnbQuietLine(stringResource(R.string.onb_welcome_authorized))
@@ -156,7 +154,7 @@ internal fun StudioOnbLogin(
         if (s.loggedIn) {
             StudioCard {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    StudioIconDot(Icons.Filled.Check, tint = Brand.good, onTint = Brand.onGood)
+                    StudioIconDot(Icons.Filled.Check, tint = Brand.good)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(stringResource(R.string.onb_login_logged_in), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Brand.good)
                         Text(s.accountLine, fontSize = 13.sp, color = Brand.muted)
@@ -201,7 +199,7 @@ internal fun StudioOnbKey(
     ) {
         StudioCard {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StudioIconDot(Icons.Filled.Key, tint = if (provisioned) Brand.good else null, onTint = Brand.onGood)
+                StudioIconDot(Icons.Filled.Key, tint = if (provisioned) Brand.good else null)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         stringResource(if (provisioned) R.string.onb_key_ready else if (busy) R.string.onb_key_setting_up else R.string.onb_studio_key_not_set),
@@ -282,7 +280,7 @@ private fun OnbProgress(index: Int, count: Int, modifier: Modifier = Modifier) {
 @Composable
 private fun OnbTextButton(text: String, color: Color, modifier: Modifier = Modifier, icon: ImageVector? = null, onClick: () -> Unit) {
     Row(
-        modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClick = onClick)
+        modifier.heightIn(min = 44.dp).clip(MaterialTheme.shapes.small).clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {

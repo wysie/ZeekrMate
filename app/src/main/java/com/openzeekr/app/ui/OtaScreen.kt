@@ -84,6 +84,14 @@ private fun phaseLabel(context: Context, newStatus: String?): String = when (new
  */
 @Composable
 fun OtaScreen(deps: Deps, modifier: Modifier = Modifier) {
+    val config by deps.config.config.collectAsState()
+    androidx.compose.runtime.key(config.vin, config.accountUuid) {
+        VehicleOtaScreen(deps, config.vin, modifier)
+    }
+}
+
+@Composable
+private fun VehicleOtaScreen(deps: Deps, vin: String, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
     var checking by remember { mutableStateOf(false) }
@@ -98,7 +106,7 @@ fun OtaScreen(deps: Deps, modifier: Modifier = Modifier) {
     var checkedAt by remember { mutableStateOf<Long?>(null) }
 
     suspend fun refresh() {
-        when (val r = deps.ota.checkUpdate()) {
+        when (val r = deps.ota.checkUpdate(vin)) {
             is CallResult.Ok -> { status = r.value; error = null; checkedAt = System.currentTimeMillis() }
             is CallResult.Err -> { error = context.getString(R.string.ota_err_check, r.message) }
         }
@@ -114,7 +122,7 @@ fun OtaScreen(deps: Deps, modifier: Modifier = Modifier) {
     fun doStartDownload() {
         downloading = true; error = null
         scope.launch {
-            when (val r = deps.ota.startDownload()) {
+            when (val r = deps.ota.startDownload(vin)) {
                 is CallResult.Ok -> { status = r.value; error = null }
                 is CallResult.Err -> error = context.getString(R.string.ota_err_download_start, r.message)
             }
@@ -125,7 +133,7 @@ fun OtaScreen(deps: Deps, modifier: Modifier = Modifier) {
     fun doInstall(now: Boolean, scheduledTime: String?) {
         installing = true; error = null
         scope.launch {
-            when (val r = deps.ota.install(now = now, scheduledTime = scheduledTime)) {
+            when (val r = deps.ota.install(vin, now = now, scheduledTime = scheduledTime)) {
                 is CallResult.Ok -> { status = r.value; error = null }
                 is CallResult.Err -> error = if (now) context.getString(R.string.ota_err_install_start, r.message)
                     else context.getString(R.string.ota_err_install_schedule, r.message)
@@ -169,7 +177,7 @@ fun OtaScreen(deps: Deps, modifier: Modifier = Modifier) {
     fun doCancel() {
         cancelling = true; error = null
         scope.launch {
-            when (val r = deps.ota.cancel()) {
+            when (val r = deps.ota.cancel(vin)) {
                 is CallResult.Ok -> { status = r.value; error = null }
                 is CallResult.Err -> error = context.getString(R.string.ota_err_cancel, r.message)
             }

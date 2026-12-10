@@ -14,24 +14,22 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Group
-import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MyLocation
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Place
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Timeline
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,12 +39,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.openzeekr.app.R
 import com.openzeekr.app.config.GeoZone
@@ -61,90 +57,44 @@ import com.openzeekr.app.ui.theme.Brand
  * looks and hands them in here, so the two can never drift apart in what they do.
  */
 
-/** Everything the Studio security page draws, as SecurityScreen holds it. */
-internal class StudioSecurityState(
-    /** Sentry guard is armed. */
-    val sentry: Boolean,
-    /** Logged in as the vehicle owner: the glovebox lock, visitor mode, journey log and car sharing are shown. */
-    val owner: Boolean,
-    val gloveboxLocked: Boolean,
-    val visitor: Boolean,
-)
-
-internal class StudioSecurityActions(
-    /** Arm (true) or disarm (false) Sentry. */
-    val onSentry: (Boolean) -> Unit,
-    /** Lock (true) or unlock (false) the glovebox; asks for the PIN first. */
-    val onGlovebox: (Boolean) -> Unit,
-    /** Turn visitor mode on or off; asks for the PIN first. */
-    val onVisitor: (Boolean) -> Unit,
-    val onJourney: () -> Unit,
-    val onCarSharing: () -> Unit,
-)
-
-/**
- * The page. [autoArm] is the auto-arm card: SecurityScreen's SentryAutoArmSection, which keeps its own state
- * and draws itself with [StudioSentryAutoArm].
- */
 @Composable
-internal fun StudioSecurity(s: StudioSecurityState, a: StudioSecurityActions, modifier: Modifier = Modifier, autoArm: @Composable () -> Unit) {
+internal fun StudioSecurity(
+    locked: Boolean?, owner: Boolean, onJourney: () -> Unit, onCarSharing: () -> Unit,
+    onDigitalKey: () -> Unit, modifier: Modifier = Modifier, protection: @Composable () -> Unit,
+) {
     StudioPage(modifier) {
-        StudioPageHeader(stringResource(R.string.nav_tab_security), stringResource(R.string.sec_studio_subtitle)) {
-            StudioPill(stringResource(if (s.sentry) R.string.sec_armed else R.string.sec_off), if (s.sentry) Brand.good else Brand.muted)
+        StudioPageHeader(stringResource(R.string.nav_tab_security))
+
+        val lockLabel = stringResource(when (locked) {
+            true -> R.string.vehicle_status_locked
+            false -> R.string.vehicle_status_unlocked
+            null -> R.string.vehicle_lock_state_unknown
+        })
+        val lockTint = when (locked) { true -> Brand.good; false -> Brand.energy; null -> Brand.muted }
+        StudioCard(padding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(if (locked == false) Icons.Filled.LockOpen else Icons.Filled.Lock, contentDescription = null,
+                    tint = lockTint, modifier = Modifier.size(26.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(lockLabel, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
+                    Text(stringResource(R.string.design_vehicle_lock), fontSize = 13.sp, color = Brand.muted)
+                }
+            }
         }
 
-        SentryCard(s.sentry) { a.onSentry(!s.sentry) }
-        autoArm()
-
-        // Owner only: a shared account is refused these by the server.
-        if (s.owner) {
-            StudioCard {
-                StudioCardTitle(stringResource(R.string.sec_studio_access_title), stringResource(R.string.sec_studio_access_hint))
-                StudioSwitchRow(
-                    stringResource(R.string.sec_glovebox_lock), s.gloveboxLocked,
-                    subtitle = stringResource(if (s.gloveboxLocked) R.string.sec_glovebox_locked_sub else R.string.sec_glovebox_unlocked_sub),
-                    icon = Icons.Filled.Inventory2, onCheckedChange = a.onGlovebox,
-                )
-                StudioDivider()
-                StudioSwitchRow(
-                    stringResource(R.string.sec_visitor_mode), s.visitor, subtitle = stringResource(R.string.sec_visitor_sub),
-                    icon = Icons.Filled.Person, onCheckedChange = a.onVisitor,
-                )
-            }
-            StudioCard {
-                StudioNavRow(stringResource(R.string.sec_journey_log), subtitle = stringResource(R.string.sec_journey_sub),
-                    icon = Icons.Filled.Timeline, onClick = a.onJourney)
-                StudioDivider()
+        StudioCardTitle(stringResource(R.string.sec_studio_access_title))
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            StudioNavRow(stringResource(R.string.setup_digital_key), subtitle = stringResource(R.string.sec_digital_key_sub),
+                icon = Icons.Filled.VpnKey, onClick = onDigitalKey)
+            if (owner) {
                 StudioNavRow(stringResource(R.string.sec_car_sharing), subtitle = stringResource(R.string.sec_car_sharing_sub),
-                    icon = Icons.Filled.Group, onClick = a.onCarSharing)
+                    icon = Icons.Filled.Group, onClick = onCarSharing)
+                StudioNavRow(stringResource(R.string.sec_journey_log), subtitle = stringResource(R.string.sec_journey_sub),
+                    icon = Icons.Filled.Timeline, onClick = onJourney)
             }
         }
 
-        StudioNote(stringResource(R.string.sec_send_to_car_note), icon = Icons.Filled.Share)
-    }
-}
-
-/** The lead card: the Sentry state as the big word, in its colour, and the round arm / disarm button. */
-@Composable
-private fun SentryCard(armed: Boolean, onToggle: () -> Unit) {
-    StudioCard(radius = 28.dp, padding = PaddingValues(20.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            // Read as one phrase by a screen reader: "Sentry guard, Armed".
-            Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Filled.Shield, null, tint = if (armed) Brand.good else Brand.muted, modifier = Modifier.size(18.dp))
-                    Text(stringResource(R.string.sec_sentry_guard), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Brand.muted)
-                }
-                ProvideTextStyle(TextStyle(fontFamily = Brand.display, letterSpacing = (-0.5).sp, lineHeight = 1.15.em)) {
-                    AutoSizeText(
-                        stringResource(if (armed) R.string.sec_armed else R.string.sec_off),
-                        color = if (armed) Brand.good else Brand.text, maxFontSize = 40.sp, minFontSize = 18.sp,
-                        fontWeight = FontWeight.Bold, textAlign = TextAlign.Start, modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-            StudioPowerButton(armed, stringResource(if (armed) R.string.sec_studio_disarm else R.string.sec_studio_arm), onToggle)
-        }
+        protection()
     }
 }
 
@@ -163,11 +113,10 @@ internal fun StudioSentryAutoArm(
     onAddCurrent: () -> Unit,
     onAddOnMap: () -> Unit,
 ) {
-    StudioCard {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         StudioSwitchRow(stringResource(R.string.sec_auto_sentry_title), enabled,
             subtitle = stringResource(R.string.sec_auto_sentry_sub), onCheckedChange = onEnabled)
         if (enabled) {
-            StudioDivider()
             StudioZoneList(
                 title = stringResource(R.string.sec_exclusion_zones_sentry), emptyHint = stringResource(R.string.sec_no_zones_sentry),
                 zones = zones, message = message, onRemove = onRemove, onAddCurrent = onAddCurrent, onAddOnMap = onAddOnMap,
@@ -212,7 +161,7 @@ internal fun StudioZoneList(
 @Composable
 private fun ZoneRow(zone: GeoZone, onRemove: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(16.dp)).background(Brand.surface2)
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(MaterialTheme.shapes.small).background(Brand.surface2)
             .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -289,12 +238,12 @@ internal fun StudioZonePicker(
 /** The map in a rounded frame, with the "pan the map" hint lying over its top edge so it costs no height. */
 @Composable
 private fun PickerMap(map: @Composable BoxScope.() -> Unit) {
-    val shape = RoundedCornerShape(22.dp)
+    val shape = MaterialTheme.shapes.small
     Box(Modifier.clip(shape).background(Brand.surface2).border(1.dp, Brand.line, shape)) {
         map()
         Text(
             stringResource(R.string.sec_pan_map_hint), fontSize = 12.5.sp, color = Brand.text, textAlign = TextAlign.Center,
-            modifier = Modifier.align(Alignment.TopCenter).padding(10.dp).clip(RoundedCornerShape(12.dp))
+            modifier = Modifier.align(Alignment.TopCenter).padding(10.dp).clip(MaterialTheme.shapes.small)
                 .background(Brand.surface.copy(alpha = 0.92f)).padding(horizontal = 12.dp, vertical = 8.dp),
         )
     }

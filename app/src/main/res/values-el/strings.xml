@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">OpenZeekr</string>
+    <string name="app_name">ZeekrMate</string>
     <string name="send_to_car_label">Αποστολή στο Zeekr</string>
 
     <!-- AppRoot / navigation scaffold -->
@@ -48,7 +48,7 @@
     <string name="nav_support">Υποστήριξη ❤️</string>
     <string name="nav_maybe_later">Ίσως αργότερα</string>
     <string name="nav_update_available_title">Διαθέσιμη ενημέρωση</string>
-    <string name="nav_update_available_body">Το OpenZeekr %1$s είναι διαθέσιμο. Έχετε %2$s.</string>
+    <string name="nav_update_available_body">Το ZeekrMate %1$s είναι διαθέσιμο. Έχετε %2$s.</string>
     <string name="nav_download">Λήψη</string>
     <string name="nav_later">Αργότερα</string>
 
@@ -143,10 +143,10 @@
     <string name="settings_ble_logging">Καταγραφή BLE</string>
     <string name="settings_ble_logging_desc">Καταγράφει κίνηση BLE ψηφιακού κλειδιού / εγγύτητας (υλικό κλειδιού).</string>
     <string name="settings_hero_lab">Hero lab (δοκιμή γραφικών)</string>
-    <string name="settings_pinging_vehicle">Ping στο όχημα…</string>
-    <string name="settings_ping_ok">Ping OK - το όχημα απάντησε (ο σύνδεσμος εντολών είναι ενεργός).</string>
-    <string name="settings_ping_no_reply">Ping: καμία απάντηση - δεν είναι συνδεδεμένο ή ο σύνδεσμος έχει κολλήσει (συνδεθείτε στην καρτέλα Κλειδί και δοκιμάστε ξανά).</string>
-    <string name="settings_ping_vehicle_btn">Ping στο όχημα (debug)</string>
+    <string name="settings_listening_for_vehicle">Αναμονή για ενημέρωση από το όχημα…</string>
+    <string name="settings_vehicle_activity_received">Η σύνδεση του ψηφιακού κλειδιού επιβεβαιώθηκε.</string>
+    <string name="settings_vehicle_activity_unconfirmed">Δεν υπάρχει νέα ενημέρωση από το όχημα. Η σύνδεση κλειδιού δεν επιβεβαιώθηκε.</string>
+    <string name="settings_check_key_connection">Έλεγχος σύνδεσης κλειδιού</string>
     <string name="settings_fetching_ccc">Ανάκτηση κωδικού σύζευξης CCC…</string>
     <string name="settings_ccc_result">Κωδικός σύζευξης CCC: %1$s\n(Το BT,NFC wallet URL αντιγράφηκε - ανοίξτε το σε iPhone)\n\nBT,NFC: %2$s\n\nΔοκιμή UWB: %3$s</string>
     <string name="settings_ccc_failed">Ο κωδικός σύζευξης CCC απέτυχε: %1$s</string>
@@ -271,8 +271,10 @@
     <string name="vehicle_pos_front_r">Εμπρός Δ</string>
     <string name="vehicle_pos_rear_l">Πίσω Α</string>
     <string name="vehicle_pos_rear_r">Πίσω Δ</string>
-    <string name="vehicle_pos_driver">Οδηγός</string>
-    <string name="vehicle_pos_passenger">Συνοδηγός</string>
+    <string name="sched_seat_rear_left">Δεύτερη σειρά αριστερά</string>
+    <string name="sched_seat_rear_right">Δεύτερη σειρά δεξιά</string>
+    <string name="vehicle_pos_driver">Κάθισμα οδηγού</string>
+    <string name="vehicle_pos_passenger">Κάθισμα συνοδηγού</string>
     <string name="vehicle_section_connectivity">Δεδομένα συνδεσιμότητας</string>
     <string name="vehicle_gb">%1$s GB</string>
     <string name="vehicle_stat_used">Σε χρήση</string>
@@ -333,7 +335,7 @@
     <string name="vehicle_fridge_holding">Διατήρηση στόχου</string>
     <string name="vehicle_fridge_running">Σε λειτουργία</string>
     <string name="vehicle_fridge_off">Ανενεργό</string>
-    <string name="vehicle_fridge_set_temp">Ορίστε τη θερμοκρασία (−6 έως 50 °C)</string>
+    <string name="vehicle_fridge_set_temp">Ορίστε τη θερμοκρασία (%1$d έως %2$d °C)</string>
     <string name="vehicle_const_temp">Σταθ. θερμ.</string>
     <string name="vehicle_defrost">Απόψυξη</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->
@@ -347,7 +349,7 @@
     <string name="onb_step_num_2">2</string>
     <string name="onb_step_num_3">3</string>
     <string name="onb_welcome_title">Καλώς ήρθατε</string>
-    <string name="onb_welcome_body">Αυτό ρυθμίζει το OpenZeekr για το δικό σας όχημα Zeekr σε τρία γρήγορα βήματα:</string>
+    <string name="onb_welcome_body">Αυτό ρυθμίζει το ZeekrMate για το δικό σας όχημα Zeekr σε τρία γρήγορα βήματα:</string>
     <string name="onb_bullet_login_title">Σύνδεση</string>
     <string name="onb_bullet_login_body">Συνδεθείτε με τον λογαριασμό σας Zeekr για να φτάσετε στο cloud και στο όχημά σας.</string>
     <string name="onb_bullet_key_title">Ψηφιακό κλειδί (προαιρετικό)</string>
@@ -419,7 +421,7 @@
     <string name="setup_connecting_try_again">Σύνδεση με το όχημα - δοκιμάστε Βαθμονόμηση ξανά μόλις συνδεθεί</string>
     <string name="setup_reset">Επαναφορά</string>
     <string name="setup_calib_cleared">Η βαθμονόμηση εκκαθαρίστηκε - το ξεκλείδωμα κατά την προσέγγιση απενεργοποιήθηκε</string>
-    <string name="setup_calib_needed">Το ξεκλείδωμα κατά την προσέγγιση απαιτεί μια εφάπαξ βόλτα βαθμονόμησης κοντά στο όχημά σας (~2 λεπτά). Μέχρι τότε παραμένει ανενεργό.</string>
+    <string name="setup_calibration_recommended">Συνιστούμε βαθμονόμηση κοντά στο αυτοκίνητο για πιο αξιόπιστο ξεκλείδωμα κατά την προσέγγιση και κλείδωμα κατά την απομάκρυνση.</string>
     <string name="setup_calibrate_btn">Βαθμονόμηση κοντά στο όχημά σας</string>
     <string name="setup_toggle_approach_title">Αυτόματο ξεκλείδωμα κατά την προσέγγιση</string>
     <string name="setup_toggle_approach_sub">Ξεκλειδώνει καθώς πλησιάζετε το όχημα</string>
@@ -497,8 +499,8 @@
 
     <!-- ===== LogShare (logshare_) ===== -->
     <string name="logshare_failed_nothing">Η κοινοποίηση απέτυχε - δεν κοινοποιήθηκε τίποτα.</string>
-    <string name="logshare_email_subject">OpenZeekr κρυπτογραφημένο αρχείο καταγραφής %1$s</string>
-    <string name="logshare_email_body">Επισυνάπτεται κρυπτογραφημένο αρχείο καταγραφής debug του OpenZeekr (αναγνώσιμο μόνο από τους προγραμματιστές).</string>
+    <string name="logshare_email_subject">ZeekrMate κρυπτογραφημένο αρχείο καταγραφής %1$s</string>
+    <string name="logshare_email_body">Επισυνάπτεται κρυπτογραφημένο αρχείο καταγραφής debug του ZeekrMate (αναγνώσιμο μόνο από τους προγραμματιστές).</string>
     <string name="logshare_chooser_title">Αποστολή κρυπτογραφημένου αρχείου καταγραφής</string>
     <string name="logshare_ready">Το κρυπτογραφημένο αρχείο καταγραφής είναι έτοιμο για αποστολή - επιλέξτε την εφαρμογή email σας.</string>
     <string name="logshare_failed_reason">Η κοινοποίηση απέτυχε: %1$s</string>
@@ -547,7 +549,7 @@
     <string name="sentry_level_unknown">"?"</string>
     <string name="sentry_download_clip">"  Λήψη κλιπ"</string>
     <string name="sentry_upload_download">"  Μεταφόρτωση + λήψη"</string>
-    <string name="sentry_clip_description">OpenZeekr κλιπ Sentry</string>
+    <string name="sentry_clip_description">ZeekrMate κλιπ Sentry</string>
     <string name="sentry_no_events">Δεν υπάρχουν συμβάντα Sentry στο εύρος</string>
     <string name="sentry_load_to_begin">Φορτώστε συμβάντα Sentry για να ξεκινήσετε</string>
     <string name="sentry_footage_note">Πλάνα cloud μέσω sentinel-monitoring-service. Η ζωντανή προβολή απαιτεί το SDK του παρόχου RTC (δεν έχει αναγνωριστεί ακόμη).</string>
@@ -767,7 +769,6 @@
     <string name="sec_enter_pin">Εισαγάγετε PIN</string>
     <string name="sec_glovebox_label">Ντουλάπι</string>
     <string name="sec_visitor_label">Λειτουργία επισκέπτη</string>
-    <string name="sec_send_to_car_note">Η αποστολή στο όχημα δεν είναι κουμπί - το OpenZeekr καταχωρείται ως προορισμός κοινής χρήσης, οπότε μια πινέζα που αφήνετε στο Maps πηγαίνει κατευθείαν στην πλοήγηση του οχήματος.</string>
     <string name="sec_getting_location">Λήψη της τοποθεσίας σας…</string>
     <string name="sec_no_location_fix">Δεν ήταν δυνατός ο εντοπισμός τοποθεσίας - ελέγξτε την άδεια τοποθεσίας και ότι η τοποθεσία είναι ενεργοποιημένη.</string>
     <string name="sec_location_perm_needed">Απαιτείται άδεια τοποθεσίας για την προσθήκη ζώνης εξαίρεσης.</string>
@@ -795,24 +796,18 @@
     <string name="sec_pin">PIN</string>
     <string name="sec_confirm">Επιβεβαίωση</string>
     <!-- i18n: recovered English values (appended) -->
-    <string name="parking_blind_probe">Τυφλή δοκιμή (debug) - παρακολουθήστε το logcat</string>
-    <string name="parking_blind_probe_hint">Εκτελεί όλους τους opcodes στάθμευσης/κίνησης μία φορά, αγνοώντας την πύλη του οχήματος. Εκτελέστε μόνο με ελεύθερο χώρο γύρω από το όχημα - αν το όχημα αποδεχτεί μια αυτόνομη εντολή, μπορεί να κινηθεί.</string>
     <string name="herolab_cd_back">Πίσω</string>
     <string name="herolab_title">Hero Lab</string>
     <string name="herolab_mode_still">Ακίνητο</string>
     <string name="herolab_mode_charging">Φόρτιση</string>
     <string name="herolab_mode_driving">Οδήγηση</string>
     <!-- i18n: recovered English values (appended) -->
-    <string name="setup_probing">Δοκιμή…</string>
-    <string name="setup_probe_rpa">Δοκιμή έναρξης RPA (0x0A)</string>
-    <string name="setup_probe_error">σφάλμα: %1$s</string>
-    <string name="setup_car_reply">Απάντηση οχήματος: %1$s</string>
 
     <!-- Android Auto tab (AndroidAutoScreen) -->
     <string name="aa_heading">Βελτίωση Android Auto</string>
     <string name="aa_enable_feature">Ενεργοποίηση βελτίωσης Android Auto</string>
     <string name="aa_enable_feature_desc">Ενεργοποιεί δρομολόγηση για ηλεκτρικά οχήματα και ειδοποιήσεις αστυνομίας από το Waze στο αυτοκίνητο. Απενεργοποιημένο από προεπιλογή.</string>
-    <string name="aa_cert_error_desc">Το OpenZeekr δεν μπόρεσε να διαβάσει το πιστοποιητικό που χρειάζεται από το Android Auto. Βεβαιωθείτε ότι το Android Auto είναι εγκατεστημένο και ενημερωμένο και μετά κάντε ξανά εξαγωγή.</string>
+    <string name="aa_cert_error_desc">Το ZeekrMate δεν μπόρεσε να διαβάσει το πιστοποιητικό που χρειάζεται από το Android Auto. Βεβαιωθείτε ότι το Android Auto είναι εγκατεστημένο και ενημερωμένο και μετά κάντε ξανά εξαγωγή.</string>
     <string name="aa_what_header">Τι κάνει</string>
     <string name="aa_what_ev_routing">Προσθέτει δρομολόγηση για ηλεκτρικά οχήματα στο Google Maps.</string>
     <string name="aa_what_police_alerts">Εμφανίζει ειδοποιήσεις αστυνομίας από το Waze στον πίνακα οργάνων, αντικαθιστώντας τον δευτερεύοντα χάρτη.</string>
@@ -821,7 +816,7 @@
     <string name="aa_setup_devmode_help">Πώς να ενεργοποιήσετε τις ρυθμίσεις προγραμματιστή (οδηγός Google)</string>
     <string name="aa_setup_step2">Στις ρυθμίσεις προγραμματιστή του Android Auto, απενεργοποιήστε το Wireless Android Auto.</string>
     <string name="aa_setup_step3">Από το μενού με τις τρεις τελείες στις ρυθμίσεις του Android Auto, επιλέξτε και εκκινήστε το Head unit server - πρέπει να παραμείνει ενεργό.</string>
-    <string name="aa_setup_step4">Κατά την πρώτη σύνδεση, κρατήστε το τηλέφωνό σας ξύπνιο και ξεκλείδωτο - το Android εμφανίζει ένα παράθυρο διαλόγου συστήματος που σας ζητά να επιτρέψετε στο OpenZeekr να συνδεθεί στο Wi-Fi του αυτοκινήτου, και πρέπει να το εγκρίνετε (δεν μπορεί να εγκριθεί όσο η οθόνη είναι κλειδωμένη).</string>
+    <string name="aa_setup_step4">Κατά την πρώτη σύνδεση, κρατήστε το τηλέφωνό σας ξύπνιο και ξεκλείδωτο - το Android εμφανίζει ένα παράθυρο διαλόγου συστήματος που σας ζητά να επιτρέψετε στο ZeekrMate να συνδεθεί στο Wi-Fi του αυτοκινήτου, και πρέπει να το εγκρίνετε (δεν μπορεί να εγκριθεί όσο η οθόνη είναι κλειδωμένη).</string>
     <string name="aa_subtitle">Χειριστής ασύρματου Android Auto: εκκινεί το αυτοκίνητο μέσω Bluetooth, γεφυρώνει την προβολή, εισάγει ένα ενεργειακό μοντέλο ηλεκτρικού και μπορεί να σχεδιάσει την αστυνομία του Waze στον πίνακα οργάνων.</string>
     <string name="aa_android_version_notice">Αυτή η συσκευή εκτελεί Android %1$s. Η γεφύρωση του ασύρματου Android Auto απαιτεί Android 13 ή νεότερο· οι παρακάτω ρυθμίσεις εξακολουθούν να αποθηκεύονται, αλλά η υπηρεσία δεν μπορεί να ξεκινήσει εδώ.</string>
     <string name="aa_status_header">Κατάσταση</string>
@@ -918,7 +913,7 @@
     <string name="journey_duration_hm">%1$d ω %2$d λ</string>
     <string name="journey_duration_m">%1$d λ</string>
     <string name="settings_clip_ccc">Σύζευξη CCC</string>
-    <string name="settings_clip_config">Διαμόρφωση OpenZeekr</string>
+    <string name="settings_clip_config">Διαμόρφωση ZeekrMate</string>
     <string name="nav_scroll_left_cd">Κύλιση καρτελών αριστερά</string>
     <string name="nav_scroll_right_cd">Κύλιση καρτελών δεξιά</string>
 </resources>

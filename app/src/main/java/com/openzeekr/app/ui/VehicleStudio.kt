@@ -1,8 +1,9 @@
 package com.openzeekr.app.ui
 
+import com.openzeekr.app.net.model.FindCarMode
+import com.openzeekr.app.net.model.WindowState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,11 +24,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.FlashOn
@@ -35,13 +35,17 @@ import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Kitchen
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.Luggage
-import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -54,7 +58,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -63,12 +66,15 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
@@ -80,6 +86,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -106,17 +113,17 @@ internal class StudioHomeState(
     val paint: PaintColor,
     /** True until the car's identity (model, colour) has loaded. */
     val loading: Boolean,
-    /** A rendered asset pack exists for this model; [heroStatus] and [heroFx] drive it. */
-    val hero3d: Boolean,
+    /** Key of the selected asset pack, driven by [heroStatus] and [heroFx]. */
+    val heroPack: String?,
     val heroStatus: Hero3dStatus,
     val heroFx: Hero3dFx,
     val soc: Float?,
     /** Range, already in the user's unit, or null when the car reports none. */
     val range: String?,
     val avgConsumption: String?,
-    val locked: Boolean,
-    /** A lock or unlock command is on its way and has not come back yet. */
-    val lockBusy: Boolean,
+    val hasDriveStatus: Boolean,
+    val statusLine: String,
+    val detailedStatus: String,
     val charging: Boolean,
     val plugged: Boolean,
     val powerKw: Double?,
@@ -125,25 +132,21 @@ internal class StudioHomeState(
     /** Charging current in whole amps and voltage in whole volts, where the car reports them. */
     val chargeAmps: Int?,
     val chargeVolts: Int?,
-    val portOpen: Boolean,
-    val chargeLimitPct: Int,
+    val chargeLimitPct: Float?,
+    val pendingChargeLimit: Int?,
     val driving: Boolean,
     val speed: Int?,
     val speedUnit: String,
     val acOn: Boolean,
     val acHeating: Boolean,
     val cabinTemp: String?,
-    val outsideTemp: String?,
-    val windowsOpen: Boolean,
-    val windowsVenting: Boolean,
-    val hasSunroof: Boolean,
-    val hasSunshade: Boolean,
+    val windowState: WindowState,
     val trunkOpen: Boolean,
-    /** What a tap on the trunk tile will do, as a ready sentence. */
-    val trunkHint: String,
+    val trunkStatus: String,
+    val findCarModes: Set<FindCarMode>,
     val hasFrunk: Boolean,
     val hasFridge: Boolean,
-    val fridgeOn: Boolean,
+    val fridgeOn: Boolean?,
     /** kPa as reported, in the order front-left, front-right, rear-left, rear-right. */
     val tyresKpa: List<String?>,
     val pressureUnit: String,
@@ -151,19 +154,15 @@ internal class StudioHomeState(
     val lowVoltage: Double?,
     val serviceDistance: String?,
     val serviceTime: String?,
-    val dataUsedGb: Float?,
-    val dataTotalGb: Float?,
-    val dataLeftGb: Float?,
 )
 
 internal class StudioHomeActions(
-    val onLockToggle: () -> Unit,
+    val onRefresh: () -> Unit,
     val onClimate: () -> Unit,
     val onCharge: () -> Unit,
     val onWindows: () -> Unit,
     val onTrunk: () -> Unit,
-    val onFlash: () -> Unit,
-    val onFlashHonk: () -> Unit,
+    val onFindMode: (FindCarMode) -> Unit,
     val onFrunk: () -> Unit,
     val onFridge: () -> Unit,
     /** The charge-limit handle on the state-of-charge bar was dropped at this percentage. */
@@ -171,99 +170,50 @@ internal class StudioHomeActions(
 )
 
 @Composable
-internal fun StudioHome(s: StudioHomeState, a: StudioHomeActions) {
-    val dot = stringResource(R.string.vehicle_join_dot)
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        StudioHeroCard(s, a.onChargeLimit)
-        SlideToLock(s.locked, s.lockBusy, a.onLockToggle)
+internal fun StudioHome(s: StudioHomeState, a: StudioHomeActions, shortcuts: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        StudioHeroCard(s, a.onChargeLimit, a.onCharge, a.onRefresh)
+        shortcuts()
 
-        // Large tiles: one per control that opens a page or acts on the car. Built as a list and laid out two
-        // to a row, so a control a car does not have simply drops out and an odd one takes the full width.
-        val big = buildList<@Composable (Modifier) -> Unit> {
-            add { m ->
-                // Climate: blue while cooling, amber while heating.
-                val climateColor = if (s.acHeating) Brand.energy else Brand.accent
-                BigTile(
-                    icon = if (s.acHeating) Icons.Filled.WbSunny else Icons.Filled.AcUnit,
-                    title = stringResource(R.string.vehicle_climate),
-                    subtitle = if (s.cabinTemp != null && s.outsideTemp != null)
-                        stringResource(R.string.vehicle_climate_sub, s.cabinTemp, s.outsideTemp) else stringResource(R.string.vehicle_dash),
-                    status = stringResource(if (s.acOn) R.string.vehicle_state_on else R.string.vehicle_fridge_off),
-                    statusColor = if (s.acOn) climateColor else Brand.muted,
-                    active = s.acOn, activeColor = climateColor, onActive = if (s.acHeating) Brand.onEnergy else Brand.onAccent,
-                    modifier = m, onClick = a.onClimate,
-                )
-            }
-            add { m ->
-                val countdown = if (s.charging) chargeCountdown(s.timeToFullMin) else null
-                val power = if (s.charging) chargePowerLabel(LocalContext.current, s.powerKw, s.phases) else null
-                BigTile(
-                    icon = Icons.Filled.Bolt,
-                    title = stringResource(R.string.vehicle_charging),
-                    subtitle = when {
-                        s.charging -> listOfNotNull(power, countdown?.let { stringResource(R.string.vehicle_time_to_full, it) })
-                            .joinToString(dot).ifEmpty { stringResource(R.string.vehicle_charge_limit_short, s.chargeLimitPct) }
-                        else -> stringResource(
-                            if (s.portOpen) R.string.vehicle_charge_sub_port_open else R.string.vehicle_charge_sub_port_closed, s.chargeLimitPct)
-                    },
-                    status = stringResource(when {
-                        s.charging -> R.string.vehicle_charging
-                        s.plugged -> R.string.vehicle_status_plugged_in
-                        else -> R.string.vehicle_status_unplugged
-                    }),
-                    statusColor = when { s.charging -> Brand.energy; s.plugged -> Brand.text; else -> Brand.muted },
-                    active = s.charging, activeColor = Brand.energy, onActive = Brand.onEnergy,
-                    modifier = m, onClick = a.onCharge,
-                )
-            }
-            add { m ->
-                val windowsActive = s.windowsOpen || s.windowsVenting
-                val windowsColor = if (s.windowsVenting) Brand.accent else Brand.energy
-                BigTile(
-                    icon = OzIcons.CarWindow,
-                    title = stringResource(R.string.vehicle_label_windows),
-                    subtitle = listOfNotNull(
-                        stringResource(R.string.vehicle_label_vent),
-                        stringResource(R.string.vehicle_sunroof).takeIf { s.hasSunroof },
-                        stringResource(R.string.vehicle_sunshade).takeIf { s.hasSunshade },
-                    ).joinToString(dot),
-                    status = stringResource(when {
-                        s.windowsVenting -> R.string.vehicle_status_venting
-                        s.windowsOpen -> R.string.vehicle_label_open
-                        else -> R.string.vehicle_label_closed
-                    }),
-                    statusColor = if (windowsActive) windowsColor else Brand.good,
-                    active = windowsActive, activeColor = windowsColor, onActive = if (s.windowsVenting) Brand.onAccent else Brand.onEnergy,
-                    modifier = m, onClick = a.onWindows,
-                )
-            }
-            add { m ->
-                BigTile(
-                    icon = Icons.Filled.Luggage,
-                    title = stringResource(R.string.vehicle_trunk),
-                    subtitle = s.trunkHint,
-                    status = stringResource(if (s.trunkOpen) R.string.vehicle_label_open else R.string.vehicle_label_closed),
-                    statusColor = if (s.trunkOpen) Brand.energy else Brand.good,
-                    active = s.trunkOpen, activeColor = Brand.energy, onActive = Brand.onEnergy,
-                    modifier = m, onClick = a.onTrunk,
-                )
+        val climateColor = if (!s.acOn) Brand.muted else if (s.acHeating) Brand.energy else Brand.accent
+        val chargeStatus = when {
+            s.charging -> R.string.vehicle_charging
+            s.plugged -> R.string.vehicle_status_plugged_in
+            else -> R.string.vehicle_status_unplugged
+        }
+        Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).background(Brand.surface).padding(horizontal = 14.dp)) {
+            StudioNavRow(
+                stringResource(R.string.vehicle_climate),
+                icon = ImageVector.vectorResource(if (s.acOn) R.drawable.ic_widget_climate else R.drawable.ic_widget_climate_off),
+                value = listOfNotNull(s.cabinTemp, stringResource(if (s.acOn) R.string.vehicle_state_on else R.string.sec_off))
+                    .joinToString(stringResource(R.string.vehicle_join_dot)),
+                valueColor = climateColor, onClick = a.onClimate,
+            )
+            StudioNavRow(stringResource(R.string.vehicle_charging), icon = Icons.Filled.Bolt,
+                value = stringResource(chargeStatus), valueColor = if (s.charging) Brand.energy else Brand.muted, onClick = a.onCharge)
+            StudioNavRow(stringResource(R.string.vehicle_label_windows), icon = OzIcons.CarWindow,
+                value = stringResource(s.windowState.label), valueColor = if (s.windowState == WindowState.OPEN || s.windowState == WindowState.VENTING) Brand.energy else Brand.muted,
+                onClick = a.onWindows)
+            StudioNavRow(stringResource(R.string.vehicle_trunk),
+                icon = ImageVector.vectorResource(if (s.trunkOpen) R.drawable.ic_widget_trunk_open else R.drawable.ic_widget_trunk),
+                value = s.trunkStatus, valueColor = if (s.trunkOpen) Brand.energy else Brand.muted, onClick = a.onTrunk)
+            if (s.hasFridge) {
+                StudioNavRow(stringResource(R.string.vehicle_fridge), icon = Icons.Filled.Kitchen,
+                    value = stringResource(when (s.fridgeOn) { true -> R.string.vehicle_state_on; false -> R.string.vehicle_fridge_off; null -> R.string.vehicle_status_unknown }), onClick = a.onFridge)
             }
         }
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            big.chunked(2).forEach { row ->
-                Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    row.forEach { it(Modifier.weight(1f)) }
-                }
-            }
+
+        s.avgConsumption?.let {
+            Text(stringResource(R.string.vehicle_avg_consumption_fmt, it), color = Brand.muted, fontSize = 12.sp)
         }
 
         // One-tap actions, only the ones this car supports. They always fill the row: two tiles share it in
         // halves, three in thirds, four in quarters, and more than four split into even rows (5 = 3 + 2).
         val small = buildList<@Composable (Modifier, Boolean) -> Unit> {
-            add { m, wide -> SmallTile(Icons.Filled.FlashOn, stringResource(R.string.vehicle_flash), false, wide, m, a.onFlash) }
-            add { m, wide -> SmallTile(Icons.Filled.Campaign, stringResource(R.string.vehicle_tile_flash_honk), false, wide, m, a.onFlashHonk) }
+            for (mode in s.findCarModes) {
+                add { m, wide -> SmallTile(mode.icon, stringResource(mode.label), false, wide, m) { a.onFindMode(mode) } }
+            }
             if (s.hasFrunk) add { m, wide -> SmallTile(Icons.Filled.Inventory2, stringResource(R.string.vehicle_frunk), false, wide, m, a.onFrunk) }
-            if (s.hasFridge) add { m, wide -> SmallTile(Icons.Filled.Kitchen, stringResource(R.string.vehicle_fridge), s.fridgeOn, wide, m, a.onFridge) }
         }
         val rows = (small.size + 3) / 4
         val perRow = if (rows == 0) 1 else (small.size + rows - 1) / rows
@@ -282,88 +232,109 @@ internal fun StudioHome(s: StudioHomeState, a: StudioHomeActions) {
 // ---------------------------------------------------------------------------------------------- hero
 
 @Composable
-private fun StudioHeroCard(s: StudioHomeState, onChargeLimit: (Int) -> Unit) {
-    val shape = RoundedCornerShape(28.dp)
-    val dot = stringResource(R.string.vehicle_join_dot)
+internal fun VehicleReportRow(label: String, onRefresh: () -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), color = Brand.muted, fontSize = 13.sp)
+        VehicleReadButton(onRefresh)
+    }
+}
+
+@Composable
+internal fun VehicleReadButton(onRefresh: () -> Unit, enabled: Boolean = true) {
+    IconButton(onClick = onRefresh, enabled = enabled) {
+        Icon(Icons.Filled.Refresh, stringResource(R.string.ctrl_refresh), Modifier.size(18.dp), tint = Brand.muted)
+    }
+}
+
+@Composable
+private fun StudioHeroCard(s: StudioHomeState, onChargeLimit: (Int) -> Unit, onCharge: () -> Unit, onRefresh: () -> Unit) {
     val dash = stringResource(R.string.vehicle_dash)
-    // The limit under the finger while the handle is being dragged; null the rest of the time.
     var previewLimit by remember { mutableStateOf<Int?>(null) }
-    Column(
-        Modifier.fillMaxWidth().clip(shape).background(Brand.heroCard).border(1.dp, Brand.cardBorder, shape)
-            .padding(top = 16.dp, bottom = 14.dp),
-    ) {
-        // Charge on the left; state, range and consumption stacked on the right. The right-hand column takes
-        // whatever width is left and shrinks its text to fit, so a large display or font size cannot push
-        // anything off the card.
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(s.soc?.let { fmt(it) } ?: dash, fontFamily = Brand.display, fontSize = 56.sp, lineHeight = 58.sp,
-                    fontWeight = FontWeight.Bold, letterSpacing = (-1.5).sp, color = Brand.text, maxLines = 1, softWrap = false)
-                if (s.soc != null) Text(stringResource(R.string.vehicle_percent_sign), fontFamily = Brand.display, fontSize = 26.sp,
-                    fontWeight = FontWeight.SemiBold, color = Brand.text, modifier = Modifier.padding(start = 2.dp, bottom = 8.dp))
-            }
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                AutoSizeText(
-                    stringResource(when { s.charging -> R.string.vehicle_charging; s.driving -> R.string.vehicle_driving; else -> R.string.vehicle_state_parked }),
-                    color = if (s.charging) Brand.energy else Brand.muted, maxFontSize = 13.sp, minFontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End, modifier = Modifier.fillMaxWidth(),
+    var rotated by rememberSaveable(s.heroPack) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        val motionStatus = when {
+            s.charging -> stringResource(R.string.vehicle_charging)
+            s.driving -> stringResource(R.string.vehicle_driving)
+            s.hasDriveStatus -> stringResource(R.string.vehicle_state_parked)
+            else -> null
+        }
+        var expanded by rememberSaveable(s.heroPack) { mutableStateOf(false) }
+        val battery = s.soc?.let { stringResource(R.string.vehicle_pct, fmt(it)) } ?: dash
+        val range = s.range ?: dash
+        val summary = stringResource(R.string.design_energy_summary, battery, range)
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(
+                role = Role.Button, onClickLabel = stringResource(R.string.vehicle_charge_limit_target),
+            ) { expanded = !expanded }.semantics { contentDescription = summary },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            BatteryGlyph(s.soc, if (s.charging) Brand.good else Brand.muted)
+            Text(battery, color = Brand.text, fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.vehicle_join_dot).trim(), color = Brand.faint)
+            Text(range, color = Brand.text, fontSize = 20.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, tint = Brand.muted, modifier = Modifier.size(18.dp))
+        }
+        VehicleReportRow(listOfNotNull(motionStatus, if (expanded) s.detailedStatus else s.statusLine)
+            .joinToString(stringResource(R.string.vehicle_join_dot)), onRefresh)
+        if (expanded || s.pendingChargeLimit != null) {
+            val limitLabel = s.pendingChargeLimit?.let { stringResource(R.string.vehicle_charge_limit_pending, it) }
+                ?: chargeLimitLabel(previewLimit?.toFloat() ?: s.chargeLimitPct)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                ChargeLimitBar(
+                    s.soc, s.chargeLimitPct, s.charging, Modifier.weight(1f),
+                    enabled = s.pendingChargeLimit == null, onPreview = { previewLimit = it },
+                    compact = true, onLimit = onChargeLimit,
                 )
-                s.range?.let {
-                    AutoSizeText(it, color = Brand.text, maxFontSize = 22.sp, minFontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.End, modifier = Modifier.fillMaxWidth())
-                }
-                s.avgConsumption?.let {
-                    AutoSizeText(stringResource(R.string.vehicle_avg_consumption_fmt, it), color = Brand.muted, maxFontSize = 12.5.sp,
-                        minFontSize = 9.5.sp, textAlign = TextAlign.End, modifier = Modifier.fillMaxWidth())
+                Row(
+                    Modifier.weight(0.48f).heightIn(min = 48.dp).clip(MaterialTheme.shapes.small)
+                        .clickable(role = Role.Button, onClick = onCharge).padding(start = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.End),
+                ) {
+                    Text(limitLabel, fontSize = 12.5.sp, textAlign = TextAlign.End, modifier = Modifier.weight(1f, fill = false),
+                        color = if (previewLimit != null) Brand.accent else Brand.muted)
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Brand.muted, modifier = Modifier.size(16.dp))
                 }
             }
         }
-
-        // State of charge. The handle on the bar is the charge limit: drag it to change the limit.
-        ChargeLimitBar(s.soc, s.chargeLimitPct, s.charging, Modifier.padding(horizontal = 14.dp).padding(top = 6.dp),
-            onPreview = { previewLimit = it }, onLimit = onChargeLimit)
 
         Box(Modifier.fillMaxWidth()) {
             when {
                 s.loading -> Box(Modifier.fillMaxWidth().aspectRatio(2f), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(Modifier.size(30.dp), color = Brand.muted, strokeWidth = 3.dp)
                 }
-                s.hero3d -> Hero3d(s.model.key, s.paint.color, s.heroStatus, s.heroFx)
+                s.heroPack != null -> Hero3d(
+                    s.heroPack, s.paint.color, s.heroStatus, s.heroFx,
+                    showRotationHint = !rotated, onRotate = { rotated = true },
+                    displayScale = if (s.model.key == "009" && !s.heroPack.endsWith("/orbit")) 1.10f else 1f,
+                )
                 else -> {
-                    // No rendered pack for this model: the press picture, as the classic look shows it.
-                    val bmp = rememberAssetBitmap(s.model.renderAsset)
-                    Box(Modifier.fillMaxWidth().padding(horizontal = 6.dp).aspectRatio(2f), contentAlignment = Alignment.Center) {
-                        if (bmp != null) Image(bitmap = bmp, contentDescription = s.model.displayName, modifier = Modifier.fillMaxSize())
-                    }
+                    StaticVehicleArtwork(s.model, Modifier.fillMaxWidth().padding(horizontal = 6.dp).aspectRatio(2f))
                 }
             }
             if (s.driving) HeroSpeedBadge(s.speed, s.speedUnit, Modifier.align(Alignment.TopEnd).padding(end = 16.dp))
         }
 
-        // While charging: how fast, at what current, and how long is left.
-        if (s.charging) ChargingStrip(s.powerKw, s.phases, s.chargeAmps, s.chargeVolts, s.timeToFullMin, s.chargeLimitPct,
-            Modifier.padding(horizontal = 14.dp).padding(bottom = 12.dp))
-
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            // The rendered car already wears its paint; only the stand-in picture needs the colour named.
-            if (!s.hero3d && !s.loading && s.paint.name.isNotBlank()) {
-                Box(Modifier.size(12.dp).clip(CircleShape).background(s.paint.color))
-                Text(s.paint.name, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.text,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 7.dp))
-            }
-            Spacer(Modifier.weight(1f))
-            val plug = stringResource(when {
-                s.charging -> R.string.vehicle_charging
-                s.plugged -> R.string.vehicle_status_plugged_in
-                else -> R.string.vehicle_status_unplugged
-            })
-            Text(plug + dot, fontSize = 12.5.sp, color = Brand.muted, maxLines = 1)
-            // Follows the handle while it is dragged.
-            Text(stringResource(R.string.vehicle_charge_limit_short, previewLimit ?: s.chargeLimitPct), fontSize = 12.5.sp, maxLines = 1,
-                color = if (previewLimit != null) Brand.accent else Brand.muted,
-                fontWeight = if (previewLimit != null) FontWeight.SemiBold else FontWeight.Normal)
+        if (s.charging) {
+            ChargingStrip(s.powerKw, s.phases, s.chargeAmps, s.chargeVolts, s.timeToFullMin, s.chargeLimitPct)
         }
+    }
+}
+
+@Composable
+private fun BatteryGlyph(percent: Float?, color: Color) {
+    Canvas(Modifier.size(width = 24.dp, height = 13.dp)) {
+        val edge = 1.4.dp.toPx()
+        val width = size.width - 3.dp.toPx()
+        val radius = CornerRadius(2.dp.toPx())
+        drawRoundRect(color, Offset(edge / 2, edge / 2), Size(width - edge, size.height - edge),
+            radius, style = Stroke(edge))
+        drawRoundRect(color, Offset(width, size.height * .32f), Size(2.dp.toPx(), size.height * .36f), radius)
+        val inset = 2.5.dp.toPx()
+        val fraction = (percent ?: 0f).coerceIn(0f, 100f) / 100f
+        if (fraction > 0f) drawRoundRect(color, Offset(inset, inset),
+            Size((width - 2 * inset) * fraction, size.height - 2 * inset), CornerRadius(1.dp.toPx()))
     }
 }
 
@@ -373,7 +344,7 @@ private fun StudioHeroCard(s: StudioHomeState, onChargeLimit: (Int) -> Unit) {
  */
 @Composable
 internal fun ChargingStrip(
-    powerKw: Double?, phaseCount: Int?, chargeAmps: Int?, chargeVolts: Int?, timeToFullMin: Int?, limitPct: Int,
+    powerKw: Double?, phaseCount: Int?, chargeAmps: Int?, chargeVolts: Int?, timeToFullMin: Int?, limitPct: Float?,
     modifier: Modifier = Modifier,
 ) {
     val power = powerKw?.takeIf { it > 0.0 }?.let { stringResource(R.string.vehicle_charge_power_kw, fmt1(it)) }
@@ -384,14 +355,14 @@ internal fun ChargingStrip(
     val powerLabel = stringResource(R.string.vehicle_charge_stat_power)
     val currentLabel = stringResource(R.string.vehicle_charge_stat_current)
     val leftLabel = stringResource(R.string.vehicle_charge_stat_full_in)
-    val limit = stringResource(R.string.vehicle_charge_limit_short, limitPct)
+    val limit = limitPct?.let { chargeLimitLabel(it) }
     val cells = buildList<Triple<String, String, String?>> {
         if (power != null) add(Triple(powerLabel, power, phases))
         if (amps != null || volts != null) add(Triple(currentLabel, amps ?: volts!!, volts.takeIf { amps != null }))
         if (left != null) add(Triple(leftLabel, left, limit))
     }
     if (cells.isEmpty()) return
-    val shape = RoundedCornerShape(18.dp)
+    val shape = MaterialTheme.shapes.small
     Row(
         modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(shape).background(Brand.tint(Brand.energy)).border(1.dp, Brand.energy.copy(alpha = 0.55f), shape)
             .semantics(mergeDescendants = true) {}.padding(vertical = 10.dp),
@@ -412,6 +383,10 @@ internal fun ChargingStrip(
     }
 }
 
+@Composable
+private fun chargeLimitLabel(percent: Float?): String =
+    stringResource(R.string.vehicle_charge_limit_reported, chargeLimitValue(percent))
+
 /** Lowest charge limit the car accepts, and the step the handle snaps to. */
 private const val LIMIT_MIN = 50
 private const val LIMIT_STEP = 5
@@ -423,14 +398,11 @@ private const val LIMIT_STEP = 5
  */
 @Composable
 internal fun ChargeLimitBar(
-    soc: Float?, limitPct: Int, charging: Boolean, modifier: Modifier = Modifier,
-    onPreview: (Int?) -> Unit = {}, onLimit: (Int) -> Unit,
+    soc: Float?, limitPct: Float?, charging: Boolean, modifier: Modifier = Modifier,
+    enabled: Boolean = true, onPreview: (Int?) -> Unit = {}, compact: Boolean = false, onLimit: (Int) -> Unit,
 ) {
     var dragPct by remember { mutableStateOf<Int?>(null) }
-    // The value just dropped, shown until the stored limit catches up, so the handle never jumps back.
-    var dropped by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(limitPct) { dropped = null }
-    val shown = (dragPct ?: dropped ?: limitPct).coerceIn(0, 100)
+    val shown = dragPct?.toFloat() ?: limitPct
     val current by rememberUpdatedState(limitPct)
     val preview by rememberUpdatedState(onPreview)
     val commit by rememberUpdatedState(onLimit)
@@ -449,38 +421,44 @@ internal fun ChargeLimitBar(
         return ((f * 100f / LIMIT_STEP).roundToInt() * LIMIT_STEP).coerceIn(LIMIT_MIN, 100)
     }
     val label = stringResource(R.string.vehicle_charge_limit_target)
-    val valueText = stringResource(R.string.vehicle_pct, shown.toString())
+    val valueText = chargeLimitValue(shown)
     val fill = if (charging) Brand.neon else Brand.text
-    val track = if (Brand.isDark) Brand.line else Brand.surface
-    val handle = Brand.accent
+    val track = if (compact || Brand.isDark) Brand.line else Brand.surface
+    val handle = if (compact) Brand.text else Brand.accent
     val handleEdge = Brand.heroCard
     val floor = Brand.faint
     val dragging = dragPct != null
 
     Box(
-        modifier.fillMaxWidth().height(40.dp).onSizeChanged { widthPx = it.width }
+        modifier.fillMaxWidth().height(if (compact) 48.dp else 40.dp).onSizeChanged { widthPx = it.width }
             .semantics {
                 contentDescription = label
                 stateDescription = valueText
-                progressBarRangeInfo = ProgressBarRangeInfo(shown.toFloat(), LIMIT_MIN.toFloat()..100f, (100 - LIMIT_MIN) / LIMIT_STEP - 1)
-                setProgress { v ->
+                if (shown != null) {
+                    progressBarRangeInfo = ProgressBarRangeInfo(shown, 0f..100f)
+                }
+                if (enabled) setProgress { v ->
                     val p = ((v / LIMIT_STEP).roundToInt() * LIMIT_STEP).coerceIn(LIMIT_MIN, 100)
-                    dropped = p; commit(p)
+                    commit(p)
                     true
                 }
             }
-            .pointerInput(rtl) {
+            .pointerInput(rtl, enabled) {
+                if (!enabled) return@pointerInput
                 var active = false
                 detectHorizontalDragGestures(
                     onDragStart = { at ->
-                        active = kotlin.math.abs(at.x - xOf(current.toFloat())) <= 36.dp.toPx()
-                        if (active) { dragPct = current; preview(current) }
+                        val confirmed = current
+                        active = confirmed == null || kotlin.math.abs(at.x - xOf(confirmed)) <= 36.dp.toPx()
+                        if (active) {
+                            val target = confirmed?.let { pctAt(xOf(it)) } ?: pctAt(at.x)
+                            dragPct = target
+                            preview(target)
+                        }
                     },
                     onDragEnd = {
                         val p = dragPct
-                        // Every drop sends, also on the value already shown: the app's remembered limit can
-                        // differ from the car's (first run, or a command that failed), and this is how to re-send it.
-                        if (active && p != null) { dropped = p; commit(p) }
+                        if (active && p != null) commit(p)
                         active = false; dragPct = null; preview(null)
                     },
                     onDragCancel = { active = false; dragPct = null; preview(null) },
@@ -490,7 +468,7 @@ internal fun ChargeLimitBar(
             },
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            val h = 8.dp.toPx()
+            val h = (if (compact) 5.dp else 8.dp).toPx()
             val y = (size.height - h) / 2f
             val r = CornerRadius(h / 2f)
             val left = insetPx
@@ -499,21 +477,33 @@ internal fun ChargeLimitBar(
             val f = ((soc ?: 0f) / 100f).coerceIn(0f, 1f)
             if (f > 0f) drawRoundRect(fill, topLeft = Offset(if (rtl) left + span * (1f - f) else left, y), size = Size(span * f, h), cornerRadius = r)
             // The lowest limit that can be set.
-            drawCircle(floor, radius = 1.5.dp.toPx(), center = Offset(xOf(LIMIT_MIN.toFloat()), y + h + 5.dp.toPx()))
+            if (!compact) {
+                drawCircle(floor, radius = 1.5.dp.toPx(), center = Offset(xOf(LIMIT_MIN.toFloat()), y + h + 5.dp.toPx()))
+            }
             // The handle: a pill standing across the bar, a little larger while it is held.
-            val hw = (if (dragging) 16.dp else 12.dp).toPx()
-            val hh = (if (dragging) 30.dp else 24.dp).toPx()
-            val cx = xOf(shown.toFloat())
-            val edge = 2.5.dp.toPx()
-            drawRoundRect(handleEdge, topLeft = Offset(cx - hw / 2 - edge, (size.height - hh) / 2 - edge),
-                size = Size(hw + 2 * edge, hh + 2 * edge), cornerRadius = CornerRadius((hw + 2 * edge) / 2))
-            drawRoundRect(handle, topLeft = Offset(cx - hw / 2, (size.height - hh) / 2), size = Size(hw, hh), cornerRadius = CornerRadius(hw / 2))
+            val hw = (when {
+                dragging -> 16.dp
+                compact -> 4.dp
+                else -> 12.dp
+            }).toPx()
+            val hh = (when {
+                dragging -> 30.dp
+                compact -> 16.dp
+                else -> 24.dp
+            }).toPx()
+            if (shown != null) {
+                val cx = xOf(shown)
+                val edge = 2.5.dp.toPx()
+                drawRoundRect(handleEdge, topLeft = Offset(cx - hw / 2 - edge, (size.height - hh) / 2 - edge),
+                    size = Size(hw + 2 * edge, hh + 2 * edge), cornerRadius = CornerRadius((hw + 2 * edge) / 2))
+                drawRoundRect(handle, topLeft = Offset(cx - hw / 2, (size.height - hh) / 2), size = Size(hw, hh), cornerRadius = CornerRadius(hw / 2))
+            }
         }
-        if (dragging) {
+        if (dragging && shown != null) {
             // The value rides above the handle while it is held.
             val bubble = with(density) { 52.dp.toPx() }
             Box(
-                Modifier.offset { IntOffset((xOf(shown.toFloat()) - bubble / 2).roundToInt().coerceIn(0, (widthPx - bubble.toInt()).coerceAtLeast(0)), (-26).dp.roundToPx()) }
+                Modifier.offset { IntOffset((xOf(shown) - bubble / 2).roundToInt().coerceIn(0, (widthPx - bubble.toInt()).coerceAtLeast(0)), (-26).dp.roundToPx()) }
                     .size(width = 52.dp, height = 26.dp).clip(RoundedCornerShape(13.dp)).background(Brand.accent),
                 contentAlignment = Alignment.Center,
             ) { Text(valueText, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Brand.onAccent, maxLines = 1) }
@@ -529,20 +519,18 @@ internal fun ChargeLimitBar(
  * Screen readers get it as a switch with a normal activate action.
  */
 @Composable
-private fun SlideToLock(locked: Boolean, busy: Boolean, onToggle: () -> Unit) {
+internal fun SlideToLock(locked: Boolean, busy: Boolean, onToggle: () -> Unit) {
     // The spinner ([pending]) stays until the car reports the new state; a new slide is refused only while the
     // command itself is still out ([busy]), so a failed command can be retried at once.
     val commandOut by rememberUpdatedState(busy)
-    val shape = RoundedCornerShape(32.dp)
-    // Locked: an ink slab on the light ground, a quiet raised panel on the dark one (a white slab there glares).
-    val dark = Brand.isDark
-    val track = when { !locked -> Brand.tint(Brand.energy); dark -> Brand.surface2; else -> Brand.strong }
-    val on = if (locked && !dark) Brand.onStrong else Brand.text
-    val edge = when { !locked -> Brand.energy; dark -> Brand.line; else -> Color.Transparent }
-    val thumb = when { !locked -> Brand.energy; dark -> Brand.good; else -> Brand.lockThumb }
-    val onThumb = when { !locked -> Brand.onEnergy; dark -> Brand.onGood; else -> Brand.onLockThumb }
+    val shape = MaterialTheme.shapes.small
+    val track = if (locked) Brand.surface2 else Brand.tint(Brand.energy)
+    val on = Brand.text
+    val edge = if (locked) Color.Transparent else Brand.energy
+    val thumb = if (locked) Brand.surface3 else Brand.energy
+    val onThumb = if (locked) Brand.text else Brand.onEnergy
     val density = LocalDensity.current
-    val thumbPx = with(density) { 54.dp.toPx() }
+    val thumbPx = with(density) { 46.dp.toPx() }
     val padPx = with(density) { 5.dp.toPx() }
     var widthPx by remember { mutableIntStateOf(0) }
     val travel = (widthPx - thumbPx - 2 * padPx).coerceAtLeast(1f)
@@ -556,7 +544,7 @@ private fun SlideToLock(locked: Boolean, busy: Boolean, onToggle: () -> Unit) {
     val actionLabel = stringResource(if (locked) R.string.vehicle_unlock else R.string.vehicle_lock)
 
     Box(
-        Modifier.fillMaxWidth().height(64.dp).clip(shape).background(track)
+        Modifier.fillMaxWidth().height(56.dp).clip(shape).background(track)
             .border(1.dp, edge, shape)
             .onSizeChanged { widthPx = it.width }
             .semantics(mergeDescendants = true) {
@@ -580,7 +568,7 @@ private fun SlideToLock(locked: Boolean, busy: Boolean, onToggle: () -> Unit) {
     ) {
         val progress = (drag.value / travel).coerceIn(0f, 1f)
         Row(
-            Modifier.fillMaxSize().padding(start = 71.dp, end = 20.dp).alpha(1f - progress * 0.85f),
+            Modifier.fillMaxSize().padding(start = 63.dp, end = 14.dp).alpha(1f - progress * 0.85f),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(stringResource(if (locked) R.string.vehicle_status_locked else R.string.vehicle_status_unlocked),
@@ -589,19 +577,13 @@ private fun SlideToLock(locked: Boolean, busy: Boolean, onToggle: () -> Unit) {
             Text(stringResource(if (locked) R.string.vehicle_slide_to_unlock else R.string.vehicle_slide_to_lock),
                 fontSize = 13.sp, color = on.copy(alpha = 0.72f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.End, modifier = Modifier.weight(1f))
-            Row {
-                listOf(0.35f, 0.65f, 1f).forEach { a ->
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = on.copy(alpha = a),
-                        modifier = Modifier.width(11.dp).height(20.dp))
-                }
-            }
-            Icon(if (locked) Icons.Filled.LockOpen else Icons.Filled.Lock, null, tint = on.copy(alpha = 0.55f),
-                modifier = Modifier.padding(start = 6.dp).size(20.dp))
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Brand.muted,
+                modifier = Modifier.size(18.dp))
         }
         Box(
             Modifier.align(Alignment.CenterStart).padding(horizontal = 5.dp)
                 .offset { IntOffset((if (rtl) -drag.value else drag.value).roundToInt(), 0) }
-                .size(54.dp).clip(CircleShape).background(thumb),
+                .size(46.dp).clip(RoundedCornerShape(13.dp)).background(thumb),
             contentAlignment = Alignment.Center,
         ) {
             if (pending) CircularProgressIndicator(Modifier.size(22.dp), color = onThumb, strokeWidth = 2.5.dp)
@@ -613,49 +595,18 @@ private fun SlideToLock(locked: Boolean, busy: Boolean, onToggle: () -> Unit) {
 // ------------------------------------------------------------------------------------------------ tiles
 
 @Composable
-private fun BigTile(
-    icon: ImageVector, title: String, subtitle: String, status: String, statusColor: Color,
-    active: Boolean, activeColor: Color, onActive: Color, modifier: Modifier = Modifier, onClick: () -> Unit,
-) {
-    val shape = RoundedCornerShape(22.dp)
-    Column(
-        modifier.fillMaxHeight().heightIn(min = 108.dp).clip(shape)
-            .background(if (active) Brand.tint(activeColor) else Brand.surface)
-            .border(1.dp, if (active) activeColor else Brand.cardBorder, shape)
-            .clickable(onClick = onClick).padding(14.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.size(36.dp).clip(CircleShape).background(if (active) activeColor else Brand.surface2), contentAlignment = Alignment.Center) {
-                Icon(icon, null, tint = if (active) onActive else Brand.text, modifier = Modifier.size(20.dp))
-            }
-            Text(status, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = statusColor, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
-        }
-        Spacer(Modifier.height(10.dp))      // never let a two-line sub-title touch the icon row
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, fontSize = 12.5.sp, lineHeight = 16.sp, color = Brand.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
-@Composable
 private fun SmallTile(icon: ImageVector, label: String, active: Boolean, wide: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = MaterialTheme.shapes.small
     val tint = if (active) Brand.accent else Brand.text
     if (wide) {
         // Half the row or more to itself: icon and label side by side.
         Row(
             modifier.heightIn(min = 60.dp).clip(shape)
                 .background(if (active) Brand.tint(Brand.accent) else Brand.surface)
-                .border(1.dp, if (active) Brand.accent else Brand.cardBorder, shape)
                 .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Box(Modifier.size(34.dp).clip(CircleShape).background(if (active) Brand.accent else Brand.surface2), contentAlignment = Alignment.Center) {
-                Icon(icon, null, tint = if (active) Brand.onAccent else Brand.text, modifier = Modifier.size(19.dp))
-            }
+            Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp))
             AutoSizeText(label, color = tint, maxFontSize = 14.sp, minFontSize = 10.sp, fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Start, modifier = Modifier.weight(1f))
         }
@@ -664,8 +615,7 @@ private fun SmallTile(icon: ImageVector, label: String, active: Boolean, wide: B
     Column(
         modifier.heightIn(min = 64.dp).clip(shape)
             .background(if (active) Brand.tint(Brand.accent) else Brand.surface)
-            .border(1.dp, if (active) Brand.accent else Brand.cardBorder, shape)
-            .clickable(onClick = onClick).padding(horizontal = 4.dp),
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
     ) {
         Icon(icon, null, tint = if (active) Brand.accent else Brand.text, modifier = Modifier.size(20.dp))
@@ -679,13 +629,11 @@ private fun SmallTile(icon: ImageVector, label: String, active: Boolean, wide: B
 @Composable
 private fun StudioHealthCard(s: StudioHomeState) {
     val dash = stringResource(R.string.vehicle_dash)
-    val hasData = s.dataUsedGb != null || s.dataTotalGb != null || s.dataLeftGb != null
-    Column(Modifier.fillMaxWidth().cardSurface().padding(horizontal = 18.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(stringResource(R.string.vehicle_tyre_pressure, Units.pressureSuffix(s.pressureUnit)), fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold, color = Brand.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         TyreDiagram(s)
 
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Brand.line))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Fact(stringResource(R.string.vehicle_stat_odometer), s.odometer ?: dash, Brand.text, Modifier.weight(1f))
             // 12 V rests around 12.4-12.8 V; under about 11.9 V a weak auxiliary battery can leave the car unable to wake.
@@ -694,31 +642,6 @@ private fun StudioHealthCard(s: StudioHomeState) {
                 when { s.lowVoltage == null -> Brand.text; s.lowVoltage < 11.9 -> Brand.energy; else -> Brand.good }, Modifier.weight(1f))
             Fact(stringResource(R.string.vehicle_stat_service_in), s.serviceDistance ?: s.serviceTime ?: dash, Brand.text, Modifier.weight(1f),
                 sub = s.serviceTime.takeIf { s.serviceDistance != null })
-        }
-        if (hasData) {
-            Box(Modifier.fillMaxWidth().height(1.dp).background(Brand.line))
-            fun gb(v: Float?) = v?.let { "%.1f".format(it) } ?: dash
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.vehicle_section_connectivity), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                    color = Brand.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(stringResource(R.string.vehicle_data_usage, gb(s.dataUsedGb), gb(s.dataLeftGb), gb(s.dataTotalGb)),
-                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                    color = if (s.dataLeftGb != null && s.dataLeftGb < 1f) Brand.energy else Brand.text,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val used = s.dataUsedGb
-                val total = s.dataTotalGb
-                if (used != null && total != null && total > 0f) {
-                    val bar = Brand.accent
-                    val track = Brand.surface2
-                    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-                    Canvas(Modifier.fillMaxWidth().height(6.dp)) {
-                        val r = CornerRadius(size.height / 2f)
-                        drawRoundRect(track, cornerRadius = r)
-                        val w = size.width * (used / total).coerceIn(0f, 1f)
-                        drawRoundRect(bar, topLeft = Offset(if (rtl) size.width - w else 0f, 0f), size = Size(w, size.height), cornerRadius = r)
-                    }
-                }
-            }
         }
     }
 }
@@ -741,10 +664,14 @@ private fun Fact(label: String, value: String, color: Color, modifier: Modifier 
 private fun TyreDiagram(s: StudioHomeState) {
     fun low(i: Int) = s.tyresKpa.getOrNull(i)?.toDoubleOrNull()?.let { it < 220.0 } ?: false      // under about 2.2 bar
     val warns = List(4) { low(it) }
-    val body = Brand.surface2
-    val outline = Brand.muted
-    val glass = Brand.surface3
-    val tyre = Brand.faint
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val modelKey = s.model.key.takeUnless { s.loading }
+    val paint = s.paint.color
+    var overhead by remember(context, modelKey, paint) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(context, modelKey, paint) {
+        if (modelKey != null) overhead = Hero3dAssets.overhead(context, modelKey, paint)
+    }
+    val trim = Brand.faint
     val lowColor = Brand.energy
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -755,45 +682,22 @@ private fun TyreDiagram(s: StudioHomeState) {
             Canvas(Modifier.size(width = 78.dp, height = 156.dp)) {
                 val w = size.width
                 val h = size.height
-                val tw = w * 0.13f
-                val th = h * 0.15f
-                val tr = CornerRadius(tw * 0.4f)
-                fun wheel(x: Float, y: Float, isLow: Boolean) =
-                    drawRoundRect(if (isLow) lowColor else tyre, topLeft = Offset(x, y), size = Size(tw, th), cornerRadius = tr)
-                wheel(0f, h * 0.15f, warns[0])
-                wheel(w - tw, h * 0.15f, warns[1])
-                wheel(0f, h * 0.70f, warns[2])
-                wheel(w - tw, h * 0.70f, warns[3])
-                val shell = Path().apply {
-                    moveTo(w * 0.28f, h * 0.05f)
-                    cubicTo(w * 0.40f, h * 0.02f, w * 0.60f, h * 0.02f, w * 0.72f, h * 0.05f)
-                    cubicTo(w * 0.84f, h * 0.08f, w * 0.87f, h * 0.15f, w * 0.87f, h * 0.25f)
-                    lineTo(w * 0.87f, h * 0.78f)
-                    cubicTo(w * 0.87f, h * 0.88f, w * 0.82f, h * 0.94f, w * 0.72f, h * 0.96f)
-                    cubicTo(w * 0.60f, h * 0.98f, w * 0.40f, h * 0.98f, w * 0.28f, h * 0.96f)
-                    cubicTo(w * 0.18f, h * 0.94f, w * 0.13f, h * 0.88f, w * 0.13f, h * 0.78f)
-                    lineTo(w * 0.13f, h * 0.25f)
-                    cubicTo(w * 0.13f, h * 0.15f, w * 0.16f, h * 0.08f, w * 0.28f, h * 0.05f)
-                    close()
+                val image = overhead
+                if (image != null) {
+                    val scale = minOf(w / image.width, h / image.height)
+                    val width = (image.width * scale).roundToInt()
+                    val height = (image.height * scale).roundToInt()
+                    drawImage(image, dstOffset = IntOffset(((w - width) / 2).roundToInt(), ((h - height) / 2).roundToInt()),
+                        dstSize = IntSize(width, height))
+                } else {
+                    drawTyreSchematic(modelKey, paint, trim)
                 }
-                drawPath(shell, body)
-                drawPath(shell, outline, style = Stroke(1.6.dp.toPx()))
-                val screen = Path().apply {
-                    moveTo(w * 0.24f, h * 0.28f)
-                    cubicTo(w * 0.40f, h * 0.25f, w * 0.60f, h * 0.25f, w * 0.76f, h * 0.28f)
-                    lineTo(w * 0.71f, h * 0.38f)
-                    cubicTo(w * 0.58f, h * 0.365f, w * 0.42f, h * 0.365f, w * 0.29f, h * 0.38f)
-                    close()
+                val mark = 3.dp.toPx()
+                warns.forEachIndexed { index, warn ->
+                    if (warn) drawRoundRect(lowColor,
+                        topLeft = Offset(if (index % 2 == 0) 0f else w - mark, h * if (index < 2) .16f else .71f),
+                        size = Size(mark, h * .13f), cornerRadius = CornerRadius(mark / 2))
                 }
-                drawPath(screen, glass)
-                val rear = Path().apply {
-                    moveTo(w * 0.28f, h * 0.75f)
-                    cubicTo(w * 0.42f, h * 0.77f, w * 0.58f, h * 0.77f, w * 0.72f, h * 0.75f)
-                    lineTo(w * 0.68f, h * 0.825f)
-                    cubicTo(w * 0.56f, h * 0.84f, w * 0.44f, h * 0.84f, w * 0.32f, h * 0.825f)
-                    close()
-                }
-                drawPath(rear, glass)
             }
             Column(Modifier.weight(1f).fillMaxHeight().padding(vertical = 12.dp), verticalArrangement = Arrangement.SpaceBetween) {
                 TyreValue(s, 1, stringResource(R.string.vehicle_pos_front_r), TextAlign.Left)
@@ -801,6 +705,52 @@ private fun TyreDiagram(s: StudioHomeState) {
             }
         }
     }
+}
+
+/** A symmetric plan view for cars whose image pack has no roof render. */
+private fun DrawScope.drawTyreSchematic(model: String?, paint: Color, trim: Color) {
+    val longRoof = model == "001" || model == "7GT"
+    val w = size.width
+    val h = size.height
+    val shoulder = when (model) {
+        "X" -> .10f
+        "9X" -> .08f
+        else -> .12f
+    }
+    val nose = if (longRoof) .12f else .07f
+    val windscreen = if (longRoof) .25f else .18f
+    val rearGlass = if (longRoof) .73f else .80f
+    val shell = Path().apply {
+        moveTo(.5f * w, .025f * h)
+        cubicTo(.75f * w, .025f * h, (1 - shoulder) * w, nose * h, (1 - shoulder) * w, .25f * h)
+        lineTo((1 - shoulder) * w, .82f * h)
+        cubicTo((1 - shoulder) * w, .95f * h, .78f * w, .975f * h, .5f * w, .975f * h)
+        cubicTo(.22f * w, .975f * h, shoulder * w, .95f * h, shoulder * w, .82f * h)
+        lineTo(shoulder * w, .25f * h)
+        cubicTo(shoulder * w, nose * h, .25f * w, .025f * h, .5f * w, .025f * h)
+        close()
+    }
+    val shoulderLight = lerp(paint, Color.White, .23f)
+    val flank = lerp(paint, Color.Black, .30f)
+    val glass = Color(0xff26323a)
+    val mirrorWidth = .10f * w
+    for (x in listOf((shoulder - .055f) * w, (1 - shoulder + .055f) * w - mirrorWidth)) {
+        drawRoundRect(shoulderLight, Offset(x, (windscreen + .10f) * h),
+            Size(mirrorWidth, .038f * h), CornerRadius(.017f * h))
+    }
+    drawPath(shell, Brush.horizontalGradient(listOf(flank, shoulderLight, paint, shoulderLight, flank)))
+    drawPath(shell, trim.copy(alpha = .65f), style = Stroke(.7.dp.toPx()))
+    fun glazing(top: Float, bottom: Float, inset: Float): Path = Path().apply {
+        moveTo(inset * w, (top + .018f) * h)
+        quadraticTo(.5f * w, (top - .024f) * h, (1 - inset) * w, (top + .018f) * h)
+        lineTo(.77f * w, bottom * h)
+        quadraticTo(.5f * w, (bottom - .016f) * h, .23f * w, bottom * h)
+        close()
+    }
+    drawPath(glazing(windscreen, windscreen + .13f, shoulder + .035f), glass)
+    drawRoundRect(lerp(glass, Color.Black, .33f), Offset(.23f * w, (windscreen + .15f) * h),
+        Size(.54f * w,(rearGlass - windscreen - .18f) * h), CornerRadius(.035f * w))
+    drawPath(glazing(rearGlass, .89f, .21f), glass)
 }
 
 /** One wheel: its pressure as a bare number (the heading of the card carries the unit) over its position. */

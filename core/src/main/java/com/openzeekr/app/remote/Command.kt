@@ -4,6 +4,8 @@ import com.openzeekr.app.net.model.EcarxControlRequest
 import com.openzeekr.app.net.model.OperationScheduling
 import com.openzeekr.app.net.model.RemoteControlRequest
 import com.openzeekr.app.net.model.RemoteControlSetting
+import com.openzeekr.app.net.model.SecurityControl
+import com.openzeekr.app.net.model.climateSwitch
 import com.openzeekr.app.net.model.ServiceParameter
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -84,6 +86,8 @@ enum class Command(
     FRIDGE_ON("Fridge On", Category.COMFORT, "ZAE", "start",
         listOf(ServiceParameter("operation", "1"), ServiceParameter("zae.model", "1"), ServiceParameter("zae.temp", "5.0"))),
     FRIDGE_OFF("Fridge Off", Category.COMFORT, "ZAE", "stop", listOf(ServiceParameter("operation", "0"))),
+    FRIDGE_ADVANCED_ON("Fridge On", Category.COMFORT, "ZAJ", "start"),
+    FRIDGE_ADVANCED_OFF("Fridge Off", Category.COMFORT, "ZAJ", "stop"),
 
     // ---- engine / RES ---- (engStrtType=1 as a param; duration via operationScheduling=60s)
     ENGINE_START("Remote Start", Category.CLIMATE, "RES", "start", engStrtType = "1", durationSec = 60),
@@ -95,8 +99,8 @@ enum class Command(
     WINDOW_VENT("Windows Vent", Category.WINDOWS, "RWS", "start", listOf(ServiceParameter("target", "ventilate"))),
     SUNROOF_OPEN("Sunroof Open", Category.WINDOWS, "RWS", "start", listOf(ServiceParameter("target", "sunroof"))),
     SUNROOF_CLOSE("Sunroof Close", Category.WINDOWS, "RWS", "stop", listOf(ServiceParameter("target", "sunroof"))),
-    SUNSHADE_OPEN("Sunshade Open", Category.WINDOWS, "RWS", "start", listOf(ServiceParameter("target", "sunshade"))),
-    SUNSHADE_CLOSE("Sunshade Close", Category.WINDOWS, "RWS", "stop", listOf(ServiceParameter("target", "sunshade"))),
+    SUNSHADE_OPEN("Open roof shade", Category.WINDOWS, "RWS", "start", listOf(ServiceParameter("target", "sunshade"))),
+    SUNSHADE_CLOSE("Close roof shade", Category.WINDOWS, "RWS", "stop", listOf(ServiceParameter("target", "sunshade"))),
 
     // ---- charging ---- (RCS; rcs.restart/terminate=1, SOC via rcs.setting)
     CHARGING_ON("Start Charging", Category.CHARGING, "RCS", "start", listOf(ServiceParameter("rcs.restart", "1"))),
@@ -132,34 +136,66 @@ enum class Command(
     //   {"command":"start","serviceId":"RSM","setting":{"serviceParameters":[{"key":"rsm","value":"6"}]}}
     SENTINEL_ON("Sentry On", Category.SECURITY, "RSM", "start", listOf(ServiceParameter("rsm", "6")), requiresLocked = true),
     SENTINEL_OFF("Sentry Off", Category.SECURITY, "RSM", "stop", listOf(ServiceParameter("rsm", "6"))),
-    LOCKER_ON("Private Locker Lock", Category.SECURITY, "RDL", "start", listOf(ServiceParameter("target", "private-lock"), ServiceParameter("password", "1234"))),
-    LOCKER_OFF("Private Locker Unlock", Category.SECURITY, "RDU", "stop", listOf(ServiceParameter("target", "private-lock"), ServiceParameter("password", "1234"))),
+    LOCKER_ON("Private Locker Lock", Category.SECURITY, "RDL", "start", listOf(ServiceParameter("target", "private-lock"))),
+    LOCKER_OFF("Private Locker Unlock", Category.SECURITY, "RDU", "stop", listOf(ServiceParameter("target", "private-lock"))),
 
     // ---- glovebox PIN (serviceId ZAD) & visitor mode (serviceId ZAG) — captured 2026-09-15.
-    // The PIN (`code`) is user-entered: pass it as an extraParam to override the placeholder here.
+    // The PIN (`code`) is user-entered: supply it explicitly for each operation.
     // Glovebox: lock=start / unlock=stop, params code=<pin>, zad.model=1, boxId=3.
     GLOVEBOX_LOCK("Glovebox Lock", Category.SECURITY, "ZAD", "start",
-        listOf(ServiceParameter("code", "0000"), ServiceParameter("zad.model", "1"), ServiceParameter("boxId", "3"))),
+        listOf(ServiceParameter("zad.model", "1"), ServiceParameter("boxId", "3"))),
     GLOVEBOX_UNLOCK("Glovebox Unlock", Category.SECURITY, "ZAD", "stop",
-        listOf(ServiceParameter("code", "0000"), ServiceParameter("zad.model", "1"), ServiceParameter("boxId", "3"))),
+        listOf(ServiceParameter("zad.model", "1"), ServiceParameter("boxId", "3"))),
     // Visitor: on=start / off=stop, params code=<pin>, zag.model=1.
     VISITOR_ON("Visitor Mode On", Category.SECURITY, "ZAG", "start",
-        listOf(ServiceParameter("code", "0000"), ServiceParameter("zag.model", "1"))),
+        listOf(ServiceParameter("zag.model", "1"))),
     VISITOR_OFF("Visitor Mode Off", Category.SECURITY, "ZAG", "stop",
-        listOf(ServiceParameter("code", "0000"), ServiceParameter("zag.model", "1"))),
+        listOf(ServiceParameter("zag.model", "1"))),
     ;
 
+    val securityControl: SecurityControl? get() = when (this) {
+        SENTINEL_ON, SENTINEL_OFF -> SecurityControl.SENTRY
+        GLOVEBOX_LOCK, GLOVEBOX_UNLOCK -> SecurityControl.GLOVEBOX
+        VISITOR_ON, VISITOR_OFF -> SecurityControl.VISITOR
+        else -> null
+    }
+
+    val pinParameter: String? get() = when (this) {
+        GLOVEBOX_LOCK, GLOVEBOX_UNLOCK, VISITOR_ON, VISITOR_OFF -> "code"
+        LOCKER_ON, LOCKER_OFF -> "password"
+        else -> null
+    }
+
     private fun allParams(extraParams: List<ServiceParameter>): List<ServiceParameter> = buildList {
+        pinParameter?.let { key ->
+            val pin = extraParams.singleOrNull { it.key == key }?.value
+            require(pin != null && pin.length in 4..6 && pin.all { it in '0'..'9' }) { "Enter your vehicle PIN and try again." }
+        }
         addAll(params)
         addAll(extraParams)
         // engStrtType is a serviceParameter (not a top-level field) in the stock request.
         engStrtType?.let { add(ServiceParameter("engStrtType", it)) }
     }.let { all ->
-        // Dedup by key, LAST value wins — so a UI override (e.g. AC.temp, glovebox code) passed via
+        // Dedup by key, LAST value wins — so a UI override (e.g. AC.temp) passed via
         // extraParams cleanly replaces the placeholder default instead of emitting the key twice.
         val seen = LinkedHashMap<String, ServiceParameter>()
         for (p in all) seen[p.key] = p
         seen.values.toList()
+    }
+
+    /** Which switch a command acknowledgement can identify on a matching inbox event. */
+    internal fun switchName(extra: List<ServiceParameter>): String? = when (this) {
+        SENTINEL_ON, SENTINEL_OFF -> "Sentry"
+        FRIDGE_ON, FRIDGE_OFF, FRIDGE_ADVANCED_ON, FRIDGE_ADVANCED_OFF -> "Fridge"
+        CABIN_ON, CABIN_OFF -> "Cabin ventilation"
+        FRAGRANCE_ON, FRAGRANCE_OFF -> "Fragrance"
+        VISITOR_ON, VISITOR_OFF -> "Visitor mode"
+        CHARGING_ON, CHARGING_OFF -> "Charging"
+        AC_ON, AC_OFF, DEFROST_ON, DEFROST_OFF, SEAT_HEAT_ON, SEAT_HEAT_OFF,
+        STEER_WHEEL_ON, STEER_WHEEL_OFF, CLIMATE_ZAF -> toRequest(extra).setting.serviceParameters
+            .mapNotNull { climateSwitch(it.key, it.value) }
+            .distinct().singleOrNull()
+        else -> null
     }
 
     fun toRequest(extraParams: List<ServiceParameter> = emptyList()): RemoteControlRequest =

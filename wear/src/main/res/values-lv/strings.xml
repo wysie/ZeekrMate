@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="wear_getting_key">Saņem atslēgu no tālruņa…</string>
-    <string name="wear_open_on_phone">Atveriet OpenZeekr tālrunī</string>
+    <string name="wear_open_on_phone">Atveriet ZeekrMate tālrunī</string>
     <string name="wear_retry">Mēģināt vēlreiz</string>
     <string name="wear_key_phone_not_connected">Tālrunis nav savienots. Atveriet pulksteņa lietotni tālrunī</string>
     <string name="wear_key_asking">Pieprasa atslēgu no tālruņa…</string>

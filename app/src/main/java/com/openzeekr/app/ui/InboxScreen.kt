@@ -56,8 +56,12 @@ import androidx.compose.ui.unit.sp
 import com.openzeekr.app.Deps
 import com.openzeekr.app.R
 import com.openzeekr.app.net.model.InboxMessage
+import com.openzeekr.app.net.model.InboxCursor
+import com.openzeekr.app.net.model.mergeInboxMessages
 import com.openzeekr.app.remote.CallResult
 import com.openzeekr.app.ui.theme.Brand
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.launch
 
 /**
@@ -74,6 +78,9 @@ fun InboxScreen(deps: Deps, onBack: () -> Unit, snackbar: (String) -> Unit, modi
     var markingAll by remember { mutableStateOf(false) } // mark-all-read in flight (button feedback)
     var serverUnread by remember { mutableStateOf(0) }   // real unread count from /home (#42)
     var error by remember { mutableStateOf<String?>(null) }
+    var next by remember { mutableStateOf<InboxCursor?>(null) }
+    var failedCursor by remember { mutableStateOf<InboxCursor?>(null) }
+    val operations = remember { Mutex() }
     // Tapping a message opens it IN-APP (below) instead of firing an implicit ACTION_VIEW, which
     // was de-linking to the stock Zeekr app / a browser.
     var selected by remember { mutableStateOf<InboxMessage?>(null) }
@@ -82,45 +89,88 @@ fun InboxScreen(deps: Deps, onBack: () -> Unit, snackbar: (String) -> Unit, modi
     BackHandler(enabled = selected != null) { selected = null }
     BackHandler(enabled = selected == null) { onBack() }
 
-    suspend fun load() {
-        loading = true; error = null
-        when (val r = deps.inbox.messages(page = 1)) {
-            is CallResult.Ok -> { messages = r.value; error = null }
-            is CallResult.Err -> error = r.message
+    suspend fun load(cursor: InboxCursor? = null): Boolean {
+        loading = true
+        error = null
+        failedCursor = null
+        try {
+            val page = deps.inbox.messagePage(cursor)
+            if (page is CallResult.Err) {
+                error = page.message
+                failedCursor = cursor
+                return false
+            }
+            val value = (page as CallResult.Ok).value
+            val visible = value.messages.map(deps.control::displayMessage)
+            val merged = if (cursor == null) visible else mergeInboxMessages(messages, visible)
+            next = value.next
+            messages = merged
+            return when (val counts = deps.inbox.readSummary()) {
+                is CallResult.Ok -> {
+                    serverUnread = counts.value.knownUnread
+                    messages = counts.value.reconcile(merged)
+                    counts.value.total == 0 && messages.none { !it.read }
+                }
+                is CallResult.Err -> {
+                    error = counts.message
+                    false
+                }
+            }
+        } finally {
+            loading = false
         }
-        // The real unread count from /home - unread can sit on DEEPER pages than the one we show (#42),
-        // so drive the "Mark all read" button off this, not just the loaded page (else the button vanishes
-        // while the badge still shows unread).
-        serverUnread = (deps.inbox.unreadCount() as? CallResult.Ok)?.value ?: 0
-        loading = false
     }
-    LaunchedEffect(Unit) { load() }
+    LaunchedEffect(Unit) { operations.withLock { load() } }
+    fun requestPage(cursor: InboxCursor?) {
+        scope.launch {
+            if (!operations.tryLock()) return@launch
+            try { load(cursor) } finally { operations.unlock() }
+        }
+    }
 
-    // What the page can do, worked out once and used by both looks.
     val hasUnread = serverUnread > 0 || messages.any { !it.read }
     val markAllRead: () -> Unit = {
-        // Give immediate feedback (the button used to fire silently), report the real
-        // outcome, and reload so the badge/list reflect what actually got marked.
-        markingAll = true
-        snackbar(ctx.getString(R.string.inbox_marking_all))
-        scope.launch {
-            val r = deps.inbox.markAllRead()
-            when (r) {
-                is CallResult.Ok -> { messages = messages.map { it.copy(read = true) }; snackbar(ctx.getString(R.string.inbox_all_marked)) }
-                is CallResult.Err -> snackbar(ctx.getString(R.string.inbox_mark_all_failed, r.message))
+        if (!markingAll) {
+            markingAll = true
+            scope.launch {
+                try {
+                    operations.withLock {
+                        val result = deps.inbox.markAllRead(messages)
+                        val allRead = load()
+                        val text = when {
+                            result is CallResult.Err -> ctx.getString(R.string.inbox_mark_all_failed, result.message)
+                            allRead -> ctx.getString(R.string.inbox_all_marked)
+                            error != null -> ctx.getString(R.string.inbox_mark_all_failed, error)
+                            else -> ctx.getString(R.string.inbox_read_unconfirmed)
+                        }
+                        snackbar(text)
+                    }
+                } finally {
+                    markingAll = false
+                }
             }
-            runCatching { load() }   // refresh from server so the real unread state shows
-            markingAll = false
         }
     }
     val openMessage: (InboxMessage) -> Unit = { m ->
-        // Mark read + open the message IN-APP (no implicit ACTION_VIEW → no jump to
-        // the stock Zeekr app). Any http(s) link is offered as an explicit button.
-        if (!m.read) {
-            messages = messages.map { if (it.id == m.id) it.copy(read = true) else it }
-            m.id?.let { id -> scope.launch { deps.inbox.markRead(id) } }
-        }
         selected = m
+        val id = m.id
+        if (!m.read && id != null) scope.launch {
+            operations.withLock {
+                when (val result = deps.inbox.markRead(id)) {
+                    is CallResult.Ok -> {
+                        messages = messages.map { if (it.id == m.id) it.copy(read = true) else it }
+                        when (val count = deps.inbox.readSummary()) {
+                            is CallResult.Ok -> {
+                                serverUnread = count.value.knownUnread
+                                messages = count.value.reconcile(messages)
+                            }
+                            is CallResult.Err -> Unit
+                        }
+                    }
+                    is CallResult.Err -> snackbar(ctx.getString(R.string.inbox_read_failed, result.message))
+                }
+            }
+        }
     }
     val openLink: (String) -> Unit = { url ->
         // Only http(s) links reach here (see inboxWebLink) — an explicit user tap, opened in
@@ -133,11 +183,11 @@ fun InboxScreen(deps: Deps, onBack: () -> Unit, snackbar: (String) -> Unit, modi
     if (Brand.isStudio) {
         StudioInbox(
             StudioInboxState(
-                messages = messages, loading = loading, error = error, hasUnread = hasUnread, markingAll = markingAll,
+                messages = messages, loading = loading, error = error, hasMore = next != null, hasUnread = hasUnread, markingAll = markingAll,
                 open = selected, openLink = selected?.let(::inboxWebLink),
             ),
             StudioInboxActions(
-                onBack = onBack, onReload = { scope.launch { load() } }, onMarkAll = markAllRead, onOpen = openMessage,
+                onBack = onBack, onReload = { requestPage(failedCursor) }, onOlder = { next?.let(::requestPage) }, onMarkAll = markAllRead, onOpen = openMessage,
                 onClose = { selected = null }, onOpenLink = openLink,
             ),
             modifier,
@@ -169,15 +219,17 @@ fun InboxScreen(deps: Deps, onBack: () -> Unit, snackbar: (String) -> Unit, modi
             }
         }
 
+        if (error != null) {
+            Text(error.orEmpty(), color = Brand.crit, modifier = Modifier.padding(horizontal = 16.dp))
+        }
+        androidx.compose.material3.TextButton(onClick = { requestPage(failedCursor) }, enabled = !loading) {
+            Text(stringResource(R.string.carshare_reload))
+        }
         when {
             loading && messages.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) {
                 CircularProgressIndicator(color = Brand.accent)
             }
-            error != null && messages.isEmpty() -> InboxEmpty(
-                Icons.Filled.NotificationsNone,
-                stringResource(R.string.inbox_load_failed_title),
-                error ?: stringResource(R.string.inbox_unknown_error),
-            )
+            error != null && messages.isEmpty() -> Unit
             messages.isEmpty() -> InboxEmpty(
                 Icons.Filled.NotificationsNone,
                 stringResource(R.string.inbox_empty_title),
@@ -190,6 +242,10 @@ fun InboxScreen(deps: Deps, onBack: () -> Unit, snackbar: (String) -> Unit, modi
             ) {
                 items(messages, key = { it.id ?: it.hashCode().toString() }) { m ->
                     MessageRow(m) { openMessage(m) }
+                }
+                if (next != null && error == null) item {
+                    StudioButton(stringResource(R.string.inbox_older), Modifier.fillMaxWidth(), StudioButtonStyle.Tonal,
+                        busy = loading, onClick = { next?.let(::requestPage) })
                 }
             }
         }
@@ -217,10 +273,9 @@ private fun MessageDetailDialog(m: InboxMessage, onDismiss: () -> Unit, onOpenLi
         title = { Text(m.title?.takeIf { it.isNotBlank() } ?: stringResource(R.string.inbox_message_fallback_title), fontWeight = FontWeight.Bold) },
         text = {
             Column(Modifier.verticalScrollDetail()) {
-                Text(
-                    m.body?.takeIf { it.isNotBlank() } ?: stringResource(R.string.inbox_no_details),
-                    color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp,
-                )
+                m.body?.takeIf { it.isNotBlank() }?.let {
+                    Text(it, color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp)
+                }
             }
         },
         confirmButton = {

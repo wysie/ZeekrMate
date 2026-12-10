@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.CheckCircle
@@ -34,6 +33,7 @@ import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -105,7 +105,7 @@ internal fun StudioOta(st: StudioOtaState, a: StudioOtaActions, modifier: Modifi
         st.error?.let { StudioNote(it, color = Brand.crit, icon = Icons.Filled.ErrorOutline) }
 
         // Installed version, and the check.
-        StudioCard(radius = 28.dp, padding = PaddingValues(20.dp), spacing = 14.dp) {
+        StudioCard(padding = PaddingValues(20.dp), spacing = 14.dp) {
             StudioCardTitle(stringResource(R.string.ota_vehicle_software))
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(stringResource(R.string.ota_current_version), fontSize = 12.5.sp, color = Brand.muted)
@@ -154,10 +154,9 @@ internal fun StudioOta(st: StudioOtaState, a: StudioOtaActions, modifier: Modifi
 @Composable
 private fun UpdateCard(s: OtaStatus, st: StudioOtaState, a: StudioOtaActions) {
     val color = when { s.failed -> Brand.crit; s.installed -> Brand.good; else -> Brand.accent }
-    val onColor = when { s.failed -> Brand.onCrit; s.installed -> Brand.onGood; else -> Brand.onAccent }
     TintCard(color) {
         if (s.updateAvailable) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StudioIconDot(Icons.Filled.SystemUpdate, tint = color, onTint = onColor)
+            StudioIconDot(Icons.Filled.SystemUpdate, tint = color)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(stringResource(R.string.ota_update_available), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = color)
                 s.targetVersion?.let {
@@ -196,7 +195,7 @@ private fun UpdateCard(s: OtaStatus, st: StudioOtaState, a: StudioOtaActions) {
                     icon = Icons.Filled.Schedule, iconTint = Brand.accent)
             }
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(MaterialTheme.shapes.small)
                     .toggleable(value = st.disclaimerAccepted, role = Role.Checkbox, onValueChange = a.onDisclaimer),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -270,7 +269,7 @@ private fun ProgressBar(fraction: Float?) {
 /** A card that is "lit": a quiet tint of [color] with an edge of it. */
 @Composable
 private fun TintCard(color: Color, content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(22.dp)
+    val shape = MaterialTheme.shapes.small
     Column(
         Modifier.fillMaxWidth().clip(shape).background(Brand.tint(color)).border(1.dp, color, shape).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp), content = content,
@@ -300,7 +299,7 @@ internal fun StudioHeaderStatus(text: String, color: Color, icon: ImageVector, n
 @Composable
 internal fun StudioStatusPill(text: String, color: Color, icon: ImageVector, modifier: Modifier = Modifier) {
     Row(
-        modifier.clip(RoundedCornerShape(12.dp)).background(Brand.tint(color)).padding(horizontal = 10.dp, vertical = 5.dp),
+        modifier.clip(MaterialTheme.shapes.small).background(Brand.tint(color)).padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Icon(icon, null, tint = color, modifier = Modifier.size(15.dp))

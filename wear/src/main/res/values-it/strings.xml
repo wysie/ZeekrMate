@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="wear_getting_key">Recupero chiave dal telefono…</string>
-    <string name="wear_open_on_phone">Apri OpenZeekr sul telefono</string>
+    <string name="wear_open_on_phone">Apri ZeekrMate sul telefono</string>
     <string name="wear_retry">Riprova</string>
     <string name="wear_key_phone_not_connected">Telefono non connesso. Apri l\'app dell\'orologio sul telefono</string>
     <string name="wear_key_asking">Richiesta chiave al telefono…</string>

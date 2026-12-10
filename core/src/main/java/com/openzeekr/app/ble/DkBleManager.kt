@@ -155,6 +155,11 @@ class DkBleManager(base: Context) : DkTransport {
     /** Provide provisioned key material (from cloud provisioning / import). */
     fun setCredential(cred: DkCredential) { credential = cred }
 
+    fun clearCredential() {
+        credential = null
+        disconnect()
+    }
+
     /** True once a provisioned key is loaded, i.e. a DK session can be established. */
     val hasCredential: Boolean get() = credential != null
 
@@ -786,7 +791,7 @@ class DkBleManager(base: Context) : DkTransport {
     @SuppressLint("MissingPermission")
     fun disconnect() {
         deliberate = true // WE tore it down — the DISCONNECTED callback must not auto-retry
-        adapter?.bluetoothLeScanner?.let { runCatching { stopScanInternal(it) } }
+        runCatching { adapter?.bluetoothLeScanner?.let(::stopScanInternal) }
         abortSetup()
         // reset() (not close()) so the transport's inbound handler stays wired and a later
         // connect() on this reused session can re-handshake. close() would unwire it.

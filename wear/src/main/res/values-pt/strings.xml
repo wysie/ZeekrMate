@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="wear_getting_key">A obter a chave do telemóvel…</string>
-    <string name="wear_open_on_phone">Abra o OpenZeekr no telemóvel</string>
+    <string name="wear_open_on_phone">Abra o ZeekrMate no telemóvel</string>
     <string name="wear_retry">Repetir</string>
     <string name="wear_key_phone_not_connected">Telemóvel não ligado. Abra a app do relógio no telemóvel</string>
     <string name="wear_key_asking">A pedir a chave ao telemóvel…</string>

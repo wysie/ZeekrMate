@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Timeline
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -29,6 +30,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.material.icons.filled.Refresh
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.openzeekr.app.net.model.SecurityControl
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,6 +54,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -65,153 +74,178 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import com.openzeekr.app.widget.QuickActionWidget
+import com.openzeekr.app.widget.WidgetSelection
+import com.openzeekr.app.widget.WidgetVehicle
 import com.openzeekr.app.Deps
 import com.openzeekr.app.R
 import com.openzeekr.app.config.GeoZone
 import com.openzeekr.app.remote.CallResult
+import com.openzeekr.app.remote.VehicleReading
 import com.openzeekr.app.remote.Command
 import com.openzeekr.app.net.model.ServiceParameter
 import com.openzeekr.app.ui.theme.Brand
 import kotlinx.coroutines.launch
 
-/**
- * Security & access: sentry guard (with "auto-arm on lock"), glovebox PIN, visitor
- * mode, vehicle location, journey log. Sentry is wired to SENTINEL_ON/OFF; the rest
- * are placeholders pending their serviceId wiring (ZAD/ZAG/ms-vehicle-trail).
- */
 @Composable
-fun SecurityScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = Modifier) {
+fun SecurityScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = Modifier, onOpenDigitalKey: () -> Unit) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val cfg by deps.config.config.collectAsState()
-    // Visitor mode + glovebox PIN are owner-only server-side (a shared/Friend account gets 403), so
-    // only surface them when we're logged in as the vehicle owner (vehicle-list `isOwner`).
+    val selection = WidgetSelection.from(cfg)
     val owner = cfg.isOwner
-    // Seeded below from getVehicleState `vstdModeState` (the sentry/guard armed flag). Starts off
-    // until that first read lands.
-    var sentry by remember { mutableStateOf(false) }
-    var visitor by remember { mutableStateOf(false) }
-    var gloveboxLocked by remember { mutableStateOf(false) }
-    // A PIN entry is pending for one of these commands (glovebox / visitor need a code).
-    var pinFor by remember { mutableStateOf<Command?>(null) }
-    // Journey log takes over the whole screen (like the inbox) when opened.
-    var showJourney by remember { mutableStateOf(false) }
-    // Car-sharing management (list who has access + revoke) also takes over the screen.
-    var showShare by remember { mutableStateOf(false) }
+    val snapshot by deps.capabilities.state.collectAsState()
+    val equipment = snapshot.forVehicle(cfg.vin)
+    var states by remember(selection, owner) { mutableStateOf(emptyMap<String, String>()) }
+    var sending by remember(selection, owner) { mutableStateOf(false) }
+    var refresh by remember(selection) { mutableIntStateOf(0) }
+    var pinFor by remember(selection, owner) { mutableStateOf<Command?>(null) }
+    var showJourney by remember(selection, owner) { mutableStateOf(false) }
+    var showShare by remember(selection, owner) { mutableStateOf(false) }
 
-    // Seed the real on/off state from getVehicleState (captured 2026-09-16): sentry/guard =
-    // `vstdModeState` ("1"=armed), visitor = `visitorModeState`. So the toggles reflect the car,
-    // not just the last in-app action.
-    LaunchedEffect(Unit) {
-        when (val r = deps.control.controlState()) {
-            is CallResult.Ok -> {
-                sentry = r.value["vstdModeState"] == "1"
-                visitor = r.value["visitorModeState"] == "1"
-                gloveboxLocked = r.value["gloveboxLocked"] == "1"
-            }
-            is CallResult.Err -> {}
-        }
-    }
-
-    if (showJourney) {
+    if (showJourney && owner) {
         JourneyScreen(deps, onBack = { showJourney = false }, snackbar = snackbar, modifier = modifier)
         return
     }
-    if (showShare) {
+    if (showShare && owner) {
         CarShareScreen(deps, onBack = { showShare = false }, snackbar = snackbar, modifier = modifier)
         return
     }
-
-    fun fire(label: String, cmd: Command, extra: List<ServiceParameter> = emptyList(), onErr: () -> Unit = {}) {
-        snackbar(context.getString(R.string.sec_action_pending, label))
-        scope.launch {
-            when (val r = deps.control.send(cmd, extra)) {
-                is CallResult.Ok -> snackbar(context.getString(R.string.sec_action_ok, label))
-                is CallResult.Err -> { snackbar(context.getString(R.string.sec_action_err, label, r.message)); onErr() }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(selection, owner, lifecycle, sending, refresh) {
+        if (selection == null || sending) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            deps.vehicleState.foregroundRefresh.observe(VehicleReading.SECURITY) {
+                deps.capabilities.ensureLoaded()
+                val reply = deps.control.controlState(selection.vin)
+                if (WidgetSelection.from(deps.config.current()) != selection) return@observe
+                states = (reply as? CallResult.Ok)?.value.orEmpty()
+                val previous = WidgetVehicle.sentry(context, selection)
+                WidgetVehicle.rememberControlState(context, selection, states)
+                if (previous != WidgetVehicle.sentry(context, selection)) QuickActionWidget.refreshAll(context)
             }
         }
     }
 
-    // The actions, worked out once: the Classic rows and the Studio page both call these.
-    val onSentry: (Boolean) -> Unit = { on ->
-        sentry = on
-        // Revert the optimistic flip if the command is refused (e.g. #41: car not locked).
-        fire(if (on) context.getString(R.string.sec_sentry_on) else context.getString(R.string.sec_sentry_off), if (on) Command.SENTINEL_ON else Command.SENTINEL_OFF,
-            onErr = { sentry = !on })
+    fun fire(cmd: Command, extra: List<ServiceParameter> = emptyList()) {
+        val selected = selection ?: return
+        val feature = cmd.securityControl ?: return
+        val current = deps.config.current()
+        if (sending || WidgetSelection.from(current) != selected || !feature.available(equipment, current.isOwner)) return
+        if (feature.reportedState(states) == null) return
+        sending = true
+        scope.launch {
+            try {
+                val result = runVehicleAction(context, deps, selected, cmd, extra, cloudOnly = true)
+                if (WidgetSelection.from(deps.config.current()) != selected) return@launch
+                when (result) {
+                    is CallResult.Err -> snackbar(result.message)
+                    is CallResult.Ok -> snackbar(context.getString(result.value))
+                }
+            } finally {
+                sending = false
+            }
+        }
     }
-    // Glovebox and visitor mode: enter the PIN first; the state only flips once the command is confirmed.
-    val onGlovebox: (Boolean) -> Unit = { lock -> pinFor = if (lock) Command.GLOVEBOX_LOCK else Command.GLOVEBOX_UNLOCK }
-    val onVisitor: (Boolean) -> Unit = { on -> pinFor = if (on) Command.VISITOR_ON else Command.VISITOR_OFF }
+
+    val protection: @Composable () -> Unit = {
+        val showSentry = SecurityControl.SENTRY.available(equipment, owner)
+        val showGlovebox = SecurityControl.GLOVEBOX.available(equipment, owner)
+        val showVisitor = SecurityControl.VISITOR.available(equipment, owner)
+        if (showSentry || showGlovebox || showVisitor || !equipment.known) {
+            if (Brand.isStudio) StudioCardTitle(stringResource(R.string.design_protection))
+            if (!equipment.known && selection != null) {
+                SecurityStatusRow(stringResource(R.string.sec_equipment_status), stringResource(R.string.vehicle_status_unknown)) { refresh++ }
+            }
+        }
+        if (showSentry) {
+            SecuritySwitch(Icons.Filled.Shield, R.string.sec_sentry_guard, SecurityControl.SENTRY.reportedState(states),
+                R.string.sec_armed, R.string.sec_off, sending, { refresh++ }) { on ->
+                fire(if (on) Command.SENTINEL_ON else Command.SENTINEL_OFF)
+            }
+            SentryAutoArmSection(deps)
+        }
+        if (showGlovebox) {
+            SecuritySwitch(Icons.Filled.Inventory2, R.string.sec_glovebox_lock, SecurityControl.GLOVEBOX.reportedState(states),
+                R.string.sec_glovebox_locked_sub, R.string.sec_glovebox_unlocked_sub, sending, { refresh++ }) { lock ->
+                pinFor = if (lock) Command.GLOVEBOX_LOCK else Command.GLOVEBOX_UNLOCK
+            }
+        }
+        if (showVisitor) {
+            SecuritySwitch(Icons.Filled.Person, R.string.sec_visitor_mode, SecurityControl.VISITOR.reportedState(states),
+                R.string.vehicle_state_on, R.string.sec_off, sending, { refresh++ }) { on ->
+                pinFor = if (on) Command.VISITOR_ON else Command.VISITOR_OFF
+            }
+        }
+    }
 
     if (Brand.isStudio) {
-        StudioSecurity(
-            StudioSecurityState(sentry = sentry, owner = owner, gloveboxLocked = gloveboxLocked, visitor = visitor),
-            StudioSecurityActions(
-                onSentry = onSentry, onGlovebox = onGlovebox, onVisitor = onVisitor,
-                onJourney = { showJourney = true }, onCarSharing = { showShare = true },
-            ),
-            modifier,
-        ) { SentryAutoArmSection(deps) }
+        val reading by deps.vehicleState.snapshot.collectAsState()
+        StudioSecurity(locked = reading?.takeIf { it.vin == cfg.vin }?.locked, owner = owner,
+            onJourney = { showJourney = true }, onCarSharing = { showShare = true }, onDigitalKey = onOpenDigitalKey,
+            modifier = modifier, protection = protection)
     } else Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
         Label(stringResource(R.string.sec_header))
         Column(Modifier.padding(horizontal = 20.dp)) {
-            SecRow(Icons.Filled.Shield, stringResource(R.string.sec_sentry_guard),
-                if (sentry) stringResource(R.string.sec_armed) else stringResource(R.string.sec_off)) {
-                Switch(checked = sentry, onCheckedChange = onSentry, colors = brandSwitchColors(Brand.good))
-            }
-            // Auto-enable Sentry on lock (+ geofenced exclusions). Lives here next to the manual Sentry
-            // toggle rather than in Settings - it's a security control.
-            SentryAutoArmSection(deps)
-            // Owner-only (shared accounts are refused server-side). Both need the user's PIN.
+            SecRow(Icons.Filled.VpnKey, stringResource(R.string.setup_digital_key), stringResource(R.string.sec_digital_key_sub),
+                onClick = onOpenDigitalKey) { Chevron() }
+            protection()
             if (owner) {
-                SecRow(Icons.Filled.Inventory2, stringResource(R.string.sec_glovebox_lock),
-                    if (gloveboxLocked) stringResource(R.string.sec_glovebox_locked_sub) else stringResource(R.string.sec_glovebox_unlocked_sub)) {
-                    Switch(checked = gloveboxLocked, onCheckedChange = onGlovebox, colors = brandSwitchColors(Brand.good))
-                }
-                SecRow(Icons.Filled.Person, stringResource(R.string.sec_visitor_mode), stringResource(R.string.sec_visitor_sub)) {
-                    Switch(checked = visitor, onCheckedChange = onVisitor, colors = brandSwitchColors(Brand.good))
-                }
-                // Journey log is also owner-only server-side (a shared/Friend account is refused -
-                // confirmed 2026-09-16 against the stock app), so it lives inside the owner gate.
                 SecRow(Icons.Filled.Timeline, stringResource(R.string.sec_journey_log), stringResource(R.string.sec_journey_sub),
                     onClick = { showJourney = true }) { Chevron() }
-                // Car sharing: see who the car is shared with and revoke access (owner-only).
                 SecRow(Icons.Filled.Group, stringResource(R.string.sec_car_sharing), stringResource(R.string.sec_car_sharing_sub),
                     onClick = { showShare = true }) { Chevron() }
             }
         }
-        Text(
-            stringResource(R.string.sec_send_to_car_note),
-            color = Brand.faint, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
-        )
     }
-
-    // The PIN prompt of the glovebox lock and visitor mode (a dialog, so it sits outside either layout).
     pinFor?.let { cmd ->
-        val title = when (cmd) {
-            Command.GLOVEBOX_LOCK -> stringResource(R.string.sec_glovebox_lock_title)
-            Command.GLOVEBOX_UNLOCK -> stringResource(R.string.sec_glovebox_unlock_title)
-            Command.VISITOR_ON -> stringResource(R.string.sec_visitor_set_pin_title)
-            Command.VISITOR_OFF -> stringResource(R.string.sec_visitor_enter_pin_title)
-            else -> stringResource(R.string.sec_enter_pin)
-        }
-        val label = when (cmd) {
-            Command.GLOVEBOX_LOCK, Command.GLOVEBOX_UNLOCK -> stringResource(R.string.sec_glovebox_label)
-            Command.VISITOR_ON, Command.VISITOR_OFF -> stringResource(R.string.sec_visitor_label)
-            else -> stringResource(R.string.sec_enter_pin)
-        }
-        PinDialog(title, onDismiss = { pinFor = null }, onConfirm = { pin ->
-            fire(label, cmd, listOf(ServiceParameter("code", pin)))
-            when (cmd) {
-                Command.VISITOR_ON -> visitor = true
-                Command.VISITOR_OFF -> visitor = false
-                Command.GLOVEBOX_LOCK -> gloveboxLocked = true
-                Command.GLOVEBOX_UNLOCK -> gloveboxLocked = false
-                else -> {}
+        val feature = cmd.securityControl
+        if (feature != null && feature.available(equipment, owner) && feature.reportedState(states) != null) {
+            SecurityPinDialog(cmd, onDismiss = { pinFor = null }) { params ->
+                pinFor = null
+                fire(cmd, params)
             }
-            pinFor = null
-        })
+        } else LaunchedEffect(cmd) { pinFor = null }
     }
+}
+
+@Composable
+private fun SecurityStatusRow(title: String, subtitle: String, icon: ImageVector = Icons.Filled.Shield, refresh: () -> Unit) {
+    val retry: @Composable () -> Unit = {
+        IconButton(onClick = refresh) { Icon(Icons.Filled.Refresh, stringResource(R.string.ctrl_refresh)) }
+    }
+    if (Brand.isStudio) StudioRow(title, subtitle = subtitle, icon = icon) { retry() }
+    else SecRow(icon, title, subtitle) { retry() }
+}
+
+@Composable
+private fun SecuritySwitch(
+    icon: ImageVector, titleId: Int, state: Boolean?, onLabel: Int, offLabel: Int,
+    sending: Boolean, refresh: () -> Unit, toggle: (Boolean) -> Unit,
+) {
+    val title = stringResource(titleId)
+    if (state == null) {
+        SecurityStatusRow(title, stringResource(R.string.sec_state_unavailable), icon, refresh)
+        return
+    }
+    val subtitle = stringResource(if (state) onLabel else offLabel)
+    if (Brand.isStudio) StudioSwitchRow(title, state, subtitle = subtitle, icon = icon, enabled = !sending, onCheckedChange = toggle)
+    else SecRow(icon, title, subtitle) {
+        Switch(checked = state, onCheckedChange = toggle, enabled = !sending, colors = brandSwitchColors(Brand.good))
+    }
+}
+
+@Composable
+internal fun SecurityPinDialog(cmd: Command, onDismiss: () -> Unit, onConfirm: (List<ServiceParameter>) -> Unit) {
+    val key = requireNotNull(cmd.pinParameter)
+    val title = when (cmd) {
+        Command.GLOVEBOX_LOCK -> R.string.sec_glovebox_lock_title
+        Command.GLOVEBOX_UNLOCK -> R.string.sec_glovebox_unlock_title
+        Command.VISITOR_ON -> R.string.sec_visitor_set_pin_title
+        Command.VISITOR_OFF -> R.string.sec_visitor_enter_pin_title
+        else -> R.string.sec_enter_pin
+    }
+    PinDialog(stringResource(title), onDismiss) { pin -> onConfirm(listOf(ServiceParameter(key, pin))) }
 }
 
 /**
@@ -568,9 +602,10 @@ private fun PinDialog(title: String, onDismiss: () -> Unit, onConfirm: (String) 
         text = {
             DialogField(
                 value = pin,
-                onValueChange = { if (it.length <= 6 && it.all(Char::isDigit)) pin = it },
+                onValueChange = { if (it.length <= 6 && it.all { digit -> digit in '0'..'9' }) pin = it },
                 label = stringResource(R.string.sec_pin),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                visualTransformation = PasswordVisualTransformation(),
             )
         },
         confirmButton = { TextButton(enabled = pin.length >= 4, onClick = { onConfirm(pin) }) { Text(stringResource(R.string.sec_confirm)) } },
@@ -586,11 +621,13 @@ private fun PinDialog(title: String, onDismiss: () -> Unit, onConfirm: (String) 
 private fun DialogField(
     value: String, onValueChange: (String) -> Unit, label: String, modifier: Modifier = Modifier,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
 ) {
-    if (Brand.isStudio) StudioTextField(value, onValueChange, label, modifier, keyboardOptions = keyboardOptions)
+    if (Brand.isStudio) StudioTextField(value, onValueChange, label, modifier, keyboardOptions = keyboardOptions,
+        visualTransformation = visualTransformation)
     else OutlinedTextField(
         value = value, onValueChange = onValueChange, label = { Text(label) }, singleLine = true,
-        keyboardOptions = keyboardOptions, modifier = modifier,
+        keyboardOptions = keyboardOptions, visualTransformation = visualTransformation, modifier = modifier,
     )
 }
 

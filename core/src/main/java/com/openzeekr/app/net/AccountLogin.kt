@@ -8,6 +8,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -357,15 +358,21 @@ class AccountLogin(private val store: ConfigStore) {
      * app-instance UUID (same as X-DEVICE-ID). Stock sends this continuously; being "online" is
      * likely what makes the vehicle route/accept its DK to us. Safe to call repeatedly.
      */
-    suspend fun heartbeat(): Unit = withContext(Dispatchers.IO) {
+    suspend fun heartbeat(): Long? = withContext(Dispatchers.IO) {
         val cfg = store.current()
         val tsp = cfg.baseUrl.trimEnd('/') + "/"
         val body = buildJsonObject {
             put("deviceId", cfg.appInstanceId); put("deviceType", 1)
             put("hbType", 3); put("ts", System.currentTimeMillis())
         }
-        tspPost("${tsp}ms-app-online-manager/api/v1.0/app/hb", body)
+        val data = tspPost("${tsp}ms-app-online-manager/api/v1.0/app/hb", body)
         Logx.d("login", "app/hb online OK (deviceId=${cfg.appInstanceId})")
+        // Optional timestamps from the official HeartbeatResultBean. They describe a report,
+        // independently of the server time or the timestamp on our heartbeat request.
+        val plausible = 1_000_000_000_000L..(System.currentTimeMillis() + 60_000L)
+        listOf("rvsVehicleStatusTs", "vehicleStatusTs").firstNotNullOfOrNull { field ->
+            (data?.get(field) as? JsonPrimitive)?.contentOrNull?.toLongOrNull()?.takeIf { it in plausible }
+        }
     }
 
     /** Extract a string claim from a JWT bearer token ("Bearer <header>.<payload>.<sig>"). */
@@ -471,7 +478,7 @@ class AccountLogin(private val store: ConfigStore) {
             val text = String(bytes, Charsets.UTF_8)
             // Scrub secret values (tokens, signatures, openId, vin, …) out of the raw response body
             // before it reaches the on-device log - same redaction policy as the OkHttp logger.
-            Logx.d("http", HttpLog.scrub("<- $ep HTTP ${resp.code} (${text.length}B): ${text.take(600)}"))
+            Logx.d("http", "<- $ep HTTP ${resp.code} (${text.length}B): ${HttpLog.scrub(text).take(600)}")
             if (text.isBlank()) error("HTTP ${resp.code} empty body: ${req.url}")
             return json.parseToJsonElement(text).jsonObject
         }

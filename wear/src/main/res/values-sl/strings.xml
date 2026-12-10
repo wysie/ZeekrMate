@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="wear_getting_key">Pridobivanje ključa iz telefona…</string>
-    <string name="wear_open_on_phone">Odprite OpenZeekr v telefonu</string>
+    <string name="wear_open_on_phone">Odprite ZeekrMate v telefonu</string>
     <string name="wear_retry">Poskusi znova</string>
     <string name="wear_key_phone_not_connected">Telefon ni povezan. V telefonu odprite aplikacijo za uro</string>
     <string name="wear_key_asking">Zahtevanje ključa od telefona…</string>

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="wear_getting_key">Eochair á fáil ón bhfón…</string>
-    <string name="wear_open_on_phone">Oscail OpenZeekr ar d\'fhón</string>
+    <string name="wear_open_on_phone">Oscail ZeekrMate ar d\'fhón</string>
     <string name="wear_retry">Atriail</string>
     <string name="wear_key_phone_not_connected">Fón gan nascadh. Oscail aip an uaireadóra ar an bhfón</string>
     <string name="wear_key_asking">Eochair á hiarraidh ar an bhfón…</string>

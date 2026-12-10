@@ -64,6 +64,14 @@ import java.util.Locale
  */
 @Composable
 fun CarShareScreen(deps: Deps, onBack: () -> Unit, snackbar: (String) -> Unit, modifier: Modifier = Modifier) {
+    val config by deps.config.config.collectAsState()
+    androidx.compose.runtime.key(config.accountUuid, config.userId, config.vin) {
+        VehicleSharingScreen(deps, onBack, snackbar, modifier)
+    }
+}
+
+@Composable
+private fun VehicleSharingScreen(deps: Deps, onBack: () -> Unit, snackbar: (String) -> Unit, modifier: Modifier) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val context = LocalContext.current
     BackHandler { onBack() }
@@ -89,11 +97,15 @@ fun CarShareScreen(deps: Deps, onBack: () -> Unit, snackbar: (String) -> Unit, m
     // What the page can do, worked out once and used by both looks.
     val reload: () -> Unit = { scope.launch { load() } }
     val canSend = shareEmail.trim().let { it.contains('@') && it.length >= 3 } && !sharing
-    val sendShare: () -> Unit = {
+    var invitation by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val reviewShare: () -> Unit = {
+        invitation = shareEmail.trim() to deps.config.current().vin
+        showShare = false
+    }
+    fun sendShare(addr: String, vin: String) {
         sharing = true
-        val addr = shareEmail.trim()
         scope.launch {
-            when (val r = deps.share.createShare(addr)) {
+            when (val r = deps.share.createShare(addr, vin)) {
                 // The address is cleared for the next invite (Classic also clears it when its dialog opens).
                 is CallResult.Ok -> { snackbar(context.getString(R.string.carshare_shared_with, addr)); showShare = false; shareEmail = ""; load() }
                 is CallResult.Err -> snackbar(context.getString(R.string.carshare_share_failed, r.message))
@@ -104,7 +116,7 @@ fun CarShareScreen(deps: Deps, onBack: () -> Unit, snackbar: (String) -> Unit, m
 
     if (Brand.isStudio) StudioCarShare(
         StudioCarShareState(shares = shares, loading = loading, error = error, email = shareEmail, canSend = canSend, sharing = sharing),
-        StudioCarShareActions(onBack = onBack, onReload = reload, onEmail = { shareEmail = it }, onShare = sendShare, onRevoke = { confirm = it }),
+        StudioCarShareActions(onBack = onBack, onReload = reload, onEmail = { shareEmail = it }, onShare = reviewShare, onRevoke = { confirm = it }),
         modifier,
     )
     else Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -143,6 +155,16 @@ fun CarShareScreen(deps: Deps, onBack: () -> Unit, snackbar: (String) -> Unit, m
                 items(shares, key = { it.shareId }) { s -> ShareCard(s, onRevoke = { confirm = s }) }
             }
         }
+    }
+
+    invitation?.let { (recipient, vin) ->
+        AlertDialog(onDismissRequest = { invitation = null },
+            title = { Text(stringResource(R.string.carshare_share_title)) },
+            text = { Text(stringResource(R.string.share_review_grant, recipient, vin.takeLast(4))) },
+            confirmButton = { TextButton(onClick = { invitation = null; sendShare(recipient, vin) }) {
+                Text(stringResource(R.string.carshare_share))
+            } },
+            dismissButton = { TextButton(onClick = { invitation = null }) { Text(stringResource(R.string.carshare_cancel)) } })
     }
 
     confirm?.let { s ->
@@ -193,7 +215,7 @@ fun CarShareScreen(deps: Deps, onBack: () -> Unit, snackbar: (String) -> Unit, m
                 }
             },
             confirmButton = {
-                TextButton(enabled = canSend, onClick = sendShare) { Text(if (sharing) stringResource(R.string.carshare_sharing) else stringResource(R.string.carshare_share)) }
+                TextButton(enabled = canSend, onClick = reviewShare) { Text(if (sharing) stringResource(R.string.carshare_sharing) else stringResource(R.string.carshare_share)) }
             },
             dismissButton = { TextButton(enabled = !sharing, onClick = { showShare = false }) { Text(stringResource(R.string.carshare_cancel)) } },
         )

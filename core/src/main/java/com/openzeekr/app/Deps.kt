@@ -8,8 +8,10 @@ import com.openzeekr.app.ble.DkLockController
 import com.openzeekr.app.ble.DkProvisioning
 import com.openzeekr.app.ble.PhoneStatusProvider
 import com.openzeekr.app.ble.ProximityController
+import com.openzeekr.app.ble.ProximityController.ParkingZoneCheck
 import com.openzeekr.app.ble.rpa.RpaController
 import com.openzeekr.app.config.ConfigStore
+import com.openzeekr.app.config.SecretsConfig
 import com.openzeekr.app.net.ApiClient
 import com.openzeekr.app.remote.AuthRepository
 import com.openzeekr.app.remote.CapabilityHolder
@@ -17,10 +19,16 @@ import com.openzeekr.app.remote.InboxRepository
 import com.openzeekr.app.remote.JourneyRepository
 import com.openzeekr.app.remote.NavRepository
 import com.openzeekr.app.remote.OtaRepository
+import com.openzeekr.app.remote.ParkedProximityZone
 import com.openzeekr.app.remote.RemoteControlRepository
 import com.openzeekr.app.remote.SentryRepository
+import com.openzeekr.app.remote.VehicleReading
+import com.openzeekr.app.remote.VehicleSnapshot
 import com.openzeekr.app.remote.VehicleStatusHolder
+import com.openzeekr.app.remote.walkAwayLockState
+import com.openzeekr.app.remote.recentProximityPosition
 import com.openzeekr.app.net.ReleaseInfo
+import com.openzeekr.app.net.UpdateResult
 import com.openzeekr.app.net.UpdateChecker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -29,6 +37,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -53,12 +63,14 @@ class Deps(context: Context) {
     /** Ask the heartbeat loop to retry the online heartbeat right now, bypassing any auth backoff. */
     fun requestAuthRecheck() { _recheckAuth.tryEmit(Unit) }
 
-    /** Query GitHub for a newer release, update [updateAvailable], and return it (or null if up to date). */
-    suspend fun checkForUpdate(): ReleaseInfo? {
-        val latest = withContext(Dispatchers.IO) { UpdateChecker.fetchLatest() }
-        val newer = latest != null && UpdateChecker.isNewer(appVersion, latest.version)
-        updateAvailable.value = if (newer) latest else null
-        return if (newer) latest else null
+    suspend fun checkForUpdate(): UpdateResult {
+        val result = withContext(Dispatchers.IO) { UpdateChecker.check(appVersion) }
+        when (result) {
+            is UpdateResult.Available -> updateAvailable.value = result.release
+            UpdateResult.Current, UpdateResult.NoRelease -> updateAvailable.value = null
+            UpdateResult.Unavailable -> Unit
+        }
+        return result
     }
 
     init {
@@ -75,6 +87,7 @@ class Deps(context: Context) {
 
     val auth = AuthRepository(config, apiClient)
     val control = RemoteControlRepository(config, apiClient)
+    val simStore = com.openzeekr.app.remote.SimStoreRepository(config, apiClient)
     val sentry = SentryRepository(config, apiClient)
     /** Journey log: trip history (distance / energy / duration) with CSV export. */
     val journey = JourneyRepository(config, apiClient)
@@ -102,14 +115,16 @@ class Deps(context: Context) {
     val push = com.openzeekr.app.push.PushRegistrar(config, appScope)
     /** Car-side schedules: off-peak charging windows + departure/booking-travel preconditioning. */
     val schedule = com.openzeekr.app.remote.ScheduleRepository(config, apiClient)
-    /** Live vehicle status (foreground poll, no push) — observed by the UI. */
-    val vehicleState = VehicleStatusHolder(control, appScope)
+    /** Last vehicle report, refreshed on demand and observed by the UI and widget. */
+    val vehicleState: VehicleStatusHolder = VehicleStatusHolder(control, appScope, config) { vin, reportedAt ->
+        onVehicleLocked(vin, reportedAt)
+    }
     /** Per-VIN supported functions — drives which controls the UI shows. */
-    val capabilities = CapabilityHolder(control, appScope)
+    val capabilities = CapabilityHolder(control, appScope) { config.current().vin }
 
     val ble: DkBleManager = DkBleManager.get(context)
     /** BLE-first, cloud-fallback dispatcher for actions the DK session can actuate directly. */
-    val vehicleControl = com.openzeekr.app.remote.VehicleControl(ble, control)
+    val vehicleControl = com.openzeekr.app.remote.VehicleControl(ble.session, control::send) { config.current().vin }
     // One device id for both the TSP transport (x-device-id) and the DK body,
     // as the stock app does (single getDeviceID). Also arm the BLE session if a
     // credential was already provisioned on a previous run.
@@ -127,38 +142,35 @@ class Deps(context: Context) {
     /** Wakelock-free motion state (still vs moving) for proximity cadence gating. */
     val motion = com.openzeekr.app.ble.MotionMonitor(appCtx)
     /** Auto-arm Sentry when the car locks (opt-in), skipping user-defined geofenced exclusion zones. */
-    val sentryAutoArm = com.openzeekr.app.remote.SentryAutoArmer(appCtx, config, control)
+    val sentryAutoArm = com.openzeekr.app.remote.SentryAutoArmer(appCtx, config, control) { vin ->
+        if (config.current().vin == vin) vehicleState.foregroundRefresh.request(VehicleReading.SECURITY)
+    }
+    private val parkedProximityZone = ParkedProximityZone()
     val proximity = ProximityController(
         appCtx, config, lock, ble, motion, appScope,
         // Cloud lock fallback for the walk-away lock when BLE won't confirm — never leave the car open.
-        cloudLock = { control.send(com.openzeekr.app.remote.Command.LOCK) is com.openzeekr.app.remote.CallResult.Ok },
-        // Cloud lock-state probe for the out-of-range backstop: centralLockingStatus "1"=locked, "0"=unlocked.
-        cloudIsLocked = {
-            (control.status() as? com.openzeekr.app.remote.CallResult.Ok)?.value
-                ?.additionalVehicleStatus?.drivingSafetyStatus?.centralLockingStatus
-                ?.let { it == "1" }
-        },
+        cloudLock = { vin -> control.send(com.openzeekr.app.remote.Command.LOCK,
+            vehicle = com.openzeekr.app.net.VehicleRequest(vin)) is com.openzeekr.app.remote.CallResult.Ok },
         // Remote parking owns the link while a maneuver is live - proximity stands down.
         rpaBusy = { rpa.isBusy },
+        awaitParkingStart = { rpa.state.first { rpa.isBusy } },
         // When a walk-away lock leaves the car locked, arm Sentry if the user opted in (and isn't inside
         // a geofenced exclusion zone). The armer itself no-ops when the feature is off.
         onWalkAwayLocked = { sentryAutoArm.armIfLockedOutsideZones("walk-away") },
         // Verify a walk-away lock actually took (the BLE/cloud "confirm" is only command-accepted): read the
         // car's real lock + open-part state. "1" = locked / "1" = open per the TSP status encoding.
-        cloudLockState = {
-            (control.status() as? com.openzeekr.app.remote.CallResult.Ok)?.value
-                ?.additionalVehicleStatus?.drivingSafetyStatus?.let { d ->
-                    fun open(s: String?) = s == "1" || s.equals("open", true) || s.equals("true", true)
-                    val parts = buildList {
-                        if (open(d.doorOpenStatusDriver)) add("driver door")
-                        if (open(d.doorOpenStatusPassenger)) add("passenger door")
-                        if (open(d.doorOpenStatusDriverRear)) add("rear driver door")
-                        if (open(d.doorOpenStatusPassengerRear)) add("rear passenger door")
-                        if (open(d.trunkOpenStatus)) add("boot")
-                        if (open(d.engineHoodOpenStatus)) add("bonnet")
-                    }
-                    ProximityController.LockState(locked = d.centralLockingStatus == "1", openParts = parts)
-                }
+        clearLockAlert = {
+            com.openzeekr.app.util.CarNotifier.cancelAlert(appCtx, com.openzeekr.app.util.CarNotifier.LOCK_ALERT_ID)
+        },
+        onApproachUnlock = vehicleState::onApproachUnlock,
+        cloudLockState = { vin, since ->
+            val report = (control.status(vin) as? com.openzeekr.app.remote.CallResult.Ok)?.value
+            val now = System.currentTimeMillis()
+            val state = report?.walkAwayLockState(since, now)
+            if (report != null) vehicleState.recordReport(vin, report)
+            if (state == null) com.openzeekr.app.util.Logx.d("prox",
+                "lock readback inconclusive: report age ms=${report?.updateTime?.let { now - it }}, required since ${now - since} ms ago")
+            state
         },
         // Walk-away lock warnings on the SECURITY channel (car couldn't lock / locked after you closed it /
         // gave up after the watch window).
@@ -168,48 +180,85 @@ class Deps(context: Context) {
                 com.openzeekr.app.util.CarNotifier.LOCK_ALERT_ID, ongoing,
             )
         },
-        // #42 (0.2.7 OFFLINE-FIRST): suppress approach-unlock / walk-away-lock inside the user's proximity
-        // exclusion zones (e.g. "Home"). This MUST work with zero connectivity (server down, concrete
-        // garage), so the PHONE's own location is the primary source: it is right next to the car the
-        // moment you walk away, and needs no cloud. The car's cloud position is only a fallback (it is null
-        // exactly when the car is offline/asleep - which is when the lock must still run), and we fail
-        // TOWARD acting (return false) with a clear `prox` log only when NEITHER position is known.
-        isInExclusionZone = {
-            // ONLY the dedicated proximity exclusion zones gate approach-unlock / walk-away-lock. The
-            // Sentry trusted areas are a SEPARATE list and must NEVER interfere with proximity: folding
-            // them in meant a Sentry "Home" area silently suppressed the digital key (testers reported
-            // "proximity doesn't work" with no proximity zone set). The two lists stay fully independent.
+        parkedInside = parkedProximityZone.inside,
+        recheckParkedLocation = ::recheckParkedLocation,
+        parkedZone = { check ->
             val cfg = config.current()
             val zones = cfg.proximityExclusionZones
-            if (zones.isEmpty()) {
-                false
-            } else when (sentryAutoArm.phoneZoneStateFast(zones)) {
-                // PRIMARY: the phone has a cached fix - trust it (offline-safe, no cloud read).
-                true -> true
-                false -> false
-                // No usable phone fix - fall back to the car's last cloud position (needs connectivity /
-                // a recent status poll; absent when offline). Only trust a non-zero, posCanBeTrusted fix.
-                null -> {
-                    val pos = vehicleState.state.value?.basicVehicleStatus?.position
-                    val carLat = pos?.latitude
-                    val carLng = pos?.longitude
-                    val carTrusted = pos?.posCanBeTrusted != false   // null = assume trusted
-                    if (carLat != null && carLng != null && carTrusted && (carLat != 0.0 || carLng != 0.0)) {
-                        sentryAutoArm.isPointInAnyZone(carLat, carLng, zones)
-                    } else {
-                        // Neither the phone nor the car can place us: do NOT silently fail-open. Proceed
-                        // with the lock/unlock (return false) but say why, so a tester's log shows it.
-                        com.openzeekr.app.util.Logx.d(
-                            "prox",
-                            "exclusion-zone check: no phone fix AND no trusted car position " +
-                                "- proceeding with the proximity action (fail toward acting)",
-                        )
-                        false
-                    }
+            recordParkingReport(cfg, vehicleState.snapshot.value)
+            if (zones.isNotEmpty() && (check == ParkingZoneCheck.NEAR_SAMPLE || check == ParkingZoneCheck.NEAR_ENTRY)) {
+                val fix = sentryAutoArm.nearbyPhoneZoneFix(zones, requestFresh = check == ParkingZoneCheck.NEAR_ENTRY)
+                val current = config.current()
+                if (fix != null && ble.state.value == DkBleManager.State.SESSION_READY &&
+                    current.vin == cfg.vin && current.userId == cfg.userId && current.proximityExclusionZones == zones
+                ) {
+                    parkedProximityZone.recordNearbyPhone(fix.at, fix.inside, fix.clearlyAway)
                 }
             }
+            val decisionAt = System.currentTimeMillis()
+            if (check == ParkingZoneCheck.DECISION && zones.isNotEmpty()) {
+                com.openzeekr.app.util.Logx.d("prox", "exclusion zone: ${parkedProximityZone.describe(decisionAt)}")
+            }
+            parkedProximityZone.state(decisionAt, recentOnly = check == ParkingZoneCheck.BEFORE_CLOUD_READ)
         },
     )
+    init {
+        // Capture travel between BLE encounters using reports that the app already receives.
+        appScope.launch {
+            combine(config.config, vehicleState.snapshot, ::Pair).collect { (cfg, snapshot) ->
+                recordParkingReport(cfg, snapshot)
+            }
+        }
+    }
+
+    // Reports and widget actions can arrive on an IO thread. Proximity decisions run on Main.
+    fun onVehicleLocked(vin: String, lockedAt: Long, manual: Boolean = false) {
+        appScope.launch { proximity.onVehicleLocked(vin, lockedAt, manual) }
+    }
+
+    // While parked at Home the monitor sleeps. If vehicle telemetry is quiet, an authenticated
+    // phone close to the car can correct the parking position after a trip or a new encounter.
+    private suspend fun recheckParkedLocation(newSession: Boolean) {
+        val cfg = config.current()
+        val zones = cfg.proximityExclusionZones
+        if (zones.isEmpty() || !parkedProximityZone.inside.value) return
+        val session = ble.session.establishedAtMs
+        fun sameCar() = session != 0L && ble.session.establishedAtMs == session &&
+            ble.session.establishedVin == cfg.vin && config.current().let {
+                it.vin == cfg.vin && it.userId == cfg.userId && it.proximityExclusionZones == zones
+            }
+        if (!sameCar()) return
+        val cached = sentryAutoArm.nearbyPhoneZoneFix(zones, requestFresh = false)
+        // Walking across the boundary is not evidence that the parked car moved.
+        if (cached != null && (cached.inside != false || (!cached.clearlyAway && !newSession))) return
+        if (cached == null && !newSession) return
+        if (!sameCar() || (ble.pollRemoteRssi() ?: return) < cfg.sensitivityUnlockRssi) return
+        val fix = cached ?: sentryAutoArm.nearbyPhoneZoneFix(zones, requestFresh = true) ?: return
+        if (sameCar() && fix.inside == false) parkedProximityZone.recordNearbyPhone(fix.at, false, fix.clearlyAway)
+    }
+
+    private fun recordParkingReport(cfg: SecretsConfig, snapshot: VehicleSnapshot?) {
+        val zones = cfg.proximityExclusionZones
+        parkedProximityZone.select("${cfg.userId}/${cfg.vin}", zones)
+        if (zones.isEmpty() || snapshot == null || snapshot.vin != cfg.vin) return
+        val status = snapshot.status ?: return
+        val reportAt = status.updateTime ?: return
+        val now = System.currentTimeMillis()
+        // A historical trip can end an even older parking session. Only recent, trusted
+        // coordinates (checked below) may establish a new one.
+        if (reportAt <= 0 || reportAt > now) return
+        val basic = status.basicVehicleStatus
+        val moving = (basic?.speed ?: 0) > 0
+        val parked = basic?.engineStatus.isNullOrBlank() || basic?.engineStatus.equals("engine-off", true)
+        val position = snapshot.recentProximityPosition(cfg.vin, now)
+        val lat = position?.latitude
+        val lng = position?.longitude
+        val inside = if (!moving && parked && lat != null && lng != null) {
+            sentryAutoArm.isPointInAnyZone(lat, lng, zones)
+        } else null
+        parkedProximityZone.recordVehicle(reportAt, moving, inside, status.additionalVehicleStatus?.maintenanceStatus?.odometer)
+    }
+
     /** Call after the base URL / sign algo changes so the HTTP client rebuilds. */
     fun onEndpointChanged() = apiClient.rebuild()
 }

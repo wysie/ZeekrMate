@@ -15,6 +15,7 @@ package com.openzeekr.app.ble
 interface DkSession {
 
     val isEstablished: Boolean
+    val establishedVin: String? get() = null
 
     /** Perform the BLE DK handshake (pair-verify / session-key derivation). */
     suspend fun establish()
@@ -34,30 +35,17 @@ interface DkSession {
      *  - [ControlResult.REJECTED]     — `0x0112` came back with a non-zero error code,
      *  - [ControlResult.CONFIRMED]    — the car acknowledged the command.
      */
-    suspend fun control(ctrl: Byte, timeoutMs: Long): ControlResult = ControlResult.WRITE_FAILED
+    suspend fun control(ctrl: Byte, timeoutMs: Long, expectedVin: String? = null): ControlResult = ControlResult.WRITE_FAILED
 
-    /**
-     * Non-actuating SESSION liveness probe: send `0x0110` with a sub-opcode the car answers but never
-     * acts on, and return true only if a `0x0111` that DECRYPTS UNDER THIS SESSION'S GCM KEY comes back
-     * within [timeoutMs]. That proves the car still holds this session and processed our frame - the
-     * exact path an unlock takes. Unrelated pushes (0x0121 status, 0x0182 ranging) do NOT count.
-     */
-    suspend fun ping(timeoutMs: Long): Boolean
+    /** Wait for fresh authenticated traffic from this session without sending a command. */
+    suspend fun awaitVehicleActivity(timeoutMs: Long): Boolean
 
     /** Epoch-ms the current session finished its handshake (0 when not established). */
     val establishedAtMs: Long get() = 0L
 
     /** Epoch-ms the car last PROVED it holds this session: handshake done, or an authenticated `0x0111`
-     *  answer to our ping/control. 0 when not established. */
+     *  control receipt. 0 when not established. */
     val lastVerifiedMs: Long get() = 0L
-
-    /**
-     * DEBUG probe: send a single `0x0110 CMD_A2V_CONTROL` frame carrying an arbitrary sub-opcode
-     * [ctrl] and collect every frame the car sends back over [windowMs], decrypted, into a
-     * human-readable summary. Diagnostic only — used to see how the car answers an opcode we don't
-     * normally send (e.g. `CTRL_RPA_START = 0x0A`). Default no-op for placeholder sessions.
-     */
-    suspend fun probeControl(ctrl: Byte, windowMs: Long): String = "probe unsupported (no real session)"
 
     /**
      * Compute the RPA challenge answer. The car sends CMD_V2A_RPA_CHALLENGE with
@@ -101,7 +89,7 @@ class PlaceholderDkSession(private val transport: DkTransport) : DkSession {
         return transport.write(cmd, framed)
     }
 
-    override suspend fun ping(timeoutMs: Long): Boolean = false
+    override suspend fun awaitVehicleActivity(timeoutMs: Long): Boolean = false
 
     override fun answerChallenge(randX: Int, randY: Int): ByteArray {
         // TODO(dk): reproduce RpaCtrlCmd.getAnswer(x,y) grid table (not yet extracted),

@@ -19,7 +19,7 @@
     <string name="notification_channel_other_description">Lahko vključuje varnostne alarme, dostavljene v ozadju, in druga opozorila avta brez prepoznane kategorije</string>
 
     <!-- ProximityService foreground digital-key service -->
-    <string name="proximity_notif_title">Digitalni ključ OpenZeekr aktiven</string>
+    <string name="proximity_notif_title">Digitalni ključ ZeekrMate aktiven</string>
     <string name="proximity_notif_text">Ohranja vaš ključ povezan za zaklepanje/odklepanje</string>
     <string name="proximity_channel_name">Digitalni ključ</string>
 </resources>

@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">OpenZeekr</string>
+    <string name="app_name">ZeekrMate</string>
     <string name="send_to_car_label">Lähetä Zeekriin</string>
 
     <!-- AppRoot / navigation scaffold -->
@@ -48,7 +48,7 @@
     <string name="nav_support">Tue ❤️</string>
     <string name="nav_maybe_later">Ehkä myöhemmin</string>
     <string name="nav_update_available_title">Päivitys saatavilla</string>
-    <string name="nav_update_available_body">OpenZeekr %1$s on saatavilla. Sinulla on %2$s.</string>
+    <string name="nav_update_available_body">ZeekrMate %1$s on saatavilla. Sinulla on %2$s.</string>
     <string name="nav_download">Lataa</string>
     <string name="nav_later">Myöhemmin</string>
 
@@ -143,10 +143,10 @@
     <string name="settings_ble_logging">BLE-lokitus</string>
     <string name="settings_ble_logging_desc">Kirjaa digitaalisen avaimen / läheisyyden BLE-liikenteen (avainmateriaali).</string>
     <string name="settings_hero_lab">Hero-laboratorio (grafiikkatesti)</string>
-    <string name="settings_pinging_vehicle">Pingataan ajoneuvoa…</string>
-    <string name="settings_ping_ok">Ping OK - auto vastasi (komentoyhteys toimii).</string>
-    <string name="settings_ping_no_reply">Ping: ei vastausta - ei yhteyttä tai yhteys on jumissa (yhdistä Avain-välilehdeltä ja yritä uudelleen).</string>
-    <string name="settings_ping_vehicle_btn">Pingaa ajoneuvoa (debug)</string>
+    <string name="settings_listening_for_vehicle">Odotetaan viestiä autolta…</string>
+    <string name="settings_vehicle_activity_received">Digitaalisen avaimen yhteys on vahvistettu.</string>
+    <string name="settings_vehicle_activity_unconfirmed">Autolta ei tullut uutta viestiä. Avaimen yhteyttä ei voitu vahvistaa.</string>
+    <string name="settings_check_key_connection">Tarkista avaimen yhteys</string>
     <string name="settings_fetching_ccc">Haetaan CCC-pariutuskoodia…</string>
     <string name="settings_ccc_result">CCC-pariutuskoodi: %1$s\n(BT,NFC-lompakon URL kopioitu - avaa iPhonessa)\n\nBT,NFC: %2$s\n\nUWB-luotaus: %3$s</string>
     <string name="settings_ccc_failed">CCC-pariutuskoodi epäonnistui: %1$s</string>
@@ -271,8 +271,10 @@
     <string name="vehicle_pos_front_r">Etu O</string>
     <string name="vehicle_pos_rear_l">Taka V</string>
     <string name="vehicle_pos_rear_r">Taka O</string>
-    <string name="vehicle_pos_driver">Kuljettaja</string>
-    <string name="vehicle_pos_passenger">Matkustaja</string>
+    <string name="sched_seat_rear_left">Toinen rivi, vasen</string>
+    <string name="sched_seat_rear_right">Toinen rivi, oikea</string>
+    <string name="vehicle_pos_driver">Kuljettajan istuin</string>
+    <string name="vehicle_pos_passenger">Etumatkustajan istuin</string>
     <string name="vehicle_section_connectivity">Tiedonsiirtodata</string>
     <string name="vehicle_gb">%1$s GB</string>
     <string name="vehicle_stat_used">Käytetty</string>
@@ -333,7 +335,7 @@
     <string name="vehicle_fridge_holding">Pitää tavoitetta</string>
     <string name="vehicle_fridge_running">Käynnissä</string>
     <string name="vehicle_fridge_off">Pois</string>
-    <string name="vehicle_fridge_set_temp">Aseta lämpötila (−6 ... 50 °C)</string>
+    <string name="vehicle_fridge_set_temp">Aseta lämpötila (%1$d ... %2$d °C)</string>
     <string name="vehicle_const_temp">Vakiolämpö</string>
     <string name="vehicle_defrost">Huurteenpoisto</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->
@@ -347,7 +349,7 @@
     <string name="onb_step_num_2">2</string>
     <string name="onb_step_num_3">3</string>
     <string name="onb_welcome_title">Tervetuloa</string>
-    <string name="onb_welcome_body">Tämä määrittää OpenZeekrin omalle Zeekr-ajoneuvollesi kolmessa nopeassa vaiheessa:</string>
+    <string name="onb_welcome_body">Tämä määrittää ZeekrMatein omalle Zeekr-ajoneuvollesi kolmessa nopeassa vaiheessa:</string>
     <string name="onb_bullet_login_title">Kirjaudu sisään</string>
     <string name="onb_bullet_login_body">Kirjaudu Zeekr-tililläsi tavoittaaksesi pilven ja ajoneuvosi.</string>
     <string name="onb_bullet_key_title">Digitaalinen avain (valinnainen)</string>
@@ -419,7 +421,7 @@
     <string name="setup_connecting_try_again">Yhdistetään autoon - yritä Kalibroi uudelleen, kun yhteys on muodostettu</string>
     <string name="setup_reset">Nollaa</string>
     <string name="setup_calib_cleared">Kalibrointi tyhjennetty - lähestymisavaus kytketty pois</string>
-    <string name="setup_calib_needed">Lähestymisavaus tarvitsee kertaluonteisen kalibrointikävelyn autollasi (~2 min). Siihen asti se pysyy pois päältä.</string>
+    <string name="setup_calibration_recommended">Suosittelemme kalibrointia auton luona, jotta lukitus avautuu lähestyessä ja kytkeytyy poistuessa luotettavammin.</string>
     <string name="setup_calibrate_btn">Kalibroi autollasi</string>
     <string name="setup_toggle_approach_title">Automaattiavaus lähestyttäessä</string>
     <string name="setup_toggle_approach_sub">Avaa lukitus, kun kävelet auton luo</string>
@@ -497,8 +499,8 @@
 
     <!-- ===== LogShare (logshare_) ===== -->
     <string name="logshare_failed_nothing">Jakaminen epäonnistui - mitään ei jaettu.</string>
-    <string name="logshare_email_subject">OpenZeekr salattu loki %1$s</string>
-    <string name="logshare_email_body">OpenZeekr salattu debug-loki liitteenä (vain kehittäjien luettavissa).</string>
+    <string name="logshare_email_subject">ZeekrMate salattu loki %1$s</string>
+    <string name="logshare_email_body">ZeekrMate salattu debug-loki liitteenä (vain kehittäjien luettavissa).</string>
     <string name="logshare_chooser_title">Lähetä salattu loki</string>
     <string name="logshare_ready">Salattu loki valmis lähetettäväksi - valitse sähköpostisovelluksesi.</string>
     <string name="logshare_failed_reason">Jakaminen epäonnistui: %1$s</string>
@@ -547,7 +549,7 @@
     <string name="sentry_level_unknown">"?"</string>
     <string name="sentry_download_clip">"  Lataa leike"</string>
     <string name="sentry_upload_download">"  Lähetä + lataa"</string>
-    <string name="sentry_clip_description">OpenZeekr Sentry-leike</string>
+    <string name="sentry_clip_description">ZeekrMate Sentry-leike</string>
     <string name="sentry_no_events">Ei Sentry-tapahtumia alueella</string>
     <string name="sentry_load_to_begin">Lataa Sentry-tapahtumat aloittaaksesi</string>
     <string name="sentry_footage_note">Pilvitallenteet sentinel-monitoring-service-palvelun kautta. Live-näkymä tarvitsee RTC-toimittajan SDK:n (ei vielä tunnistettu).</string>
@@ -767,7 +769,6 @@
     <string name="sec_enter_pin">Syötä PIN</string>
     <string name="sec_glovebox_label">Hansikaslokero</string>
     <string name="sec_visitor_label">Vierastila</string>
-    <string name="sec_send_to_car_note">Lähetä autoon ei ole painike - OpenZeekr rekisteröityy jakokohteeksi, joten Kartat-sovelluksessa pudotettu pin menee suoraan auton navigointiin.</string>
     <string name="sec_getting_location">Haetaan sijaintiasi…</string>
     <string name="sec_no_location_fix">Sijaintia ei saatu - tarkista sijaintilupa ja että sijainti on päällä.</string>
     <string name="sec_location_perm_needed">Sijaintilupa tarvitaan poissulkualueen lisäämiseen.</string>
@@ -795,24 +796,18 @@
     <string name="sec_pin">PIN</string>
     <string name="sec_confirm">Vahvista</string>
     <!-- i18n: recovered English values (appended) -->
-    <string name="parking_blind_probe">Sokkoluotaus (debug) - seuraa logcatia</string>
-    <string name="parking_blind_probe_hint">Lähettää kaikki pysäköinti-/liikekoodit kerran, sivuuttaen auton portin. Suorita vain, kun auton ympärillä on vapaata tilaa - jos auto hyväksyy autonomisen komennon, se voi liikkua.</string>
     <string name="herolab_cd_back">Takaisin</string>
     <string name="herolab_title">Hero Lab</string>
     <string name="herolab_mode_still">Paikallaan</string>
     <string name="herolab_mode_charging">Lataa</string>
     <string name="herolab_mode_driving">Ajossa</string>
     <!-- i18n: recovered English values (appended) -->
-    <string name="setup_probing">Luodataan…</string>
-    <string name="setup_probe_rpa">Luotaa RPA-aloitus (0x0A)</string>
-    <string name="setup_probe_error">virhe: %1$s</string>
-    <string name="setup_car_reply">Auton vastaus: %1$s</string>
 
     <!-- Android Auto tab (AndroidAutoScreen) -->
     <string name="aa_heading">Android Auto -parannus</string>
     <string name="aa_enable_feature">Ota Android Auto -parannus käyttöön</string>
     <string name="aa_enable_feature_desc">Ottaa autossa käyttöön sähköauton reitityksen ja Wazen poliisivaroitukset. Oletuksena pois päältä.</string>
-    <string name="aa_cert_error_desc">OpenZeekr ei pystynyt lukemaan tarvitsemaansa varmennetta Android Autosta. Varmista, että Android Auto on asennettu ja ajan tasalla, ja pura se sitten uudelleen.</string>
+    <string name="aa_cert_error_desc">ZeekrMate ei pystynyt lukemaan tarvitsemaansa varmennetta Android Autosta. Varmista, että Android Auto on asennettu ja ajan tasalla, ja pura se sitten uudelleen.</string>
     <string name="aa_what_header">Mitä se tekee</string>
     <string name="aa_what_ev_routing">Lisää sähköauton reitityksen Google Mapsiin.</string>
     <string name="aa_what_police_alerts">Näyttää Wazen poliisivaroitukset mittaristossa ja korvaa toissijaisen kartan.</string>
@@ -821,7 +816,7 @@
     <string name="aa_setup_devmode_help">Näin otat kehittäjäasetukset käyttöön (Googlen ohje)</string>
     <string name="aa_setup_step2">Poista Wireless Android Auto käytöstä Android Auton kehittäjäasetuksista.</string>
     <string name="aa_setup_step3">Valitse Android Auton asetusten kolmen pisteen valikosta Head unit server ja käynnistä se - sen on pysyttävä käynnissä.</string>
-    <string name="aa_setup_step4">Pidä puhelin ensimmäisellä yhdistämisellä hereillä ja lukitsemattomana - Android näyttää järjestelmän valintaikkunan, jossa pyydetään sallimaan OpenZeekrin liittyä auton Wi-Fi-verkkoon, ja sinun on hyväksyttävä se (sitä ei voi hyväksyä näytön ollessa lukittuna).</string>
+    <string name="aa_setup_step4">Pidä puhelin ensimmäisellä yhdistämisellä hereillä ja lukitsemattomana - Android näyttää järjestelmän valintaikkunan, jossa pyydetään sallimaan ZeekrMatein liittyä auton Wi-Fi-verkkoon, ja sinun on hyväksyttävä se (sitä ei voi hyväksyä näytön ollessa lukittuna).</string>
     <string name="aa_subtitle">Langattoman Android Auton manipulaattori: käynnistää auton Bluetoothin kautta, siltaa projisoinnin, syöttää sähköauton energiamallin ja voi piirtää Wazen poliisit mittaristoon.</string>
     <string name="aa_android_version_notice">Tässä laitteessa on Android %1$s. Langattoman Android Auton siltaus vaatii Android 13:n tai uudemman; alla olevat asetukset tallentuvat edelleen, mutta palvelua ei voi käynnistää tässä.</string>
     <string name="aa_status_header">Tila</string>
@@ -918,7 +913,7 @@
     <string name="journey_duration_hm">%1$d h %2$d min</string>
     <string name="journey_duration_m">%1$d min</string>
     <string name="settings_clip_ccc">CCC-pariutus</string>
-    <string name="settings_clip_config">OpenZeekr-määritykset</string>
+    <string name="settings_clip_config">ZeekrMate-määritykset</string>
     <string name="nav_scroll_left_cd">Vieritä välilehtiä vasemmalle</string>
     <string name="nav_scroll_right_cd">Vieritä välilehtiä oikealle</string>
 </resources>

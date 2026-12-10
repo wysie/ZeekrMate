@@ -43,14 +43,17 @@ class ApiClient private constructor(private val store: ConfigStore) {
             // Signs the overseas-app inbox host with its own HMAC AK/SK (the two above
             // passthrough for that host); no-op for every other request.
             .addInterceptor(OverseasAppAuthInterceptor(store))
-            // Gate the logging level per-request (interceptor runs just before `logging`,
-            // which reads its level at the start of its own intercept()).
             .addInterceptor { chain ->
-                logging.level = if (com.openzeekr.app.util.Logx.isHttpEnabled)
-                    HttpLoggingInterceptor.Level.BASIC else HttpLoggingInterceptor.Level.NONE
-                chain.proceed(chain.request())
+                val request = chain.request()
+                if (request.url.encodedPath.endsWith("/trafficMall/getJumpInfo")) {
+                    // The SIM Store handoff refers to a particular vehicle and returns a signed session URL.
+                    chain.proceed(request)
+                } else {
+                    logging.level = if (com.openzeekr.app.util.Logx.isHttpEnabled)
+                        HttpLoggingInterceptor.Level.BASIC else HttpLoggingInterceptor.Level.NONE
+                    logging.intercept(chain)
+                }
             }
-            .addInterceptor(logging)
             .build()
 
         val base = store.current().baseUrl.trimEnd('/') + "/"
@@ -115,8 +118,12 @@ object HttpLog {
     )
 
     private val keyAlt = SENSITIVE_KEYS.joinToString("|")
-    // "key":"value"  ->  "key":"***"
-    private val jsonQuoted = Regex("(\"(?:$keyAlt)[A-Za-z0-9_]*\"\\s*:\\s*\")[^\"]*(\")", RegexOption.IGNORE_CASE)
+    // "key":"value"  ->  "key":"***"   (line-bounded: raw newlines can't occur inside a JSON string)
+    private val jsonQuoted = Regex("(\"(?:$keyAlt)[A-Za-z0-9_]*\"\\s*:\\s*\")[^\"\\r\\n]*(\")", RegexOption.IGNORE_CASE)
+    // "key":"value-cut-off-by-truncation   (no closing quote before end of line/input)  ->  "key":"***
+    // Callers (and OkHttp's logger) may truncate a body before it reaches scrub(); without this a
+    // long token cut mid-value matches neither jsonQuoted nor jsonScalar and leaks almost whole.
+    private val jsonUnterminated = Regex("(\"(?:$keyAlt)[A-Za-z0-9_]*\"\\s*:\\s*\")[^\"\\r\\n]*(?=[\\r\\n]|\\z)", RegexOption.IGNORE_CASE)
     // "key":123 / true / null (unquoted scalar)  ->  "key":***
     private val jsonScalar = Regex("(\"(?:$keyAlt)[A-Za-z0-9_]*\"\\s*:\\s*)(?!\")[^,}\\]\\s]+", RegexOption.IGNORE_CASE)
     // key=value (form body / query string)  ->  key=***
@@ -125,6 +132,7 @@ object HttpLog {
     /** Scrub secret VALUES out of a single log line before it is logged. */
     fun scrub(line: String): String {
         var s = jsonQuoted.replace(line) { m -> m.groupValues[1] + "***" + m.groupValues[2] }
+        s = jsonUnterminated.replace(s) { m -> m.groupValues[1] + "***" }
         s = jsonScalar.replace(s) { m -> m.groupValues[1] + "***" }
         s = formKv.replace(s) { m -> m.groupValues[1] + "=***" }
         return s

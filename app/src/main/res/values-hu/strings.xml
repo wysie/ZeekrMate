@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">OpenZeekr</string>
+    <string name="app_name">ZeekrMate</string>
     <string name="send_to_car_label">Küldés a Zeekrbe</string>
 
     <!-- AppRoot / navigation scaffold -->
@@ -48,7 +48,7 @@
     <string name="nav_support">Támogatás ❤️</string>
     <string name="nav_maybe_later">Talán később</string>
     <string name="nav_update_available_title">Frissítés elérhető</string>
-    <string name="nav_update_available_body">Az OpenZeekr %1$s elérhető. Neked ez van: %2$s.</string>
+    <string name="nav_update_available_body">Az ZeekrMate %1$s elérhető. Neked ez van: %2$s.</string>
     <string name="nav_download">Letöltés</string>
     <string name="nav_later">Később</string>
 
@@ -143,10 +143,10 @@
     <string name="settings_ble_logging">BLE-naplózás</string>
     <string name="settings_ble_logging_desc">Naplózza a digitális kulcs / közelség BLE-forgalmát (kulcsanyag).</string>
     <string name="settings_hero_lab">Hero labor (grafikateszt)</string>
-    <string name="settings_pinging_vehicle">Jármű pingelése…</string>
-    <string name="settings_ping_ok">Ping OK - az autó válaszolt (a parancskapcsolat él).</string>
-    <string name="settings_ping_no_reply">Ping: nincs válasz - nincs csatlakozva, vagy a kapcsolat beragadt (csatlakozz a Kulcs lapon, és próbáld újra).</string>
-    <string name="settings_ping_vehicle_btn">Jármű pingelése (hibakeresés)</string>
+    <string name="settings_listening_for_vehicle">Várakozás a jármű üzenetére…</string>
+    <string name="settings_vehicle_activity_received">A digitális kulcs kapcsolata megerősítve.</string>
+    <string name="settings_vehicle_activity_unconfirmed">Nem érkezett új üzenet a járműtől. A kulcs kapcsolata nincs megerősítve.</string>
+    <string name="settings_check_key_connection">Kulcskapcsolat ellenőrzése</string>
     <string name="settings_fetching_ccc">CCC párosítókód lekérése…</string>
     <string name="settings_ccc_result">CCC párosítókód: %1$s\n(BT,NFC tárca URL másolva - nyisd meg iPhone-on)\n\nBT,NFC: %2$s\n\nUWB-szonda: %3$s</string>
     <string name="settings_ccc_failed">A CCC párosítókód sikertelen: %1$s</string>
@@ -271,8 +271,10 @@
     <string name="vehicle_pos_front_r">Jobb első</string>
     <string name="vehicle_pos_rear_l">Bal hátsó</string>
     <string name="vehicle_pos_rear_r">Jobb hátsó</string>
-    <string name="vehicle_pos_driver">Vezető</string>
-    <string name="vehicle_pos_passenger">Utas</string>
+    <string name="sched_seat_rear_left">Második sor, bal oldal</string>
+    <string name="sched_seat_rear_right">Második sor, jobb oldal</string>
+    <string name="vehicle_pos_driver">Vezetőülés</string>
+    <string name="vehicle_pos_passenger">Utasülés</string>
     <string name="vehicle_section_connectivity">Adatkapcsolat</string>
     <string name="vehicle_gb">%1$s GB</string>
     <string name="vehicle_stat_used">Felhasznált</string>
@@ -333,7 +335,7 @@
     <string name="vehicle_fridge_holding">Célt tart</string>
     <string name="vehicle_fridge_running">Fut</string>
     <string name="vehicle_fridge_off">Ki</string>
-    <string name="vehicle_fridge_set_temp">Állítsd be a hőmérsékletet (−6 és 50 °C között)</string>
+    <string name="vehicle_fridge_set_temp">Állítsd be a hőmérsékletet (%1$d és %2$d °C között)</string>
     <string name="vehicle_const_temp">Áll. hőm.</string>
     <string name="vehicle_defrost">Jégmentesítés</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->
@@ -347,7 +349,7 @@
     <string name="onb_step_num_2">2</string>
     <string name="onb_step_num_3">3</string>
     <string name="onb_welcome_title">Üdvözlünk</string>
-    <string name="onb_welcome_body">Ez három gyors lépésben beállítja az OpenZeekrt a saját Zeekr járművedhez:</string>
+    <string name="onb_welcome_body">Ez három gyors lépésben beállítja az ZeekrMatet a saját Zeekr járművedhez:</string>
     <string name="onb_bullet_login_title">Jelentkezz be</string>
     <string name="onb_bullet_login_body">Jelentkezz be a Zeekr fiókoddal, hogy elérd a felhőt és a járművedet.</string>
     <string name="onb_bullet_key_title">Digitális kulcs (opcionális)</string>
@@ -419,7 +421,7 @@
     <string name="setup_connecting_try_again">Csatlakozás az autóhoz - próbáld újra a Kalibrálást, miután összekapcsolódott</string>
     <string name="setup_reset">Visszaállítás</string>
     <string name="setup_calib_cleared">Kalibrálás törölve - a közeledéskori nyitás kikapcsolva</string>
-    <string name="setup_calib_needed">A közeledéskori nyitáshoz egyszeri kalibráló séta szükséges az autódnál (~2 perc). Addig kikapcsolva marad.</string>
+    <string name="setup_calibration_recommended">A megbízhatóbb közeledéskori nyitáshoz és távolodáskori záráshoz javasoljuk a kalibrálást az autó mellett.</string>
     <string name="setup_calibrate_btn">Kalibrálás az autódnál</string>
     <string name="setup_toggle_approach_title">Automatikus nyitás közeledéskor</string>
     <string name="setup_toggle_approach_sub">Nyit, ahogy az autóhoz lépsz</string>
@@ -497,8 +499,8 @@
 
     <!-- ===== LogShare (logshare_) ===== -->
     <string name="logshare_failed_nothing">A megosztás sikertelen - semmi sem lett megosztva.</string>
-    <string name="logshare_email_subject">OpenZeekr titkosított napló %1$s</string>
-    <string name="logshare_email_body">OpenZeekr titkosított hibakeresési napló csatolva (csak a fejlesztők számára olvasható).</string>
+    <string name="logshare_email_subject">ZeekrMate titkosított napló %1$s</string>
+    <string name="logshare_email_body">ZeekrMate titkosított hibakeresési napló csatolva (csak a fejlesztők számára olvasható).</string>
     <string name="logshare_chooser_title">Titkosított napló küldése</string>
     <string name="logshare_ready">A titkosított napló küldésre kész - válaszd ki az e-mail appodat.</string>
     <string name="logshare_failed_reason">A megosztás sikertelen: %1$s</string>
@@ -547,7 +549,7 @@
     <string name="sentry_level_unknown">"?"</string>
     <string name="sentry_download_clip">"  Klip letöltése"</string>
     <string name="sentry_upload_download">"  Feltöltés + letöltés"</string>
-    <string name="sentry_clip_description">OpenZeekr Sentry klip</string>
+    <string name="sentry_clip_description">ZeekrMate Sentry klip</string>
     <string name="sentry_no_events">Nincs Sentry esemény a tartományban</string>
     <string name="sentry_load_to_begin">Töltsd be a Sentry eseményeket a kezdéshez</string>
     <string name="sentry_footage_note">Felhős felvétel a sentinel-monitoring-service-en keresztül. Az élő nézethez az RTC-szolgáltató SDK-ja szükséges (még nem azonosítva).</string>
@@ -767,7 +769,6 @@
     <string name="sec_enter_pin">PIN megadása</string>
     <string name="sec_glovebox_label">Kesztyűtartó</string>
     <string name="sec_visitor_label">Vendég mód</string>
-    <string name="sec_send_to_car_note">A küldés az autóba nem gomb - az OpenZeekr megosztási célpontként regisztrál, így a Térképben ledobott gombostű egyből az autó navigációjába kerül.</string>
     <string name="sec_getting_location">A helyzeted lekérése…</string>
     <string name="sec_no_location_fix">Nem sikerült helymeghatározás - ellenőrizd a helyzet engedélyt és hogy a helymeghatározás be van kapcsolva.</string>
     <string name="sec_location_perm_needed">A kizárási zóna hozzáadásához helyzet engedély szükséges.</string>
@@ -795,24 +796,18 @@
     <string name="sec_pin">PIN</string>
     <string name="sec_confirm">Megerősítés</string>
     <!-- i18n: recovered English values (appended) -->
-    <string name="parking_blind_probe">Vak szonda (hibakeresés) - figyeld a logcatot</string>
-    <string name="parking_blind_probe_hint">Egyszer kiküldi az összes parkoló/mozgató opkódot, figyelmen kívül hagyva az autó kapuját. Csak akkor futtasd, ha az autó körül szabad a tér - ha az autó elfogad egy autonóm parancsot, elmozdulhat.</string>
     <string name="herolab_cd_back">Vissza</string>
     <string name="herolab_title">Hero Lab</string>
     <string name="herolab_mode_still">Áll</string>
     <string name="herolab_mode_charging">Töltés</string>
     <string name="herolab_mode_driving">Vezetés</string>
     <!-- i18n: recovered English values (appended) -->
-    <string name="setup_probing">Szondázás…</string>
-    <string name="setup_probe_rpa">RPA indítás szondázása (0x0A)</string>
-    <string name="setup_probe_error">hiba: %1$s</string>
-    <string name="setup_car_reply">Autó válasza: %1$s</string>
 
     <!-- Android Auto tab (AndroidAutoScreen) -->
     <string name="aa_heading">Android Auto bővítés</string>
     <string name="aa_enable_feature">Android Auto bővítés engedélyezése</string>
     <string name="aa_enable_feature_desc">Bekapcsolja az elektromos autós útvonaltervezést és a Waze rendőrségi riasztásokat az autóban. Alapértelmezetten kikapcsolva.</string>
-    <string name="aa_cert_error_desc">Az OpenZeekr nem tudta beolvasni a szükséges tanúsítványt az Android Autóból. Győződjön meg róla, hogy az Android Auto telepítve van és naprakész, majd nyerje ki újra.</string>
+    <string name="aa_cert_error_desc">Az ZeekrMate nem tudta beolvasni a szükséges tanúsítványt az Android Autóból. Győződjön meg róla, hogy az Android Auto telepítve van és naprakész, majd nyerje ki újra.</string>
     <string name="aa_what_header">Mit csinál</string>
     <string name="aa_what_ev_routing">Elektromos autós útvonaltervezést ad a Google Mapshez.</string>
     <string name="aa_what_police_alerts">Megjeleníti a Waze rendőrségi riasztásait a műszerfalon, lecserélve a másodlagos térképet.</string>
@@ -821,7 +816,7 @@
     <string name="aa_setup_devmode_help">Hogyan engedélyezze a fejlesztői beállításokat (Google útmutató)</string>
     <string name="aa_setup_step2">Az Android Auto fejlesztői beállításaiban kapcsolja ki a Wireless Android Autót.</string>
     <string name="aa_setup_step3">Az Android Auto beállításainak hárompontos menüjéből válassza ki és indítsa el a Head unit servert - futnia kell.</string>
-    <string name="aa_setup_step4">Az első csatlakozáskor tartsa a telefont ébren és feloldva - az Android egy rendszerpárbeszédet jelenít meg, amely arra kéri, hogy engedélyezze az OpenZeekr számára az autó Wi-Fi-jéhez való csatlakozást, és jóvá kell hagynia (nem hagyható jóvá zárolt képernyőnél).</string>
+    <string name="aa_setup_step4">Az első csatlakozáskor tartsa a telefont ébren és feloldva - az Android egy rendszerpárbeszédet jelenít meg, amely arra kéri, hogy engedélyezze az ZeekrMate számára az autó Wi-Fi-jéhez való csatlakozást, és jóvá kell hagynia (nem hagyható jóvá zárolt képernyőnél).</string>
     <string name="aa_subtitle">Vezeték nélküli Android Auto manipulátor: Bluetoothon keresztül elindítja az autót, áthidalja a vetítést, elektromos autó energiamodellt injektál, és képes a Waze rendőrségét kirajzolni a műszerfalon.</string>
     <string name="aa_android_version_notice">Ez az eszköz Android %1$s rendszert futtat. A vezeték nélküli Android Auto áthidalásához Android 13 vagy újabb szükséges; az alábbi beállítások továbbra is mentésre kerülnek, de a szolgáltatás itt nem indítható el.</string>
     <string name="aa_status_header">Állapot</string>
@@ -918,7 +913,7 @@
     <string name="journey_duration_hm">%1$d ó %2$d p</string>
     <string name="journey_duration_m">%1$d p</string>
     <string name="settings_clip_ccc">CCC párosítás</string>
-    <string name="settings_clip_config">OpenZeekr konfiguráció</string>
+    <string name="settings_clip_config">ZeekrMate konfiguráció</string>
     <string name="nav_scroll_left_cd">Lapok görgetése balra</string>
     <string name="nav_scroll_right_cd">Lapok görgetése jobbra</string>
 </resources>

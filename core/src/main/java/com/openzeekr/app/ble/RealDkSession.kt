@@ -57,6 +57,8 @@ class RealDkSession(
 
     override var isEstablished: Boolean = false
         private set
+    @Volatile override var establishedVin: String? = null
+        private set
 
     private var cryptoReady = false
     private lateinit var sKey: ByteArray   // 16
@@ -74,23 +76,16 @@ class RealDkSession(
     @Volatile override var lastVerifiedMs: Long = 0L
         private set
 
-    // [ping] and [control] both await the car's 0x0111 via pending[0x0111]; serialise them so one can't
-    // steal (or clobber) the other's receipt.
+    // Controls share a receipt channel and must be serialized.
     private val controlExchange = Mutex()
     // nSeq of the last frame [send] wrote - lets us log whether the car's 0x0111 echoes it.
     @Volatile private var lastSentNSeq = 0
-    // Last car-initiated push that DECRYPTED under this session's key: 0x0182 (RANGING_KEEPALIVE, ~2-5 s)
-    // and 0x0121 (VSTATUS_SYNC). Candidate zero-airtime liveness signal - logged beside every liveness
-    // verdict so logs show whether these pushes stop when the session goes stale (not yet acted on).
+    @Volatile private var traffic: SessionActivity? = null
     @Volatile private var lastAuth182Ms = 0L
     @Volatile private var lastAuth121Ms = 0L
 
     // How long [control] waits for the optional 0x0112 result after the 0x0111 receipt ack.
     private val RESULT_WINDOW_MS = 600L
-
-    // DEBUG: when set (during [probeControl]), every decrypted inbound frame is also handed here so
-    // the probe can log exactly what the car sends back (opcode + body). Null in normal operation.
-    @Volatile private var probeSink: ((Int, ByteArray) -> Unit)? = null
 
     /** 16-byte AES-CMAC key for RPA frames (ECIES-unwrapped once from the credential). */
     @Volatile private var cmacKeyCache: ByteArray? = null
@@ -263,6 +258,8 @@ class RealDkSession(
                 DkProtocol.CMD_V2A_SMALL_CALIBRATION_DATA_RESP)
         }.onFailure { Logx.w("dk", "coef upload: ${it.message}") }
 
+        establishedVin = cred.vin
+        traffic = SessionActivity()
         isEstablished = true
         establishedAtMs = System.currentTimeMillis(); lastVerifiedMs = establishedAtMs
         // Start the positioning beacon CONTINUOUSLY at session-up and leave it running - stock's capture
@@ -341,37 +338,8 @@ class RealDkSession(
         return send(cmd, payload)
     }
 
-    override suspend fun ping(timeoutMs: Long): Boolean = controlExchange.withLock {
-        if (!isEstablished || !cryptoReady) return false
-        // 0x0110 carrying the RPA-start sub-opcode (0x0A): the car answers 0x0111 with receipt code
-        // 0x1040 cmdNotSupport and never actuates (at-car probe 2026-09-17). We await THAT 0x0111 via
-        // pending[], which only completes AFTER a successful GCM decrypt under this session's key - so a
-        // stray 0x0121/0x0182 push or an undecryptable frame can't pass for "alive" (the old waiter took
-        // ANY inbound opcode, pre-decrypt, which a 2-5 s 0x0182 ranging push satisfied on its own).
-        val recv = CompletableDeferred<ByteArray>()
-        pending[DkProtocol.CMD_V2A_CMD_RECEIVED] = recv
-        val sentAt = System.currentTimeMillis()
-        return try {
-            if (!send(DkProtocol.CMD_A2V_CONTROL, byteArrayOf(DkProtocol.CTRL_RPA_START))) {
-                Logx.w("dk", "liveness: ping 0x0110 write failed (${livenessContext()})"); return false
-            }
-            val sentSeq = lastSentNSeq
-            val body = withTimeoutOrNull(timeoutMs) { recv.await() }
-            if (body == null) {
-                Logx.w("dk", "liveness: ping NO authenticated 0x0111 in ${timeoutMs}ms (${livenessContext()})")
-                false
-            } else {
-                Logx.d("dk", "liveness: ping ok in ${System.currentTimeMillis() - sentAt}ms ${receiptSummary(body, sentSeq)} " +
-                    "(${livenessContext()})")
-                lastVerifiedMs = System.currentTimeMillis()
-                true
-            }
-        } catch (e: Exception) {
-            Logx.w("dk", "liveness: ping error: ${e.message}"); false
-        } finally {
-            pending.remove(DkProtocol.CMD_V2A_CMD_RECEIVED)
-        }
-    }
+    override suspend fun awaitVehicleActivity(timeoutMs: Long): Boolean =
+        traffic?.awaitNext(timeoutMs) == true
 
     /** "session age / last verified" context for liveness log lines - what we need to measure the car's
      *  idle timeout and to see whether a passed ping ever precedes a failed unlock. */
@@ -390,8 +358,9 @@ class RealDkSession(
             hexOf(afterHeader(body)))
     }
 
-    override suspend fun control(ctrl: Byte, timeoutMs: Long): ControlResult = controlExchange.withLock {
+    override suspend fun control(ctrl: Byte, timeoutMs: Long, expectedVin: String?): ControlResult = controlExchange.withLock {
         if (!isEstablished || !cryptoReady) return ControlResult.WRITE_FAILED
+        if (expectedVin != null && expectedVin != establishedVin) return ControlResult.WRITE_FAILED
         val recv = CompletableDeferred<ByteArray>()
         val result = CompletableDeferred<ByteArray>()
         pending[DkProtocol.CMD_V2A_CMD_RECEIVED] = recv   // 0x0111
@@ -430,28 +399,6 @@ class RealDkSession(
         }
     }
 
-    override suspend fun probeControl(ctrl: Byte, windowMs: Long): String {
-        if (!isEstablished || !cryptoReady) return "session not ready"
-        val seen = java.util.Collections.synchronizedList(mutableListOf<String>())
-        probeSink = { cmd, body ->
-            // body is nSeq(2)||ts(4)||tail — show the tail, which for a 0x0112 RESULT carries the errCode.
-            val tail = if (body.size >= 6) body.copyOfRange(6, body.size) else body
-            seen.add("${hex(cmd)}[${hexOf(tail).take(64)}]")
-        }
-        return try {
-            val ok = send(DkProtocol.CMD_A2V_CONTROL, byteArrayOf(ctrl))
-            Logx.d("dk", "probe: sent 0x0110 ctrl=0x%02x write=$ok — listening ${windowMs}ms".format(ctrl))
-            delay(windowMs)
-            val summary = if (seen.isEmpty()) "no reply in ${windowMs}ms" else seen.joinToString(" ")
-            Logx.d("dk", "probe 0x0110/0x%02x -> %s".format(ctrl, summary))
-            summary
-        } catch (e: Exception) {
-            Logx.w("dk", "probe error: ${e.message}"); "probe error: ${e.message}"
-        } finally {
-            probeSink = null
-        }
-    }
-
     override fun answerChallenge(randX: Int, randY: Int): ByteArray {
         val ans = RpaGrid.getAnswer(randX, randY)
         return byteArrayOf(((ans.toInt() ushr 8) and 0xFF).toByte(), (ans.toInt() and 0xFF).toByte())
@@ -474,6 +421,9 @@ class RealDkSession(
      * keys) but leaves the transport handler live so the re-handshake still receives frames.
      */
     fun reset() {
+        establishedVin = null
+        traffic?.close()
+        traffic = null
         isEstablished = false; cryptoReady = false; cmacKeyCache = null
         establishedAtMs = 0L; lastVerifiedMs = 0L; lastAuth182Ms = 0L; lastAuth121Ms = 0L
         // Stop the positioning beacon - the session is gone, so the advert must go with it.
@@ -691,11 +641,14 @@ class RealDkSession(
 
     /** Called by the transport for each reassembled+CRC-checked inbound frame. */
     private fun onRawInbound(cmdId: Int, rawBody: ByteArray) {
+        val session = traffic
+        val encrypted = cryptoReady && DkProtocol.isEncrypted(cmdId)
         val body = try {
-            if (cryptoReady && DkProtocol.isEncrypted(cmdId)) DkCrypto.gcmDecrypt(sKey, iv, rawBody) else rawBody
+            if (encrypted) DkCrypto.gcmDecrypt(sKey, iv, rawBody) else rawBody
         } catch (e: Exception) {
             Logx.w("dk", "decrypt ${hex(cmdId)} failed: ${e.message} rawBody(${rawBody.size}B)=${hexOf(rawBody)}"); return
         }
+        if (encrypted && body.size >= 6) session?.received()
         // DIAG (frame-diff vs stock): log every inbound frame's plaintext to byte-compare against a stock
         // capture (esp. 0x0102 DK_STATUS, 0x010c DK_VERIFY, and whether/what 0x0138 the car sends us).
         Logx.d("dkframe", "<- ${hex(cmdId)} plain(${body.size})=${hexOf(body)}")
@@ -705,11 +658,12 @@ class RealDkSession(
         // because the car reads us as "outside/weak" (a ranging issue) or despite good ranging (a gate).
         if (cmdId == 0x182 && cryptoReady) {
             val rng = runCatching { DkCrypto.gcmDecrypt(sKey, iv, rawBody) }.getOrNull()
-            if (rng != null) lastAuth182Ms = System.currentTimeMillis()
+            if (rng != null && rng.size >= 6) {
+                lastAuth182Ms = System.currentTimeMillis()
+                session?.received()
+            }
             Logx.d("dk", "0x182 ranging: plaintext=${rng?.let { hexOf(it) } ?: "(GCM decrypt failed - different key?)"} raw=${hexOf(rawBody)}")
         }
-        // Diagnostic tap (active only during a probeControl window): see every frame the car returns.
-        probeSink?.invoke(cmdId, body)
         // Transport parity: the car sends its CON-type pushes/responses expecting a plaintext 0xFFFE ACK
         // that echoes the frame's own nSeq+ts. Stock ACKs 0x0121 (status), 0x0193 (calib loc rsp) and
         // 0x0194 (calib table) - full BLE capture 2026-09-23. Fire it HERE, before the pending completion

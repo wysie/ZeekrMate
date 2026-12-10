@@ -16,7 +16,7 @@ data class BaseResponse<T>(
     // Zeekr responses carry the human-readable text in `msg` (not `message`); expose it so callers can
     // surface a server rejection (e.g. OTA on a shared account: success=false, msg="...relationship...").
     @SerialName("msg") val msg: String? = null,
-    val success: Boolean = false,
+    val success: Boolean? = null,
     val sessionId: String? = null,
     val data: T? = null,
 )
@@ -118,7 +118,7 @@ data class RemoteControlResponse(
  * OMITS startTime/endTime (kept nullable so they drop from the wire). `target` is the
  * keep-charging-past-end mode ("1" = ON, "2" = OFF), NOT a SOC%. `timerId` is reused from the
  * read-back ("2" on this car). `bcCycleActive`/`bcTempActive` are battery-conditioning toggles the
- * user never touches — always send false.
+ * editor preserves when changing the window.
  */
 @Serializable
 data class ChargingPlanV1Request(
@@ -199,9 +199,11 @@ data class TravelFragranceSetting(
 
 /**
  * A departure/booking-travel entry. Mirrors stock `BookingTravelSetting`. Field order matches the
- * stock bean's constructor. `btId` identifies an existing entry (0 = new). `sts` = 1 on / 0 off.
- * `temporaryTime` is a one-off departure ("HH:mm:00" / date-time); `cycleTimes` holds the recurring
- * weekly departures. `preHeatSts` toggles battery preheat. The climate/seat/wheel/fragrance blocks
+ * stock bean's constructor. `btId` identifies an existing entry. `sts` = 1 on / 0 off.
+ * `displaySts` is 0 for a deleted slot and 1 for a plan that belongs in the schedule list.
+ * `bookingType` is 1 for Once and 0 for Cycle. `temporaryTime` holds the departure date and time,
+ * and `cycleTimes` selects the weekdays for Cycle. `preHeatSts` toggles battery preheat.
+ * The climate/seat/wheel/fragrance blocks
  * are optional and drop out of the JSON when unused.
  */
 @Serializable
@@ -326,6 +328,9 @@ data class VehicleInfo(
     val appYearCode: String? = null,
     /** true = right-hand drive, false = left-hand drive, null = the cloud config did not say. */
     val rightHandDrive: Boolean? = null,
+    val appInnerCode: String? = null,
+    val alternatePaintValues: List<String> = emptyList(),
+    val grilleFinish: GrilleFinish? = null,
 )
 
 /** Tolerant parse of the (shape-varying) vehicle-list `data`. */
@@ -341,6 +346,7 @@ object VehicleGarage {
         val ownerFlag = (v["isOwner"] as? JsonPrimitive)?.contentOrNull?.let {
             it.equals("true", ignoreCase = true) || it == "1"
         } ?: false
+        val paintValues = listOfNotNull(s("colorName"), s("appColorCode"), s("colorCode"), materialColor(v)).distinct()
         return VehicleInfo(
             // v4.0 vehicle-list carries the model as appModelCode ("CC1E"=7GT) / appInnerCode
             // ("CX1E..."=7X), NOT modelName/seriesName - reading only the latter left model=null so
@@ -348,7 +354,7 @@ object VehicleGarage {
             // older names as fallbacks for other endpoints' shapes.
             model = s("modelName") ?: s("seriesName") ?: s("appModelCode") ?: s("appInnerCode")
                 ?: s("innerCode") ?: s("seriesCode"),
-            colorName = s("colorName") ?: s("appColorCode") ?: s("colorCode") ?: materialColor(v),
+            colorName = paintValues.firstOrNull(),
             nickName = s("nickName") ?: s("vehicleNickname") ?: s("vehNickname") ?: s("remark"),
             photoUrl = s("vehiclePhotoBig") ?: s("vehicleListImgUrl") ?: s("vehiclePhotoSmall"),
             vehicleId = s("id") ?: s("vehicleId") ?: s("relationId"),
@@ -356,6 +362,9 @@ object VehicleGarage {
             vin = s("vin"),
             appModelCode = s("appModelCode") ?: s("appInnerCode") ?: s("seriesCode"),
             appYearCode = s("appYearCode") ?: s("modelCode"),
+            appInnerCode = s("appInnerCode") ?: s("innerCode"),
+            alternatePaintValues = paintValues.drop(1),
+            grilleFinish = reportedGrilleFinish(v),
         )
     }
 
@@ -527,13 +536,14 @@ data class OwnerCreateShareRequest(
 
 object ShareOwner {
     /** Tolerant parse of the owner share list (data list of ShareVehicleResultBean). */
+    fun rows(data: JsonElement?): JsonArray? = when (data) {
+        is JsonArray -> data
+        is JsonObject -> data["data"] as? JsonArray ?: data["list"] as? JsonArray ?: data["records"] as? JsonArray
+        else -> null
+    }
+
     fun parseList(data: JsonElement?): List<ShareGrant> {
-        val arr = when (data) {
-            is JsonArray -> data
-            is JsonObject -> (data["data"] as? JsonArray ?: data["list"] as? JsonArray
-                ?: data["records"] as? JsonArray ?: data.values.firstOrNull { it is JsonArray } as? JsonArray)
-            else -> null
-        } ?: return emptyList()
+        val arr = rows(data) ?: return emptyList()
         return arr.mapNotNull { it as? JsonObject }.mapNotNull { o ->
             fun s(k: String) = (o[k] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
             fun i(k: String) = (o[k] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
@@ -753,7 +763,15 @@ data class InboxMessage(
     val read: Boolean,
     /** Descriptive types, kept separately because category can be an opaque customTypeId. */
     val categoryHints: List<String> = emptyList(),
+    val switchEvent: SwitchEvent = SwitchEvent(),
 )
+
+/** A zero is evidence only when Zeekr actually returned a count. */
+data class InboxReadSummary(val counts: Map<String, Int>, val total: Int?, val knownUnread: Int) {
+    fun reconcile(rows: List<InboxMessage>): List<InboxMessage> = rows.map { row ->
+        if (!row.read && (total == 0 || counts[row.category] == 0)) row.copy(read = true) else row
+    }
+}
 
 object Inbox {
     private val groupTypes = setOf("VEHICLE", "OTA", "AFTER_SALES", "ZEEKR")
@@ -829,62 +847,38 @@ object Inbox {
         return categories
     }
 
-    /**
-     * Total unread = Σ every `/home` group's `statistics.*.unReadNum`. NOT the group `sum` field: `sum`
-     * is the group's TOTAL message count, which does NOT drop when messages are read, so summing it left
-     * the badge stuck at the total (e.g. 81) even after "mark all read" / opening messages. `unReadNum`
-     * (per notice sub-type, may be null) is the authoritative unread counter. (No `/unread` GET - it 500s.)
-     */
-    fun homeUnread(data: JsonElement?): Int {
-        var total = 0
-        // Per-contributor breakdown, logged so an affected tester's debug log (issue #37: a stuck,
-        // non-zero badge while the official app shows 0 unread) reveals WHICH category/notice-type the
-        // count comes from - i.e. whether it is a type the official app doesn't badge, or old unread we
-        // never mark read.
-        val breakdown = StringBuilder()
-        fun label(o: JsonObject): String =
-            listOf("customTypeId", "noticeType", "type", "groupType", "bizType", "name", "title")
-                .firstNotNullOfOrNull { (o[it] as? JsonPrimitive)?.contentOrNull } ?: "?"
-        fun walk(n: JsonElement?) {
-            when (n) {
-                is JsonArray -> n.forEach(::walk)
+    /** /home reports unread per subtype. The group sum counts all messages, including read ones. */
+    fun readSummary(data: JsonElement?): InboxReadSummary {
+        val counts = mutableMapOf<String, Int>()
+        var sum = 0
+        var receivedCount = false
+        var incomplete = false
+        fun walk(node: JsonElement?) {
+            when (node) {
+                is JsonArray -> node.forEach(::walk)
                 is JsonObject -> {
-                    (n["unReadNum"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()?.let {
-                        if (it != 0) { total += it; breakdown.append("${label(n)}=$it ") }
+                    val isCategory = node["typeName"] is JsonPrimitive
+                    if ("unReadNum" in node || (isCategory && "id" in node)) {
+                        val count = (node["unReadNum"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+                        if (count == null || count < 0) {
+                            incomplete = true
+                        } else {
+                            receivedCount = true
+                            sum += count
+                            if (isCategory) {
+                                val id = (node["customTypeId"] as? JsonPrimitive)?.contentOrNull
+                                    ?: (node["id"] as? JsonPrimitive)?.contentOrNull
+                                if (!id.isNullOrBlank()) counts[id] = count
+                            }
+                        }
                     }
-                    n.values.forEach(::walk)
+                    node.values.forEach(::walk)
                 }
-                else -> {}
+                else -> Unit
             }
         }
         walk(data)
-        com.openzeekr.app.util.Logx.d("inbox", "homeUnread total=$total {${breakdown.toString().trim()}}")
-        return total
-    }
-
-    /**
-     * `/home` categories that actually have UNREAD messages, as customTypeId -> unread count (issue #42).
-     * Each `statistics.*` entry is `{ id, unReadNum, typeName }` and its `id` IS the `customTypeId` used to
-     * page that category. markAllRead uses this to touch only categories with unread (and know how many to
-     * chase across pages), instead of marking just page 1. Guarded on `typeName` so a `noticeDTO` (whose
-     * `id` is a MESSAGE id and which has no unReadNum) is never mistaken for a category.
-     */
-    fun unreadCategories(data: JsonElement?): Map<String, Int> {
-        val out = LinkedHashMap<String, Int>()
-        fun walk(n: JsonElement?) {
-            when (n) {
-                is JsonArray -> n.forEach(::walk)
-                is JsonObject -> {
-                    val unread = (n["unReadNum"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
-                    val id = (n["id"] as? JsonPrimitive)?.contentOrNull
-                    if (unread > 0 && n["typeName"] is JsonPrimitive && !id.isNullOrBlank()) out[id] = unread
-                    n.values.forEach(::walk)
-                }
-                else -> {}
-            }
-        }
-        walk(data)
-        return out
+        return InboxReadSummary(counts, sum.takeIf { receivedCount && !incomplete }, sum)
     }
 
     /** Tolerant parse of the unread-count `data` — either { unreadNum } or a bare number. */
@@ -912,6 +906,7 @@ object Inbox {
             timeMs = ts?.let { it.toLongOrNull() ?: parseIso(it) },
             read = readFlag,
             categoryHints = categoryHints(o),
+            switchEvent = switchEvent(o),
         )
     }
 
@@ -1142,6 +1137,7 @@ data class EcarxControlRequest(
 data class EcarxControlResponse(
     val code: Int? = null,
     val message: String? = null,
+    val msg: String? = null,
     val success: Boolean = false,
     val sessionId: String? = null,
     val data: RemoteControlResponse? = null,
@@ -1154,6 +1150,36 @@ data class EcarxControlResponse(
 // GET ms-vehicle-capability/api/v1.0/vehicle/function/model/info -> List<VehicleFunctionBean>.
 // Presence of a functionCode = that remote function is supported on THIS car. The stock UI
 // hides unsupported buttons from this list. See VEHICLE_CAPABILITIES_FINDINGS.md.
+
+enum class FridgeProtocol { ZAE, ZAJ }
+
+/** Older garages omit window options. An explicit setting takes precedence over their default controls. */
+data class WindowControls(val openClose: Boolean = true, val vent: Boolean = true) {
+    companion object {
+        internal fun from(rows: List<JsonObject>): WindowControls? {
+            fun enabled(vararg names: String): Boolean? {
+                val flags = rows.mapNotNull { row ->
+                    fun field(name: String) = (row[name] as? JsonPrimitive)?.contentOrNull?.trim()
+                    val flag = when {
+                        field("functionId") in names -> field("valueEnable")
+                        field("functionCode") in names -> field("paramValueUse") ?: field("valueEnable")
+                        else -> null
+                    }
+                    when (flag?.lowercase()) {
+                        "y", "1", "true" -> true
+                        "n", "0", "false" -> false
+                        else -> null
+                    }
+                }
+                return if (flags.isEmpty()) null else true in flags
+            }
+            val openClose = enabled("C_RWS_1_5", "remote_control_window_2")
+            val vent = enabled("C_RWS_1", "remote_window_ventilate", "remote_control_ventilate_2")
+            if (openClose == null && vent == null) return null
+            return WindowControls(openClose = openClose ?: true, vent = vent ?: true)
+        }
+    }
+}
 
 /**
  * Supported-function flags for the current car. [known] is false when we couldn't fetch
@@ -1186,6 +1212,14 @@ data class VehicleCapabilities(
      * never show a rear vent button the car lacks.
      */
     val rearSeatCoolConfirmed: Boolean = false,
+    val climateControls: ClimateCapabilities = ClimateCapabilities(),
+    val fridgeProtocol: FridgeProtocol? = null,
+    val fridgeThermostat: Boolean = false,
+    val departure: DepartureCapabilities = DepartureCapabilities(),
+    val windowControls: WindowControls = WindowControls(),
+    val securityControls: Set<SecurityControl> = emptySet(),
+    val findCarModes: Set<FindCarMode> = FindCarMode.legacy,
+    val batteryConditioning: Boolean = false,
 ) {
     private fun has(vararg keys: String): Boolean =
         !known || keys.any { k -> codes.any { it.contains(k, ignoreCase = true) } }
@@ -1193,34 +1227,21 @@ data class VehicleCapabilities(
     val frunk get() = has("ZK_remote_hood_control", "hood")
     val tailgate get() = has("C_RDU_2", "trunk")
     val chargeCover get() = has("charging_cover", "charge_cover")
-    // Sunroof: presence gate on the functionCode the car actually reports. The per-VIN capability
-    // list carries functionCode "C_RWS_4" when the car has a remote sunroof, so its presence IS the
-    // sensor (no more fail-closed paramValueUse=="Y" check that hid the control on cars whose list
-    // omits that exact value). has() matches by case-insensitive substring, so "C_RWS_4" also
-    // tolerates suffixed variants, and UNKNOWN (nothing fetched yet, known=false) reads true via
-    // has()'s fail-open so the control isn't hidden before the list loads. ([sunroofConfirmed] kept
-    // for reference.)
-    // Sunshade: still fail CLOSED (see [sunshadeConfirmed]). The stock capability transform
-    // (com.zeekr.snc.iov.model.base.ModelTransformKt, VehicleFunctionBean switch) enables the
-    // sunshade ONLY when functionCode "remote_control_curtain_2" is present (sswitch_10). A car
-    // without the key omits it entirely, so a fail-open has() would wrongly show it on cars that
-    // lack the hardware.
-    // Sunroof: stock's ModelTransformKt sets sunroofSupported from EITHER functionCode
-    // "C_RWS_4" (older cars) OR "remote_control_skylight_2" (newer, e.g. the 7X - presence-only).
-    // openzeekr only checked C_RWS_4, so the 7X's sunroof control was hidden. Match both.
-    val sunroof get() = has("C_RWS_4", "remote_control_skylight_2")
+    val sunroof get() = sunroofConfirmed
     val windows get() = has("remote_control_window")
     val sunshade get() = sunshadeConfirmed
     val engineRes get() = has("C_RES")
     val rpa get() = has("RPA")
-    val sentry get() = has("sentry")
-    // Fridge REMOTE CONTROL only: stock gates on functionCode "ZK_remote_fridge_control"
-    // (-> ZKRemoteFridgeControlSupported) and "ZK_remote_fridge_control_Advancer" + paramCode
-    // "refrigerator" (-> refrigeratorSupported). Do NOT match plain "fridge": the message_box
-    // codes ZK_fridge_fault_alarm / ZK_fridge_items_left_warning mean the car HAS a fridge (sends
-    // alarms) but say nothing about remote control - matching them showed a dead fridge tile on a
-    // 7X that only reports those alarms (2026-09-24).
-    val fridge get() = has("ZK_remote_fridge_control", "refrigerator")
+    val sentry get() = SecurityControl.SENTRY in securityControls
+    val fridge get() = fridgeProtocol != null
+    fun fridgeProtocolFor(vehicle: VehicleInfo?): FridgeProtocol? {
+        // The stock app uses ZAE on the BX1E/BX1EA2 Zeekr X families.
+        val zeekrX = listOf(vehicle?.appInnerCode, vehicle?.appModelCode, vehicle?.model).any { value ->
+            val model = value?.uppercase()?.replace(" ", "")
+            model?.startsWith("BX1E") == true || model == "ZEEKRX" || model == "X"
+        }
+        return if (fridgeProtocol == FridgeProtocol.ZAJ && zeekrX) FridgeProtocol.ZAE else fridgeProtocol
+    }
     val fragrance get() = has("fragrance")
     val climate get() = has("climate")
     val seatHeat get() = has("seat_heating")
@@ -1237,13 +1258,12 @@ data class VehicleCapabilities(
     // rear vent is rare optional hardware, so we hide it until a rear position proves it's fitted.
     val rearSeatCool get() = rearSeatCoolConfirmed
     val steeringHeat get() = has("steering_wheel_heating")
+
     val charging get() = has("V_RCS", "RCS")
-    val glovebox get() = has("storageBox_codeLock", "T_ZAP", "ZAD")
-    val visitor get() = has("visitor", "ZAG", "ZAS")
 
     companion object {
         /** Nothing fetched yet — every flag reads true (show all controls). */
-        val UNKNOWN = VehicleCapabilities(emptySet(), known = false)
+        val UNKNOWN = VehicleCapabilities(emptySet(), known = false, findCarModes = emptySet())
     }
 }
 
@@ -1265,16 +1285,25 @@ object VehicleCapabilityParse {
             listOf("functionCode", "paramCode", "paramValueCode")
                 .mapNotNull { (o[it] as? JsonPrimitive)?.contentOrNull }
         }.filter { it.isNotBlank() }.toSet()
-        if (codes.isEmpty()) return VehicleCapabilities.UNKNOWN
-        // Roof features — POSITIVE confirmation only (fail closed). Mirrors the stock
-        // ModelTransformKt VehicleFunctionBean switch:
-        //  - Sunroof (sswitch_5): functionCode "C_RWS_4" AND paramValueUse (trimmed) == "Y".
-        //  - Sunshade (sswitch_10): functionCode "remote_control_curtain_2" present (presence-only).
-        val sunroof = beans.any { o ->
-            (o["functionCode"] as? JsonPrimitive)?.contentOrNull == "C_RWS_4" &&
-                (o["paramValueUse"] as? JsonPrimitive)?.contentOrNull?.trim() == "Y"
+        fun functionEnabled(row: JsonObject, vararg names: String): Boolean {
+            fun field(key: String) = (row[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotEmpty)
+            val id = field("functionId")
+            val code = field("functionCode")
+            val flag = field("valueEnable")
+            if (field("paramValueUse")?.equals("Y", ignoreCase = true) == false) return false
+            val explicit = flag?.lowercase() in setOf("true", "1", "y")
+            if (flag != null && !explicit) return false
+            // New Capability rows carry functionId + valueEnable. Older functionCode rows
+            // may omit the enable flag altogether.
+            return names.any { it.equals(code, true) || (explicit && it.equals(id, true)) }
         }
-        val sunshade = codes.any { it.equals("remote_control_curtain_2", ignoreCase = true) }
+        val sunroof = beans.any { functionEnabled(it, "C_RWS_4", "remote_control_skylight_2") }
+        val sunshade = beans.any { functionEnabled(it, "remote_control_curtain_2") }
+        val windows = WindowControls.from(beans)
+        val security = SecurityControl.from(beans)
+        val findCar = FindCarMode.from(beans)
+        val conditioning = beans.any { functionEnabled(it, "C_ZAN_1") }
+        if (!conditioning && codes.isEmpty() && !sunroof && !sunshade && windows == null && security == null && findCar == null) return VehicleCapabilities.UNKNOWN
         // Cooled seats: functionCode "seat_ventilation" with paramValueUse (trimmed) == "Y".
         val seatCool = beans.any { o ->
             (o["functionCode"] as? JsonPrimitive)?.contentOrNull == "seat_ventilation" &&
@@ -1289,9 +1318,26 @@ object VehicleCapabilityParse {
             (o["paramCode"] as? JsonPrimitive)?.contentOrNull == "new_seat_ventilation_position" &&
                 (pos == "second_row_left" || pos == "second_row_right")
         }
+        // Keep each function/parameter pair together. Advanced capabilities can also
+        // advertise a thermostat switch, and fridge alarm capabilities do not enable control.
+        val fridgeParameters = beans.filter { o ->
+            (o["functionCode"] as? JsonPrimitive)?.contentOrNull == "ZK_remote_fridge_control_Advancer"
+        }.mapNotNull { (it["paramCode"] as? JsonPrimitive)?.contentOrNull }
+        val legacyFridge = beans.any { o ->
+            (o["functionCode"] as? JsonPrimitive)?.contentOrNull == "ZK_remote_fridge_control"
+        }
+        val fridgeProtocol = when {
+            "refrigerator" in fridgeParameters -> FridgeProtocol.ZAJ
+            legacyFridge -> FridgeProtocol.ZAE
+            else -> null
+        }
         return VehicleCapabilities(
-            codes, sunroofConfirmed = sunroof, sunshadeConfirmed = sunshade, seatCoolConfirmed = seatCool,
-            rearSeatCoolConfirmed = rearSeatCool,
+            codes, batteryConditioning = conditioning, sunroofConfirmed = sunroof, sunshadeConfirmed = sunshade, seatCoolConfirmed = seatCool,
+            climateControls = ClimateCapabilities.parse(beans),
+            rearSeatCoolConfirmed = rearSeatCool, fridgeProtocol = fridgeProtocol,
+            fridgeThermostat = "thermostatic_switch" in fridgeParameters,
+            departure = parseDepartureCapabilities(beans), windowControls = windows ?: WindowControls(),
+            securityControls = security.orEmpty(), findCarModes = findCar ?: FindCarMode.legacy,
         )
     }
 }
@@ -1380,9 +1426,15 @@ data class ClimateStatusVo(
     val drvVentDetail: String? = null,
     val passVentDetail: String? = null,
     val rlVentDetail: String? = null,
+    val tlHeatLv: String? = null,
+    val trHeatLv: String? = null,
+    val lrdVentDetail: String? = null,
+    val rrdVentDetail: String? = null,
     val rrVentDetail: String? = null,
     /** A/C target setpoint (°C) if the car reports it. */
     val crSetTemp: String? = null,
+    val steerWhlHeatingSts: String? = null,
+    val airBlowerActive: String? = null,
     val winStatusDriver: String? = null,
     val winStatusDriverRear: String? = null,
     val winStatusPassenger: String? = null,
@@ -1395,12 +1447,22 @@ data class ClimateStatusVo(
     val winPosDriverRear: String? = null,
     val winPosPassengerRear: String? = null,
     val sunroofPos: String? = null,
+    val curtainOpenStatus: String? = null,
+    val sunCurtainRearOpenStatus: String? = null,
 ) {
     /** A/C running — preClimateActive is the authoritative on/off flag. */
     val acOn: Boolean get() = preClimateActive == true
     val defrostOn: Boolean get() = defrost == "1"
+    val steeringHeatOn: Boolean? get() = climateSwitchState(steerWhlHeatingSts)
+    val cabinVentilationOn: Boolean? get() = climateSwitchState(airBlowerActive)
+
+    private fun climateSwitchState(reading: String?): Boolean? = when (reading?.trim()) {
+        "1" -> true
+        "0", "2" -> false
+        else -> null
+    }
     /** Any seat heater on (level > 0 on any seat). */
-    val seatHeatOn: Boolean get() = listOf(drvHeatSts, passHeatingSts, rlHeatingSts, rrHeatingSts)
+    val seatHeatOn: Boolean get() = listOf(drvHeatSts, passHeatingSts, rlHeatingSts, rrHeatingSts, tlHeatLv, trHeatLv)
         .any { (it?.toIntOrNull() ?: 0) > 0 }
 
     // ---- Windows / sunroof state (drive the home tile + the Windows sheet) ----
@@ -1408,27 +1470,32 @@ data class ClimateStatusVo(
     // 100 = fully open, 1–99 = partially open / vent) — see ModelTransformKt. winStatus* is only a
     // coarse enum ("2" = closed), which can't tell vent from open. So we key off winPos* and fall
     // back to the winStatus enum only when a position isn't reported.
-    private fun pct(s: String?): Int? = s?.trim()?.toIntOrNull()
-    private val sideWinPos get() = listOf(winPosDriver, winPosPassenger, winPosDriverRear, winPosPassengerRear)
-    private val haveWinPos get() = sideWinPos.any { pct(it) != null }
-    private fun winStatusOpen(s: String?): Boolean = !s.isNullOrBlank() && s != "0" && s != "2"
-
-    /** Any side window not fully closed. */
-    val windowsOpen: Boolean get() =
-        if (haveWinPos) sideWinPos.any { (pct(it) ?: 0) > 0 }
-        else listOf(winStatusDriver, winStatusDriverRear, winStatusPassenger, winStatusPassengerRear).any { winStatusOpen(it) }
-    /** Every open side window is only partially down (1–99 %) — ventilation, not fully lowered.
-     *  Needs winPos*; without positions we can't distinguish vent, so it reports false. */
-    val windowsVenting: Boolean get() {
-        if (!haveWinPos) return false
-        val open = sideWinPos.mapNotNull { pct(it) }.filter { it > 0 }
-        return open.isNotEmpty() && open.all { it < 100 }
+    val windowState: WindowState get() {
+        val positions = listOf(winPosDriver, winPosPassenger, winPosDriverRear, winPosPassengerRear)
+            .map { it.windowPercent() }
+        val flags = listOf(winStatusDriver, winStatusPassenger, winStatusDriverRear, winStatusPassengerRear)
+        val readings = positions.mapIndexed { i, position ->
+            position?.let { it > 0 } ?: when (flags[i]?.trim()) {
+                "1" -> true
+                "2" -> false
+                else -> null
+            }
+        }
+        return when (anyReportedOpen(readings)) {
+            false -> WindowState.CLOSED
+            null -> WindowState.UNKNOWN
+            true -> if (readings.indices.all { readings[it] == false || positions[it] in 1..99 })
+                WindowState.VENTING else WindowState.OPEN
+        }
     }
-    /** Sunroof: prefer the position % (0 = closed); fall back to its own enum where a closed sunroof
-     *  reports sunroofOpenStatus = "1". */
-    val sunroofOpen: Boolean get() =
-        pct(sunroofPos)?.let { it > 0 }
-            ?: (!sunroofOpenStatus.isNullOrBlank() && sunroofOpenStatus != "0" && sunroofOpenStatus != "1")
+
+    val reportedSunroofOpen: Boolean? get() =
+        sunroofPos.windowPercent()?.let { it > 0 } ?: when (sunroofOpenStatus?.trim()) {
+            "1" -> false
+            "2" -> true
+            else -> null
+        }
+
 }
 
 /** Battery SOC / range / charging. */
@@ -1481,7 +1548,7 @@ data class ElectricStatusVo(
             ?.takeIf { it > 0.0 }
 
     /** Charge-port (AC or DC flap) open. */
-    val chargePortOpen: Boolean get() = chargeLidAcStatus == "1" || chargeLidDcAcStatus == "1"
+    val chargePortOpen: Boolean? get() = reportedChargeLid(chargeLidAcStatus, chargeLidDcAcStatus)
 
     /**
      * Real charge power in watts, or null when not charging / unavailable.
@@ -1546,7 +1613,7 @@ data class ElectricStatusVo(
         }
 
     /** Charge-port flap open. */
-    val portOpen: Boolean get() = chargeLidAcStatus == "1" || chargeLidDcAcStatus == "1"
+    val portOpen: Boolean? get() = reportedChargeLid(chargeLidAcStatus, chargeLidDcAcStatus)
 
     companion object {
         const val CHARGE_POWER_ON_W = 100.0
@@ -1628,8 +1695,14 @@ object VehicleStatus {
                             drvVentDetail = c.str("drvVentDetail"),
                             passVentDetail = c.str("passVentDetail"),
                             rlVentDetail = c.str("rlVentDetail"),
+                            tlHeatLv = c.str("tlHeatLv"),
+                            trHeatLv = c.str("trHeatLv"),
+                            lrdVentDetail = c.str("lrdVentDetail"),
+                            rrdVentDetail = c.str("rrdVentDetail"),
                             rrVentDetail = c.str("rrVentDetail"),
                             crSetTemp = c.str("crSetTemp"),
+                            steerWhlHeatingSts = c.str("steerWhlHeatingSts"),
+                            airBlowerActive = c.str("airBlowerActive"),
                             winStatusDriver = c.str("winStatusDriver"),
                             winStatusDriverRear = c.str("winStatusDriverRear"),
                             winStatusPassenger = c.str("winStatusPassenger"),
@@ -1640,6 +1713,8 @@ object VehicleStatus {
                             winPosDriverRear = c.str("winPosDriverRear"),
                             winPosPassengerRear = c.str("winPosPassengerRear"),
                             sunroofPos = c.str("sunroofPos"),
+                            curtainOpenStatus = c.str("curtainOpenStatus"),
+                            sunCurtainRearOpenStatus = c.str("sunCurtainRearOpenStatus"),
                         )
                     },
                     drivingSafetyStatus = a.obj("drivingSafetyStatus")?.let { d ->
@@ -1729,4 +1804,10 @@ object VehicleStatus {
     private fun JsonObject.boolOf(key: String): Boolean? = str(key)?.let {
         when (it.lowercase()) { "true", "1" -> true; "false", "0" -> false; else -> null }
     }
+}
+
+internal fun reportedChargeLid(ac: String?, dc: String?): Boolean? = when {
+    ac == "1" || dc == "1" -> true
+    ac == "0" || dc == "0" -> false
+    else -> null
 }

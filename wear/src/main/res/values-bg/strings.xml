@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="wear_getting_key">Получаване на ключа от телефона…</string>
-    <string name="wear_open_on_phone">Отворете OpenZeekr на телефона</string>
+    <string name="wear_open_on_phone">Отворете ZeekrMate на телефона</string>
     <string name="wear_retry">Опитай пак</string>
     <string name="wear_key_phone_not_connected">Телефонът не е свързан. Отворете приложението за часовника на телефона</string>
     <string name="wear_key_asking">Искане на ключа от телефона…</string>

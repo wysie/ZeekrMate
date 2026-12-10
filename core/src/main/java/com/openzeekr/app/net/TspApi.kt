@@ -19,7 +19,11 @@ import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
 import retrofit2.http.QueryMap
+import retrofit2.http.Tag
 import retrofit2.http.Url
+
+/** Associates requests with the vehicle selected when the operation started. */
+data class VehicleRequest(val vin: String)
 
 /**
  * The remote (cloud) API surface, reconstructed from the ECARX/Geely TSP
@@ -38,6 +42,7 @@ interface TspApi {
     @POST("ms-remote-control/v1.0/remoteControl/control")
     suspend fun sendControl(
         @Body body: RemoteControlRequest,
+        @Tag vehicle: VehicleRequest? = null,
     ): BaseResponse<RemoteControlResponse>
 
     // ---- charging control (serviceId RCS) — a SEPARATE service from ms-remote-control ----
@@ -47,7 +52,12 @@ interface TspApi {
     @POST("ms-charge-manage/api/v1.0/charge/control")
     suspend fun sendChargeControl(
         @Body body: RemoteControlRequest,
+        @Tag vehicle: VehicleRequest? = null,
     ): BaseResponse<RemoteControlResponse>
+
+    // The official app uses this setpoint (in tenths of a percent) on its charging screen.
+    @GET("ms-charge-manage/api/v1.0/charge/getLatestSoc")
+    suspend fun chargeLimit(@Tag vehicle: VehicleRequest): BaseResponse<JsonObject>
 
     // ---- scheduled charging: V1 "charging plan" (single daily window per timerId) ----
     // The V2 "booking charge" plane 400s on this EU car (getBookingCharge -> 000002
@@ -56,12 +66,13 @@ interface TspApi {
     @POST("ms-charge-manage/api/v1.0/charge/setChargingPlan")
     suspend fun setChargingPlan(
         @Body body: com.openzeekr.app.net.model.ChargingPlanV1Request,
+        @Tag vehicle: VehicleRequest,
     ): BaseResponse<RemoteControlResponse>
 
     // Read the current charging plan (V1). GET with NO params — the VIN comes from the X-VIN header.
     // (stock VclEnergyApi.getChargingPlan → ChargingPlanBean.)
     @GET("ms-charge-manage/api/v1.0/charge/getChargingPlan")
-    suspend fun getChargingPlan(): BaseResponse<com.openzeekr.app.net.model.ChargingPlanV1>
+    suspend fun getChargingPlan(@Tag vehicle: VehicleRequest): BaseResponse<com.openzeekr.app.net.model.ChargingPlanV1>
 
     // ---- departure / "booking travel" schedule (serviceId ZAO) ----
     // Precondition (climate/preheat) by a departure time, optionally recurring per weekday.
@@ -70,12 +81,13 @@ interface TspApi {
     @POST("/ms-charge-manage/api/v2.0/charge/setTravelPlan")
     suspend fun setTravelPlan(
         @Body body: com.openzeekr.app.net.model.SetTravelPlanRequest,
+        @Tag vehicle: VehicleRequest,
     ): BaseResponse<com.openzeekr.app.net.model.SetTravelPlanResponse>
 
     // List the current departure schedules. Stock issues this as a POST with an EMPTY body
     // (no @Body / no params). (stock VclEnergyApi.getTravelPlanV2 → List<BookingTravelSetting>.)
     @POST("/ms-charge-manage/api/v2.0/charge/getTravelPlan")
-    suspend fun getTravelPlans(): BaseResponse<List<com.openzeekr.app.net.model.BookingTravelSetting>>
+    suspend fun getTravelPlans(@Tag vehicle: VehicleRequest): BaseResponse<List<com.openzeekr.app.net.model.BookingTravelSetting>>
 
     // ---- vehicle status (VIN via X-VIN header) ----
     // Stock always sends latest=false & target=new; the gateway may 4xx without them.
@@ -86,6 +98,7 @@ interface TspApi {
     suspend fun vehicleStatus(
         @Query("latest") latest: String = "false",
         @Query("target") target: String = "new",
+        @Tag vehicle: VehicleRequest? = null,
     ): BaseResponse<JsonObject>
 
     // ---- ecarx "device-api" control (System B) — physical actuation (RDU_2/RDL_2/RDO/RDC) ----
@@ -94,15 +107,26 @@ interface TspApi {
     suspend fun ecarxControl(
         @Path("vin") vin: String,
         @Body body: com.openzeekr.app.net.model.EcarxControlRequest,
+        @Tag vehicle: VehicleRequest? = null,
     ): com.openzeekr.app.net.model.EcarxControlResponse
 
     // ---- per-VIN supported functions (drive button visibility) ----
     @GET("ms-vehicle-capability/api/v1.0/vehicle/function/model/info")
-    suspend fun vehicleCapability(): BaseResponse<kotlinx.serialization.json.JsonElement>
+    suspend fun vehicleCapability(@Tag vehicle: VehicleRequest): BaseResponse<kotlinx.serialization.json.JsonElement>
+
+    @GET("ms-vehicle-status/api/v1.0/vehicle/status/vtm")
+    suspend fun fridgeStatus(@Tag vehicle: VehicleRequest): BaseResponse<JsonObject>
 
     // ---- connectivity data-plan usage (the car's eSIM "traffic volume"). VIN via X-VIN header. ----
     @GET("ms-mno-service/api/v1.0/app/vehicle/data/usage/info")
-    suspend fun trafficReport(): BaseResponse<com.openzeekr.app.net.model.TrafficReport>
+    suspend fun trafficReport(@Tag vehicle: VehicleRequest): BaseResponse<com.openzeekr.app.net.model.TrafficReport>
+
+    @GET
+    suspend fun simStoreJumpInfo(
+        @Url url: String,
+        @Query("vin") vin: String,
+        @Tag vehicle: VehicleRequest,
+    ): BaseResponse<JsonObject>
 
     // ---- remote-control live state (VIN via X-VIN header) ----
     // `data` is a flat-ish object BUT some values are arrays/objects (e.g. storageBoxStatus is
@@ -110,7 +134,7 @@ interface TspApi {
     // whole state read fails (sentry + visitor toggles then never seed). Parsed tolerantly in
     // RemoteControlRepository.controlState().
     @GET("ms-app-bff/api/v1.0/remoteControl/getVehicleState")
-    suspend fun remoteControlState(): BaseResponse<JsonObject>
+    suspend fun remoteControlState(@Tag vehicle: VehicleRequest): BaseResponse<JsonObject>
 
     // ---- send-to-car / navigation POI push (ms-lbs-service) ----
     // Pushes a destination to the car's built-in nav. Cloud/TSP (no BLE path). VIN via X-VIN
@@ -118,6 +142,7 @@ interface TspApi {
     @POST("ms-lbs-service/api/v2.0/sendToCar")
     suspend fun sendToCar(
         @Body body: com.openzeekr.app.net.model.SendToCarRequest,
+        @Tag vehicle: VehicleRequest,
     ): BaseResponse<JsonObject>
 
     // ---- garage: model / colour / render / nickname per VIN ----
@@ -127,7 +152,7 @@ interface TspApi {
 
     // ---- rename the car (vehNickname) ----
     @POST("ms-tsp-user-vehicle/api/v1/veh/owner/relation/modify-vehicle")
-    suspend fun modifyVehicle(@Body body: ModifyVehicleRequest): BaseResponse<JsonObject>
+    suspend fun modifyVehicle(@Body body: ModifyVehicleRequest, @Tag vehicle: VehicleRequest): BaseResponse<JsonObject>
 
     // ---- car-share invitations (accept a car shared with us) ----
     // acceptlist = shares addressed to this user; accept = accept/decline one. status/vehAccountId/
@@ -152,12 +177,14 @@ interface TspApi {
         @Query("userId") userId: String,
         @Query("current") current: Int = 1,
         @Query("pageSize") pageSize: Int = 50,
+        @Tag vehicle: VehicleRequest,
     ): BaseResponse<kotlinx.serialization.json.JsonElement>
 
     // Revoke/end a share. Minimal body = {"shareId":"<id>"} (digtalKeyReqVO only for DK shares).
     @POST("ms-tsp-user-vehicle/api/v2/veh/owner/authorize/cancel")
     suspend fun ownerShareCancel(
         @Body body: com.openzeekr.app.net.model.OwnerCancelShareRequest,
+        @Tag vehicle: VehicleRequest,
     ): BaseResponse<kotlinx.serialization.json.JsonElement>
 
     // Create a new outgoing share (invite someone by email). Body is the owner create bean; the stock
@@ -167,6 +194,7 @@ interface TspApi {
     @POST("ms-tsp-user-vehicle/api/v2/veh/owner/authorize/create")
     suspend fun ownerShareCreate(
         @Body body: com.openzeekr.app.net.model.OwnerCreateShareRequest,
+        @Tag vehicle: VehicleRequest,
     ): BaseResponse<kotlinx.serialization.json.JsonElement>
 
     // ---- member inbox / message center ----
@@ -203,22 +231,22 @@ interface TspApi {
     // -> data.currentVehicleVersion.displayVersion + targetVehicleVersion + hasNewAssignment. Absolute
     // @Url; the interceptor auths it as an /overseas-app request (needs the overseas AK/SK).
     @POST
-    suspend fun otaVersion(@Url url: String, @Body body: com.openzeekr.app.net.model.OtaVersionRequest): BaseResponse<kotlinx.serialization.json.JsonElement>
+    suspend fun otaVersion(@Url url: String, @Body body: com.openzeekr.app.net.model.OtaVersionRequest, @Tag vehicle: VehicleRequest): BaseResponse<kotlinx.serialization.json.JsonElement>
 
     // POST {azureHost}/overseas-app/ota/os/download {vehicleModelNo, vehicleVin} — trigger the car-side
     // GEEA FOTA download. The car normally auto-starts it (reason=SYSTEM), so this is a manual kick for
     // the rare case it hasn't. The actual package is pulled by the car; this just orchestrates.
     @POST
-    suspend fun otaDownload(@Url url: String, @Body body: com.openzeekr.app.net.model.OtaActionRequest): BaseResponse<kotlinx.serialization.json.JsonElement>
+    suspend fun otaDownload(@Url url: String, @Body body: com.openzeekr.app.net.model.OtaActionRequest, @Tag vehicle: VehicleRequest): BaseResponse<kotlinx.serialization.json.JsonElement>
 
     // POST {azureHost}/overseas-app/ota/os/installation - "Install now" (INSTALL) / "Schedule install"
     // (SCHEDULE_INSTALL). No separate confirm call; the disclaimer is a client gate only. Captured body.
     @POST
-    suspend fun otaInstallation(@Url url: String, @Body body: com.openzeekr.app.net.model.OtaInstallRequest): BaseResponse<kotlinx.serialization.json.JsonElement>
+    suspend fun otaInstallation(@Url url: String, @Body body: com.openzeekr.app.net.model.OtaInstallRequest, @Tag vehicle: VehicleRequest): BaseResponse<kotlinx.serialization.json.JsonElement>
 
     // POST {azureHost}/overseas-app/ota/os/cancel - abort the assignment (dev tool to clear a stuck install).
     @POST
-    suspend fun otaCancel(@Url url: String, @Body body: com.openzeekr.app.net.model.OtaCancelRequest): BaseResponse<kotlinx.serialization.json.JsonElement>
+    suspend fun otaCancel(@Url url: String, @Body body: com.openzeekr.app.net.model.OtaCancelRequest, @Tag vehicle: VehicleRequest): BaseResponse<kotlinx.serialization.json.JsonElement>
 
     @PUT
     suspend fun inboxMarkRead(@Url url: String): BaseResponse<kotlinx.serialization.json.JsonElement>
@@ -245,6 +273,7 @@ interface TspApi {
     @POST("ms-vehicle-trail/v1.0/journalLog/onOff")
     suspend fun journalLogOnOff(
         @Body body: RemoteControlRequest,
+        @Tag vehicle: VehicleRequest,
     ): BaseResponse<RemoteControlResponse>
 
     // Per-trip GPS track (optional detail). Keyed by the trip's reportTime + tripId.

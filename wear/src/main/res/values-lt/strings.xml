@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="wear_getting_key">Gaunamas raktas iš telefono…</string>
-    <string name="wear_open_on_phone">Atidarykite OpenZeekr telefone</string>
+    <string name="wear_open_on_phone">Atidarykite ZeekrMate telefone</string>
     <string name="wear_retry">Kartoti</string>
     <string name="wear_key_phone_not_connected">Telefonas neprijungtas. Atidarykite laikrodžio programėlę telefone</string>
     <string name="wear_key_asking">Prašoma rakto iš telefono…</string>

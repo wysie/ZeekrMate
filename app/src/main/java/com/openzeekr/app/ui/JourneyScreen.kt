@@ -63,6 +63,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.Date
 import java.util.Locale
 
@@ -78,6 +81,14 @@ private const val MAX_EXPORT_PAGES = 200
  */
 @Composable
 fun JourneyScreen(deps: Deps, onBack: () -> Unit, snackbar: (String) -> Unit, modifier: Modifier = Modifier) {
+    val config by deps.config.config.collectAsState()
+    androidx.compose.runtime.key(config.accountUuid, config.vin) {
+        VehicleJourneyScreen(deps, onBack, snackbar, modifier)
+    }
+}
+
+@Composable
+private fun VehicleJourneyScreen(deps: Deps, onBack: () -> Unit, snackbar: (String) -> Unit, modifier: Modifier) {
     val ctx = LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     // System back closes this screen (returns to Security), not the whole app.
@@ -114,7 +125,7 @@ fun JourneyScreen(deps: Deps, onBack: () -> Unit, snackbar: (String) -> Unit, mo
     }
     LaunchedEffect(Unit) { load(reset = true) }
     // Read the car's trip-recording switch so the toggle reflects reality (null = couldn't determine).
-    LaunchedEffect(Unit) { logging = (deps.journey.loggingEnabled() as? CallResult.Ok)?.value }
+    LaunchedEffect(Unit) { logging = (deps.journey.loggingEnabled(cfg.vin) as? CallResult.Ok)?.value }
 
     fun shareCsv(rows: List<JourneyTrip>) {
         runCatching {
@@ -164,6 +175,7 @@ fun JourneyScreen(deps: Deps, onBack: () -> Unit, snackbar: (String) -> Unit, mo
                 else -> {
                     shareCsv(all.values.toList())
                     if (failed) snackbar(ctx.getString(R.string.journey_export_partial, all.size))
+                    else if (more) snackbar(ctx.getString(R.string.journey_export_limit, all.size))
                 }
             }
         }
@@ -178,14 +190,21 @@ fun JourneyScreen(deps: Deps, onBack: () -> Unit, snackbar: (String) -> Unit, mo
     }
     fun switchLogging(on: Boolean) {
         settingLog = true
-        logging = on // optimistic
         scope.launch {
-            when (val r = deps.journey.setLogging(on)) {
-                is CallResult.Ok -> snackbar(if (on) ctx.getString(R.string.journey_recording_on) else ctx.getString(R.string.journey_recording_off))
-                is CallResult.Err -> { snackbar(ctx.getString(R.string.journey_recording_failed, r.message)); logging = !on }
+            when (val r = deps.journey.setLogging(cfg.vin, on)) {
+                is CallResult.Err -> snackbar(ctx.getString(R.string.journey_recording_failed, r.message))
+                is CallResult.Ok -> {
+                    var actual: Boolean? = null
+                    for (gap in listOf(500L, 1500L, 3000L)) {
+                        kotlinx.coroutines.delay(gap)
+                        actual = (deps.journey.loggingEnabled(cfg.vin) as? CallResult.Ok)?.value
+                        if (actual == on) break
+                    }
+                    logging = actual
+                    snackbar(ctx.getString(if (actual != on) R.string.result_unconfirmed
+                        else if (on) R.string.journey_recording_on else R.string.journey_recording_off))
+                }
             }
-            // Re-read to reflect the car's real state (the command is vehicle-relayed).
-            (deps.journey.loggingEnabled() as? CallResult.Ok)?.value?.let { logging = it }
             settingLog = false
         }
     }
@@ -320,8 +339,12 @@ private fun ExportRangeDialog(onDismiss: () -> Unit, onPick: (startMs: Long, end
                 val e = state.selectedEndDateMillis
                 androidx.compose.material3.TextButton(
                     enabled = s != null && e != null,
-                    // End-of-day on the end date so that day's trips are included.
-                    onClick = { if (s != null && e != null) onPick(s, e + 86_400_000L - 1) },
+                    onClick = {
+                        if (s != null && e != null) {
+                            val range = localExportRange(s, e, ZoneId.systemDefault())
+                            onPick(range.first, range.last)
+                        }
+                    },
                 ) { Text(stringResource(R.string.journey_export)) }
             },
             dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text(stringResource(R.string.journey_cancel)) } },
@@ -363,6 +386,14 @@ private fun ExportRangeDialog(onDismiss: () -> Unit, onPick: (startMs: Long, end
         confirmButton = {},
         dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text(stringResource(R.string.journey_cancel)) } },
     )
+}
+
+/** The picker encodes calendar dates at midnight UTC. Journey timestamps are actual instants. */
+internal fun localExportRange(startUtc: Long, endUtc: Long, zone: ZoneId): LongRange {
+    fun pickedDate(millis: Long) = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+    val start = pickedDate(startUtc).atStartOfDay(zone).toInstant().toEpochMilli()
+    val endExclusive = pickedDate(endUtc).plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    return start until endExclusive
 }
 
 /** What a trip card shows and does, worked out once for both looks. */

@@ -19,7 +19,7 @@
     <string name="notification_channel_other_description">Může zahrnovat bezpečnostní alarmy doručené na pozadí a další upozornění auta bez rozpoznané kategorie</string>
 
     <!-- ProximityService foreground digital-key service -->
-    <string name="proximity_notif_title">Digitální klíč OpenZeekr aktivní</string>
+    <string name="proximity_notif_title">Digitální klíč ZeekrMate aktivní</string>
     <string name="proximity_notif_text">Udržuje váš klíč připojený pro zamykání/odemykání</string>
     <string name="proximity_channel_name">Digitální klíč</string>
 </resources>

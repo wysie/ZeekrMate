@@ -21,13 +21,19 @@ object PhoneKeyPush {
     private const val TAG = "OZWearKey"
 
     /** Tell any paired watch to purge its cached key (on Remove key / sign-out). Best-effort. */
-    fun purgeWatches(context: Context) {
+    fun purgeWatches(context: Context, removedId: String?) {
         val ctx = context.applicationContext
+        val path = removedId?.takeIf(String::isNotBlank)?.let(WearKeyProtocol::revocationPath)
+        if (path != null) {
+            val marker = com.google.android.gms.wearable.PutDataRequest.create(path).setData(byteArrayOf(1)).setUrgent()
+            Wearable.getDataClient(ctx).putDataItem(marker)
+                .addOnFailureListener { failure -> Log.w(TAG, "Could not queue watch key removal", failure) }
+        }
         Wearable.getNodeClient(ctx).connectedNodes
             .addOnSuccessListener { nodes ->
                 val mc = Wearable.getMessageClient(ctx)
                 nodes.forEach { node ->
-                    mc.sendMessage(node.id, WearKeyProtocol.PATH_PURGE, ByteArray(0))
+                    mc.sendMessage(node.id, WearKeyProtocol.PATH_PURGE, path.orEmpty().toByteArray(Charsets.UTF_8))
                         .addOnSuccessListener { Log.i(TAG, "purge sent to ${node.displayName}") }
                         .addOnFailureListener { e -> Log.w(TAG, "purge to ${node.displayName} failed", e) }
                 }

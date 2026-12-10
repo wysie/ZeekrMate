@@ -114,30 +114,30 @@ private val ClassicDark = Palette(
 
 private val StudioDark = Palette(
     style = AppStyle.STUDIO, dark = true,
-    bg = Color(0xFF0C0F12), surface = Color(0xFF14181C), surface2 = Color(0xFF1C2227), surface3 = Color(0xFF232B31),
-    line = Color(0xFF2A3238), text = Color(0xFFEAEEF1), muted = Color(0xFF9AA6AD), faint = Color(0xFF5E696F),
-    accent = Color(0xFF5AA9FF), onAccent = Color(0xFF07121F),
-    energy = Color(0xFFF5B740), onEnergy = Color(0xFF2A1E00),
-    good = Color(0xFF46D8A0), onGood = Color(0xFF00251A),
-    crit = Color(0xFFFF6B6B), onCrit = Color(0xFF2A0A0A),
+    bg = Color(0xFF121417), surface = Color(0xFF1C1F22), surface2 = Color(0xFF25292D), surface3 = Color(0xFF30363C),
+    line = Color(0xFF363B40), text = Color(0xFFF0F2F4), muted = Color(0xFFADB5BD), faint = Color(0xFF8B959F),
+    accent = Color(0xFFA1C6E7), onAccent = Color(0xFF132434),
+    energy = Color(0xFFF1C36F), onEnergy = Color(0xFF342403),
+    good = Color(0xFF83CFAB), onGood = Color(0xFF092A1B),
+    crit = Color(0xFFFF9191), onCrit = Color(0xFF3D1010),
     neon = Color(0xFF31E08A),
-    strong = Color(0xFFEAEEF1), onStrong = Color(0xFF0C0F12),
-    heroCard = Color(0xFF14181C), cardBorder = Color(0xFF2A3238),
-    lockThumb = Color(0xFF46D8A0), onLockThumb = Color(0xFF00251A),
+    strong = Color(0xFFF0F2F4), onStrong = Color(0xFF171A1D),
+    heroCard = Color(0xFF121417), cardBorder = Color(0xFF363B40),
+    lockThumb = Color(0xFFDCE3E9), onLockThumb = Color(0xFF1A222A),
 )
 
 private val StudioLight = Palette(
     style = AppStyle.STUDIO, dark = false,
-    bg = Color(0xFFEEF0F2), surface = Color(0xFFFFFFFF), surface2 = Color(0xFFEEF0F2), surface3 = Color(0xFFE1E5E9),
-    line = Color(0xFFDDE1E6), text = Color(0xFF0F1419), muted = Color(0xFF5B6672), faint = Color(0xFF8E98A3),
-    accent = Color(0xFF1B5FD9), onAccent = Color(0xFFFFFFFF),
-    energy = Color(0xFF9A5B00), onEnergy = Color(0xFFFFFFFF),
-    good = Color(0xFF0B7A4F), onGood = Color(0xFFFFFFFF),
-    crit = Color(0xFFC0352B), onCrit = Color(0xFFFFFFFF),
+    bg = Color(0xFFF8F8F7), surface = Color(0xFFFCFDFD), surface2 = Color(0xFFE9EDF0), surface3 = Color(0xFFDDE4E9),
+    line = Color(0xFFD6DDE2), text = Color(0xFF171D23), muted = Color(0xFF50606D), faint = Color(0xFF637481),
+    accent = Color(0xFF325E82), onAccent = Color(0xFFFFFFFF),
+    energy = Color(0xFF885605), onEnergy = Color(0xFFFFFFFF),
+    good = Color(0xFF286D51), onGood = Color(0xFFFFFFFF),
+    crit = Color(0xFFAA3038), onCrit = Color(0xFFFFFFFF),
     neon = Color(0xFF31E08A),
-    strong = Color(0xFF0F1419), onStrong = Color(0xFFFFFFFF),
-    heroCard = Color(0xFFE1E5E9), cardBorder = Color.Transparent,
-    lockThumb = Color(0xFF5FE0A8), onLockThumb = Color(0xFF06281A),
+    strong = Color(0xFF242D36), onStrong = Color(0xFFF8FAFB),
+    heroCard = Color(0xFFF8F8F7), cardBorder = Color(0xFFD6DDE2),
+    lockThumb = Color(0xFF313D48), onLockThumb = Color(0xFFF8FAFB),
 )
 
 /** The palette for a stored theme key. An unknown key (a value from a newer build) gets the default. */
@@ -217,11 +217,11 @@ private val ClassicShapes = Shapes(
     extraLarge = RoundedCornerShape(30.dp),
 )
 private val StudioShapes = Shapes(
-    extraSmall = RoundedCornerShape(10.dp),
-    small = RoundedCornerShape(14.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(28.dp),
+    extraSmall = RoundedCornerShape(2.dp),
+    small = RoundedCornerShape(4.dp),
+    medium = RoundedCornerShape(4.dp),
+    large = RoundedCornerShape(6.dp),
+    extraLarge = RoundedCornerShape(8.dp),
 )
 
 // Both families are variable fonts (one file each); every weight used is declared so text never gets a faked bold.
@@ -231,7 +231,6 @@ private fun variable(resId: Int, vararg weights: Int) = FontFamily(weights.map {
 })
 
 private val Inter = variable(R.font.inter_variable, 400, 500, 600, 700)
-private val SpaceGrotesk = variable(R.font.space_grotesk_variable, 500, 600, 700)
 
 private val ClassicTypography = Typography()
 private val StudioTypography = Typography().let { t ->
@@ -239,11 +238,10 @@ private val StudioTypography = Typography().let { t ->
     // the app - gets a line that fits it instead of the 24sp line of the 16sp body style.
     fun TextStyle.rel() = copy(lineHeight = (lineHeight.value / fontSize.value).em)
     fun TextStyle.body() = rel().copy(fontFamily = Inter)
-    fun TextStyle.display() = rel().copy(fontFamily = SpaceGrotesk)
     Typography(
-        displayLarge = t.displayLarge.display(), displayMedium = t.displayMedium.display(), displaySmall = t.displaySmall.display(),
-        headlineLarge = t.headlineLarge.display(), headlineMedium = t.headlineMedium.display(), headlineSmall = t.headlineSmall.display(),
-        titleLarge = t.titleLarge.display(), titleMedium = t.titleMedium.body(), titleSmall = t.titleSmall.body(),
+        displayLarge = t.displayLarge.body(), displayMedium = t.displayMedium.body(), displaySmall = t.displaySmall.body(),
+        headlineLarge = t.headlineLarge.body(), headlineMedium = t.headlineMedium.body(), headlineSmall = t.headlineSmall.body(),
+        titleLarge = t.titleLarge.body(), titleMedium = t.titleMedium.body(), titleSmall = t.titleSmall.body(),
         bodyLarge = t.bodyLarge.body(), bodyMedium = t.bodyMedium.body(), bodySmall = t.bodySmall.body(),
         labelLarge = t.labelLarge.body(), labelMedium = t.labelMedium.body(), labelSmall = t.labelSmall.body(),
     )
@@ -285,8 +283,8 @@ object Brand {
     val lockThumb: Color get() = palette.lockThumb
     val onLockThumb: Color get() = palette.onLockThumb
 
-    /** Headline family: Space Grotesk in the Studio look, the system face in Classic. */
-    val display: FontFamily get() = if (isStudio) SpaceGrotesk else FontFamily.Default
+    /** Headline family: Inter in the Studio look, the system face in Classic. */
+    val display: FontFamily get() = if (isStudio) Inter else FontFamily.Default
 
     val badge = listOf(Color(0xFF6DB4FF), Color(0xFF3A6FF0))
     /** Back-compat alias (used by BrandBadge / ParkingScreen). */

@@ -1,31 +1,45 @@
 package com.openzeekr.app.widget
 
+import android.appwidget.AppWidgetManager
 import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.os.SystemClock
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.MutablePreferences
-import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.Image
 import androidx.glance.ImageProvider
+import com.openzeekr.app.ui.label
 import androidx.glance.LocalContext
 import androidx.glance.LocalSize
+import androidx.glance.action.Action
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.LinearProgressIndicator
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
+import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.state.updateAppWidgetState
@@ -41,6 +55,7 @@ import androidx.glance.layout.fillMaxHeight
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
+import androidx.glance.layout.ContentScale
 import androidx.glance.layout.padding
 import androidx.glance.layout.size
 import androidx.glance.layout.width
@@ -50,370 +65,475 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
+import com.openzeekr.app.ui.QuickControl
+import com.openzeekr.app.ui.ControlTone
+import com.openzeekr.app.ui.VehicleShortcut
+import com.openzeekr.app.ui.vehicleControls
+import com.openzeekr.app.ui.selectedControls
+import com.openzeekr.app.ui.setShortcutFridge
 import com.openzeekr.app.DepsHolder
 import com.openzeekr.app.MainActivity
 import com.openzeekr.app.R
+import com.openzeekr.app.config.SecretsConfig
+import com.openzeekr.app.config.Units
+import com.openzeekr.app.ui.runShortcutCommand
 import com.openzeekr.app.remote.CallResult
 import com.openzeekr.app.remote.Command
+import com.openzeekr.app.ui.CarCatalog
+import com.openzeekr.app.ui.Hero3dAssets
+import com.openzeekr.app.ui.formatLocationTime
+import com.openzeekr.app.ui.heroRenderKey
+import com.openzeekr.app.ui.carAddressKey
+import com.openzeekr.app.ui.rememberCarAddress
+import com.openzeekr.app.ui.theme.Palette
 import com.openzeekr.app.ui.theme.ThemeKeys
-import com.openzeekr.app.util.Logx
-import kotlinx.coroutines.withTimeout
+import com.openzeekr.app.ui.theme.paletteFor
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withTimeoutOrNull
+import java.text.NumberFormat
+import java.util.Locale
 
-/**
- * Home-screen quick-action widget (Jetpack Glance). Each button fires one catalog [Command]
- * through the SAME dispatcher the in-app UI uses ([com.openzeekr.app.remote.VehicleControl]):
- * BLE-first (confirmed over the live key session) with a cloud fallback. The widget itself holds
- * no account/key state - it reaches the already-constructed [com.openzeekr.app.Deps] via the
- * [DepsHolder] Application, so it works whenever the app is installed and signed in.
- *
- * Visual layer: a card in the look the user picked in the app (see [widgetColors]): the classic dark
- * "cockpit", or the Studio look in light, dark or following the system. A slim header (car nickname + a
- * status dot) sits over a grid of action tiles; colour carries meaning only (lock = secured green,
- * unlock/open = amber, Sentry = accent blue).
- * It is RESPONSIVE via [SizeMode.Exact] (the layout is chosen from the real cell size):
- *   - Small  (~2x1): Lock/Unlock toggle + Trunk.
- *   - Medium (~4x1): Lock/Unlock, Trunk, Charge port, Sentry.
- *   - Large  (~4x2): Lock/Unlock, Trunk, Charge port / Flash + honk, Sentry.
- * Lock/Unlock and Sentry are single state-aware toggles (optimistic, cached per widget).
- * The status line in the header shows the last action's progress / result (or "Open app to sign in"
- * when not configured). Only the look changes here; every button still routes through the same
- * [CommandActionCallback] and [Command] values as before.
- */
+/** The same provider is retained so a widget already on the launcher upgrades in place. */
 class QuickActionWidget : GlanceAppWidget() {
-
-    // Per-widget state: the one-line status string shown in the header. Persisted via Glance's
-    // default Preferences store so it survives recomposition / process death.
     override val stateDefinition = PreferencesGlanceStateDefinition
-
-    // Pick the layout from the ACTUAL cell size (Exact), not from a fixed bucket set. Real launcher
-    // 4x2 cells report well under 250x190dp, so the old Responsive buckets always collapsed to the
-    // smallest (2-button) layout. With Exact, LocalSize.current is the true size and the thresholds
-    // below choose compact / one-row / full.
     override val sizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        provideContent { WidgetBody() }
+        val fontScale = context.resources.configuration.fontScale.coerceAtLeast(1f)
+        provideContent { VehicleWidget(fontScale) }
     }
 
     companion object {
-        /** Redraw every placed widget, e.g. after the theme setting changed. */
         suspend fun refreshAll(context: Context) {
             runCatching { QuickActionWidget().updateAll(context) }
         }
-
-        // Layout thresholds against the ACTUAL widget size. A 4-wide cell is ~250dp (2-wide ~120dp),
-        // so >=190dp counts as "wide"; a 2-row cell is ~110dp+ (1 row ~60-70dp), so >=90dp is "tall".
-        // >=275dp is a ~5-wide cell: enough to lay ALL five actions in a single row (so a 5x1 never
-        // wraps to two rows, even on a launcher whose tall cells would otherwise read as "tall").
-        val WIDE_MIN = 190.dp
-        val ROW5_MIN = 275.dp
-        val TALL_MIN = 90.dp
     }
 }
 
-/** The single action key carries the [Command] name; the label is a pre-resolved display string. */
-private val CmdKey = ActionParameters.Key<String>("oz_widget_cmd")
-private val LabelKey = ActionParameters.Key<String>("oz_widget_label")
+private val FridgePowerKey = ActionParameters.Key<Boolean>("widget_fridge_power")
+private val CommandKey = ActionParameters.Key<String>("widget_vehicle_command")
+private val VehicleKey = ActionParameters.Key<String>("widget_vehicle_selection")
+private val LabelKey = ActionParameters.Key<String>("widget_vehicle_command_label")
+private val FeedbackKey = stringPreferencesKey("widget_vehicle_feedback")
+private val FeedbackVehicleKey = stringPreferencesKey("widget_vehicle_feedback_selection")
+private val FeedbackTimeKey = longPreferencesKey("widget_vehicle_feedback_at")
+private const val FEEDBACK_MAX_AGE_MS = 8_000L
+private const val ERROR_FEEDBACK_MAX_AGE_MS = 15_000L
+private val FeedbackLifetimeKey = longPreferencesKey("widget_vehicle_feedback_lifetime")
 
-/** Preferences key for the status line (per widget instance). */
-internal val StatusKey = stringPreferencesKey("oz_widget_status")
-
-/** Last widget-driven lock state, so the Lock/Unlock toggle flips right after a tap (the car's own
- *  status poll lags). Set only on a successful LOCK/UNLOCK from the widget. */
-internal val LockedKey = booleanPreferencesKey("oz_widget_locked")
-
-/** Last widget-driven Sentry state, so the Sentry toggle flips right after a tap (no reliable live
- *  readback). Set only on a successful SENTINEL_ON/OFF from the widget. */
-internal val SentryKey = booleanPreferencesKey("oz_widget_sentry")
-
-/**
- * The widget's colours and corner radii. They mirror ui/theme/Theme.kt (a widget cannot read the app's Compose
- * theme), and are picked by the same setting: Classic pins the original dark card; the Studio look is light,
- * dark, or - for "auto" - follows the phone's light/dark setting through Glance's day/night colours.
- */
-private class WColors(
-    val card: ColorProvider,
-    val tile: ColorProvider,
-    /** Dimmer tile for the signed-out state. */
-    val tileDim: ColorProvider,
-    val text: ColorProvider,
-    val label: ColorProvider,
-    val muted: ColorProvider,
-    val faint: ColorProvider,
-    val accent: ColorProvider,
-    val energy: ColorProvider,
-    val charge: ColorProvider,
-    val good: ColorProvider,
-    val cardRadius: Int,
-    val tileRadius: Int,
-)
-
-private fun widgetColors(theme: String): WColors {
-    if (theme == ThemeKeys.CLASSIC) return WColors(
-        card = ColorProvider(Color(0xFF14181C)), tile = ColorProvider(Color(0xFF1C2227)), tileDim = ColorProvider(Color(0xFF161B1F)),
-        text = ColorProvider(Color(0xFFEAEEF1)), label = ColorProvider(Color(0xFFB9C2C8)), muted = ColorProvider(Color(0xFF8B979E)),
-        faint = ColorProvider(Color(0xFF5E696F)), accent = ColorProvider(Color(0xFF5AA9FF)), energy = ColorProvider(Color(0xFFF5B740)),
-        charge = ColorProvider(Color(0xFF31E08A)), good = ColorProvider(Color(0xFF46D8A0)),
-        cardRadius = 20, tileRadius = 16,
-    )
-    // Studio: one light and one dark value per role.
-    fun c(light: Long, dark: Long): ColorProvider = when (theme) {
-        ThemeKeys.LIGHT -> ColorProvider(Color(light))
-        ThemeKeys.DARK -> ColorProvider(Color(dark))
-        else -> androidx.glance.color.ColorProvider(day = Color(light), night = Color(dark))
+private class WidgetColors(theme: String) {
+    private val light = paletteFor(theme, systemDark = false)
+    private val dark = paletteFor(theme, systemDark = true)
+    private fun color(get: (Palette) -> Color): ColorProvider {
+        val day = get(light)
+        val night = get(dark)
+        return if (day == night) ColorProvider(day) else androidx.glance.color.ColorProvider(day, night)
     }
-    return WColors(
-        card = c(0xFFFFFFFF, 0xFF14181C), tile = c(0xFFEEF0F2, 0xFF1C2227), tileDim = c(0xFFF5F6F7, 0xFF161B1F),
-        text = c(0xFF0F1419, 0xFFEAEEF1), label = c(0xFF0F1419, 0xFFEAEEF1), muted = c(0xFF5B6672, 0xFF9AA6AD),
-        faint = c(0xFF8E98A3, 0xFF5E696F), accent = c(0xFF1B5FD9, 0xFF5AA9FF), energy = c(0xFF9A5B00, 0xFFF5B740),
-        charge = c(0xFF0B7A4F, 0xFF31E08A), good = c(0xFF0B7A4F, 0xFF46D8A0),
-        cardRadius = 26, tileRadius = 18,
-    )
-}
 
-/** One action tile: which command fires, the icon and its colour, and the label. */
-private data class ActionSpec(
-    val cmd: Command,
-    val iconRes: Int,
-    val tint: ColorProvider,
-    val label: String,
-)
+    val card = color { it.bg }
+    val line = color { it.line }
+    val text = color { it.text }
+    val muted = color { it.muted }
+    val accent = color { it.accent }
+    val good = color { it.good }
+    val warning = color { it.energy }
+}
 
 @Composable
-private fun WidgetBody() {
+private fun VehicleWidget(fontScale: Float) {
+    val hostSize = LocalSize.current
+    val padding = if (hostSize.width < 160.dp) 8.dp else 12.dp
+    val buttonsPerRow = ((hostSize.width - padding * 2 + 4.dp).value / 52).toInt().coerceIn(2, 6)
+    val shortHeight = (hostSize.width * 0.455f).coerceIn(136.dp, 178.dp) + 44.dp * (fontScale - 1f)
+    // A launcher can assign a tall grid slot even to a short widget. Only use extra height
+    // when the user expands a layout that needs a second row of shortcuts.
+    val heightLimit = if (hostSize.height >= 230.dp && buttonsPerRow < 6) shortHeight + 54.dp else shortHeight
+    val size = DpSize(hostSize.width, minOf(hostSize.height, heightLimit))
+    Box(GlanceModifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        VehicleWidgetContent(size, padding, buttonsPerRow, fontScale)
+    }
+}
+
+@Composable
+private fun VehicleWidgetContent(size: DpSize, padding: Dp, buttonsPerRow: Int, fontScale: Float) {
     val context = LocalContext.current
-    val prefs = currentState<Preferences>()
-    val size = LocalSize.current
-
-    // Read the already-built app state (non-suspending) to drive the header: a real signed-out
-    // state should look intentional, not like an error.
     val deps = (context.applicationContext as? DepsHolder)?.deps
-    val cfg = deps?.config?.current()
-    val ready = cfg != null && cfg.accessToken.isNotBlank() && cfg.vin.isNotBlank()
-    val nickname = cfg?.carNickname?.ifBlank { context.getString(R.string.app_name) }
-        ?: context.getString(R.string.app_name)
-    val w = widgetColors(cfg?.theme ?: ThemeKeys.DEFAULT)
+    val cfg = deps?.config?.config?.collectAsState()?.value
+    val selection = cfg?.let(WidgetSelection::from)
+    val colors = WidgetColors(cfg?.theme ?: ThemeKeys.DEFAULT)
+    val prefs = currentState<Preferences>()
+    // Preferences provide feedback per widget; the vehicle report and identity are shared by all instances.
+    val revision = WidgetVehicle.revision.collectAsState().value
+    val report = remember(selection, revision) { selection?.let { WidgetVehicle.report(context, it) } }
+    val identity = remember(selection, revision) { selection?.let { WidgetVehicle.identity(context, it) } }
+    val feedback = widgetFeedback(prefs, selection)
+    val openApp = actionStartActivity<MainActivity>()
+    val card = GlanceModifier.fillMaxWidth().height(size.height).background(colors.card).cornerRadius(24.dp)
 
-    // Status: last action result if present, else a sensible resting line.
-    val status = prefs[StatusKey].orEmpty().ifBlank {
-        if (ready) context.getString(R.string.widget_status_ready)
-        else context.getString(R.string.widget_status_sign_in)
+    if (cfg == null || selection == null) {
+        Column(card.clickable(openApp).padding(padding), verticalAlignment = Alignment.CenterVertically) {
+            Text(context.getString(R.string.app_name), style = TextStyle(color = colors.text, fontWeight = FontWeight.Bold, fontSize = 14.sp))
+            Text(context.getString(R.string.widget_status_sign_in), maxLines = 2, style = TextStyle(color = colors.muted, fontSize = 12.sp))
+        }
+        return
     }
 
-    // Single Lock/Unlock TOGGLE: when the car reports locked ("1") the tile offers Unlock, otherwise
-    // Lock. centralLockingStatus lives on drivingSafetyStatus (the same field the app + proximity use);
-    // a null (state not polled yet) falls through to Lock, the safe default.
-    val liveLocked = deps?.vehicleState?.state?.collectAsState()?.value
-        ?.additionalVehicleStatus?.drivingSafetyStatus?.centralLockingStatus == "1"
-    // Prefer the last widget-driven lock state so the toggle flips the instant you tap it (the car's
-    // own status poll lags a lock/unlock); fall back to the car's reported state when nothing cached.
-    val locked = prefs[LockedKey] ?: liveLocked
-    val lockToggle = if (locked)
-        ActionSpec(Command.UNLOCK, R.drawable.ic_widget_unlock, w.energy, context.getString(R.string.vehicle_unlock))
-    else
-        ActionSpec(Command.LOCK, R.drawable.ic_widget_lock, w.good, context.getString(R.string.vehicle_lock))
+    val shortcuts = selectedControls(cfg, vehicleControls(context, selection, report, cfg.slideToUnlock))
+    val stacked = size.height >= 136.dp || (size.width >= 224.dp && size.height >= 102.dp)
+    val rich = stacked && size.width >= 204.dp
+    val visible = shortcuts.take(buttonsPerRow)
+    val remaining = if (size.height >= 190.dp) shortcuts.drop(buttonsPerRow).take(buttonsPerRow) else emptyList()
+    val headerSpace = size.height - if (remaining.isNotEmpty()) 54.dp else 0.dp
+    val shortHeader = headerSpace < 130.dp
+    val denseHeader = headerSpace < 116.dp
+    val showProgress = headerSpace >= 144.dp && (rich || feedback == null)
+    val battery = report?.battery?.let { NumberFormat.getPercentInstance().format(it / 100.0) }
+        ?: context.getString(R.string.vehicle_dash)
+    val name = cfg.carNickname.ifBlank { identity?.let { CarCatalog.findModel(it.model, null, null)?.displayName } ?: context.getString(R.string.app_name) }
+    val range = report?.rangeKm?.let { Units.distance(it, cfg.distanceUnit) }
+    val charging = report?.charging == true
+    val chargeStatus = context.getString(R.string.vehicle_charging).takeIf { charging }
+    val updated = report?.takeIf { it.updatedAt > 0 }?.let {
+        context.getString(R.string.location_updated_fmt, formatLocationTime(context, it.updatedAt))
+    }
 
-    // Command specs (resolved once; small/medium reuse a subset).
-    val trunk = ActionSpec(Command.TRUNK_UNLOCK, R.drawable.ic_widget_trunk, w.accent, context.getString(R.string.widget_trunk_short))
-    val charge = ActionSpec(Command.CHARGE_LID_OPEN, R.drawable.ic_widget_charge, w.charge, context.getString(R.string.widget_charge_short))
-    val flash = ActionSpec(Command.FLASH_HORN, R.drawable.ic_widget_flash, w.energy, context.getString(R.string.widget_flash_short))
-
-    // Single Sentry on/off TOGGLE (optimistic: Sentry has no reliable live readback, so the last
-    // widget-driven state drives the tile; default off -> the tile offers "Sentry on").
-    val sentryActive = prefs[SentryKey] ?: false
-    val sentryToggle = if (sentryActive)
-        ActionSpec(Command.SENTINEL_OFF, R.drawable.ic_widget_sentry_off, w.muted, context.getString(R.string.widget_sentry_off_short))
-    else
-        ActionSpec(Command.SENTINEL_ON, R.drawable.ic_widget_sentry, w.accent, context.getString(R.string.widget_sentry_on_short))
-
-    val wide = size.width >= QuickActionWidget.WIDE_MIN
-    val tall = size.height >= QuickActionWidget.TALL_MIN
-    // Wide enough to fit all five actions in ONE row - checked before `large` so a wide widget never
-    // wraps to two rows just because its cell is also tall.
-    val allInOneRow = size.width >= QuickActionWidget.ROW5_MIN
-    val large = wide && tall
-
-    Column(
-        GlanceModifier
-            .fillMaxSize()
-            .background(w.card)
-            .cornerRadius(w.cardRadius.dp)
-            .padding(if (large) 12.dp else 10.dp),
-    ) {
-        // Header. Large/Medium show the car name; Small shows just the dot + status to save width.
-        Header(w, nickname = nickname, status = status, ready = ready, showName = wide)
-        Spacer(GlanceModifier.height(if (large) 8.dp else 6.dp))
-
-        // defaultWeight() must be resolved in THIS ColumnScope, so the row-weight modifier is built
-        // here and passed down - it gives each tile row an equal share of the remaining height.
-        when {
-            // Wide enough for all five side by side: ONE row, even if the cell is also tall (5x1).
-            allInOneRow -> TileRow(w, GlanceModifier.fillMaxWidth().defaultWeight(), ready, lockToggle, trunk, charge, flash, sentryToggle)
-            // Not wide enough for five, but tall: stack into two rows (3 + 2).
-            large -> {
-                TileRow(w, GlanceModifier.fillMaxWidth().defaultWeight(), ready, lockToggle, trunk, charge)
-                Spacer(GlanceModifier.height(6.dp))
-                TileRow(w, GlanceModifier.fillMaxWidth().defaultWeight(), ready, flash, sentryToggle)
+    if (!stacked) {
+        val capacity = ((size.width - padding * 2 - 52.dp + 4.dp).value / 52).toInt().coerceIn(1, 4)
+        Row(card.padding(horizontal = padding, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(GlanceModifier.defaultWeight().fillMaxHeight().clickable(openApp), verticalAlignment = Alignment.CenterVertically) {
+                Text(battery, maxLines = 1, style = TextStyle(color = colors.text, fontWeight = FontWeight.Bold,
+                    fontSize = if (size.width < 160.dp) 18.sp else 22.sp))
+                if (size.width >= 184.dp) Text(feedback ?: range ?: name, maxLines = 1,
+                    style = TextStyle(color = colors.muted, fontSize = 10.sp))
             }
-            wide -> TileRow(w, GlanceModifier.fillMaxWidth().defaultWeight(), ready, lockToggle, trunk, charge, sentryToggle)
-            else -> TileRow(w, GlanceModifier.fillMaxWidth().defaultWeight(), ready, lockToggle, trunk)
+            shortcuts.take(capacity).forEach { shortcut ->
+                if (size.width >= 124.dp) ShortcutSeparator(colors)
+                ShortcutButton(shortcut, colors, selection, GlanceModifier.width(48.dp))
+            }
+        }
+        return
+    }
+
+    val fix = report?.position?.takeIf { rich }
+    val position = fix?.coordinates
+    val addressKey = position?.let { carAddressKey(it, Locale.getDefault()) }
+    val savedAddress = report?.address?.takeIf { report.addressKey == addressKey }
+    val address = savedAddress ?: rememberCarAddress(context, position, allowLookup = report?.moving != true)
+    LaunchedEffect(selection, addressKey, address) {
+        if (address != null && addressKey != null && savedAddress == null) {
+            WidgetVehicle.rememberAddress(context, selection, addressKey, address)
+        }
+    }
+    val location = position?.let { (lat, lng) ->
+        val label = address ?: context.getString(R.string.location_coords_fmt,
+            String.format(Locale.US, "%.4f", lat), String.format(Locale.US, "%.4f", lng))
+        when {
+            fix.lastKnown && report.positionAt != null -> context.getString(
+                R.string.widget_location_aged,
+                android.text.format.DateUtils.getRelativeTimeSpanString(report.positionAt, System.currentTimeMillis(),
+                    android.text.format.DateUtils.MINUTE_IN_MILLIS, android.text.format.DateUtils.FORMAT_ABBREV_RELATIVE),
+                label,
+            )
+            fix.lastKnown -> context.getString(R.string.widget_location_last_known, label)
+            fix.approximate -> context.getString(R.string.location_near_fmt, label)
+            else -> label
+        }
+    }
+    val subtitle = location ?: (if (rich) report?.locationIssue?.let { context.getString(it.label) } else null) ?: chargeStatus ?: when {
+        updated == null -> context.getString(R.string.widget_waiting_for_status)
+        rich -> context.getString(R.string.map_location_unavailable)
+        else -> updated
+    }
+    val caption = chargeStatus?.takeIf { location != null } ?: updated
+    val showRefresh = (size.width >= 282.dp && identity == null) || (size.width >= 360.dp && headerSpace >= 142.dp)
+
+    val topPadding = when { denseHeader -> 2.dp; shortHeader || rich -> 4.dp; else -> 8.dp }
+    Column(card.padding(start = padding, end = padding, top = topPadding, bottom = if (denseHeader) 2.dp else 4.dp)) {
+        Row(GlanceModifier.fillMaxWidth().defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
+            Column(GlanceModifier.defaultWeight().clickable(openApp), verticalAlignment = Alignment.CenterVertically) {
+                Text(name, maxLines = 1, style = TextStyle(color = colors.text, fontWeight = FontWeight.Medium,
+                    fontSize = when { denseHeader -> 10.sp; shortHeader -> 11.sp; else -> 12.sp }))
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(battery, maxLines = 1, style = TextStyle(color = colors.text, fontWeight = FontWeight.Bold,
+                        fontSize = when { denseHeader -> 18.sp; shortHeader -> 20.sp; else -> 28.sp }))
+                    if (range != null && size.width >= 205.dp) {
+                        Spacer(GlanceModifier.width(6.dp))
+                        Text(range, maxLines = 1, modifier = GlanceModifier.padding(bottom = if (shortHeader) 2.dp else 4.dp),
+                            style = TextStyle(color = colors.muted, fontSize = 11.sp))
+                    }
+                }
+                if (report?.battery != null && showProgress) {
+                    LinearProgressIndicator(
+                        progress = report.battery / 100f, modifier = GlanceModifier.width(92.dp).height(3.dp).cornerRadius(2.dp),
+                        color = if (report.charging) colors.good else colors.accent, backgroundColor = colors.line,
+                    )
+                    Spacer(GlanceModifier.height(4.dp))
+                }
+                if (subtitle != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (location != null) {
+                        Image(
+                            ImageProvider(R.drawable.ic_widget_location),
+                            context.getString(R.string.map_cd_car_location),
+                            modifier = GlanceModifier.size(11.dp), colorFilter = ColorFilter.tint(colors.muted),
+                        )
+                        Spacer(GlanceModifier.width(4.dp))
+                    }
+                    Text(subtitle, maxLines = 1, style = TextStyle(
+                        color = if (location == null && charging) colors.good else colors.muted,
+                        fontSize = if (denseHeader) 9.sp else 10.sp,
+                    ))
+                }
+            }
+            if (rich && (identity != null || caption != null || showRefresh)) {
+                val refreshWidth = if (showRefresh) 48.dp else 0.dp
+                val halfWidth = (size.width - padding * 2 - refreshWidth) / 2
+                // Share spare width with the car when the refresh button occupies its own column.
+                val extraWidth = if (showRefresh && identity != null) {
+                    (halfWidth - 132.dp * fontScale).coerceIn(0.dp, 20.dp)
+                } else 0.dp
+                val artworkWidth = halfWidth + extraWidth
+                Row(GlanceModifier.width(artworkWidth + refreshWidth).fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
+                    val roofInset = when { denseHeader -> 4.dp; shortHeader -> 8.dp; else -> 12.dp }
+                    Box(
+                        GlanceModifier.defaultWeight().fillMaxHeight().clickable(openApp).padding(top = roofInset),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (identity != null) VehicleArtwork(cfg, selection, identity)
+                    }
+                    if (showRefresh) {
+                        Image(
+                            ImageProvider(R.drawable.ic_widget_refresh), context.getString(R.string.widget_refresh),
+                            modifier = GlanceModifier.size(48.dp).clickable(refreshAction(selection)).padding(13.dp),
+                            colorFilter = ColorFilter.tint(colors.muted),
+                        )
+                    }
+                }
+            }
+        }
+        if (rich) {
+            // Both states occupy one caption line, leaving the same height for the car.
+            Row(GlanceModifier.fillMaxWidth().clickable(openApp).padding(bottom = 1.dp)) {
+                Text(feedback.orEmpty(), modifier = GlanceModifier.defaultWeight(), maxLines = 1,
+                    style = TextStyle(color = colors.text, fontSize = 10.sp))
+                if (caption != null && (feedback == null || size.width >= 360.dp)) {
+                    Text(caption, maxLines = 1, style = TextStyle(
+                        color = if (caption == chargeStatus) colors.good else colors.muted,
+                        fontSize = 10.sp, textAlign = TextAlign.End,
+                    ))
+                }
+            }
+        } else if (feedback != null) {
+            Text(feedback, modifier = GlanceModifier.fillMaxWidth().padding(bottom = 3.dp), maxLines = 1,
+                style = TextStyle(color = colors.text, fontSize = 11.sp))
+        }
+        ShortcutRow(visible, colors, selection)
+        if (remaining.isNotEmpty()) {
+            Spacer(GlanceModifier.height(6.dp))
+            ShortcutRow(remaining, colors, selection)
         }
     }
 }
 
 @Composable
-private fun Header(w: WColors, nickname: String, status: String, ready: Boolean, showName: Boolean) {
-    Row(
-        GlanceModifier.fillMaxWidth().clickable(actionStartActivity<MainActivity>()),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // Status dot: green when signed in + car selected, amber when the app still needs opening.
-        Box(
-            GlanceModifier.size(8.dp).cornerRadius(4.dp)
-                .background(if (ready) w.good else w.energy),
-        ) {}
-        Spacer(GlanceModifier.width(7.dp))
-        if (showName) {
-            Text(
-                nickname,
-                maxLines = 1,
-                style = TextStyle(color = w.text, fontWeight = FontWeight.Bold, fontSize = 13.sp),
-            )
-        }
-        Spacer(GlanceModifier.defaultWeight())
-        Text(
-            status,
-            maxLines = 1,
-            style = TextStyle(color = w.muted, fontSize = 11.sp, textAlign = TextAlign.End),
+private fun VehicleArtwork(cfg: SecretsConfig, selection: WidgetSelection, identity: WidgetIdentity) {
+    val context = LocalContext.current
+    val model = CarCatalog.findModel(identity.model, null, null) ?: return
+    val grille = cfg.vehicleGrilleOverrides[cfg.vin] ?: identity.grille
+    val render = model.heroRenderKey(grille)
+    val paint = WidgetVehicle.artworkColor(cfg, identity)
+    key(selection, render, paint) {
+        val bitmap = produceState<Bitmap?>(null) {
+            value = Hero3dAssets.thumbnail(context, render, paint, model.renderAsset)
+        }.value
+        if (bitmap != null) Image(
+            ImageProvider(bitmap), contentDescription = null,
+            modifier = GlanceModifier.fillMaxSize(), contentScale = ContentScale.Fit,
         )
     }
 }
 
 @Composable
-private fun TileRow(w: WColors, modifier: GlanceModifier, ready: Boolean, vararg specs: ActionSpec) {
-    Row(modifier) {
-        specs.forEachIndexed { i, spec ->
-            // defaultWeight() here resolves in the Row's content (RowScope) - equal tile widths.
-            ActionTile(w, spec, ready, GlanceModifier.defaultWeight())
-            if (i < specs.lastIndex) Spacer(GlanceModifier.width(6.dp))
+private fun ShortcutRow(shortcuts: List<QuickControl>, colors: WidgetColors, selection: WidgetSelection) {
+    Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        shortcuts.forEachIndexed { index, shortcut ->
+            Row(GlanceModifier.defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
+                if (index > 0) ShortcutSeparator(colors)
+                ShortcutButton(shortcut, colors, selection, GlanceModifier.defaultWeight())
+            }
         }
     }
 }
 
 @Composable
-private fun ActionTile(w: WColors, spec: ActionSpec, ready: Boolean, modifier: GlanceModifier) {
-    // Signed-out tiles are intentionally dimmed (faint icon + quieter ground) but still tappable -
-    // the tap routes to the callback, which surfaces "Open app to sign in".
-    val tileBg = if (ready) w.tile else w.tileDim
-    val iconTint = if (ready) spec.tint else w.faint
-    val labelColor = if (ready) w.label else w.faint
+private fun ShortcutSeparator(colors: WidgetColors) {
+    Box(GlanceModifier.width(4.dp).height(24.dp), contentAlignment = Alignment.Center) {
+        Box(GlanceModifier.width(1.dp).height(24.dp).background(colors.line)) {}
+    }
+}
 
-    Column(
-        // Width comes from the defaultWeight() passed in by the row (equal tile widths); only fill
-        // HEIGHT here. Using fillMaxSize()/fillMaxWidth() would force MATCH_PARENT width and cancel the
-        // weight, so every row collapsed to just its first tile.
-        modifier
-            .fillMaxHeight()
-            .cornerRadius(w.tileRadius.dp)
-            .background(tileBg)
-            .clickable(
-                actionRunCallback<CommandActionCallback>(
-                    actionParametersOf(CmdKey to spec.cmd.name, LabelKey to spec.label),
-                ),
-            )
-            .padding(horizontal = 3.dp, vertical = 3.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // No badge circle: the tinted icon directly. The badge was eating the tile height so the label
-        // clipped in a short cell; icon + label fits a ~40dp row.
+@Composable
+private fun ShortcutButton(shortcut: QuickControl, colors: WidgetColors, selection: WidgetSelection, modifier: GlanceModifier) {
+    val context = LocalContext.current
+    val action = when {
+        shortcut.opensSheet -> actionStartActivity(
+            Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(MainActivity.EXTRA_SHORTCUT_SELECTION, selection.key)
+                .putExtra(MainActivity.EXTRA_SHORTCUT_NAME, shortcut.id.name),
+        )
+        shortcut.id == VehicleShortcut.FRIDGE && shortcut.active != null ->
+            actionRunCallback<CommandActionCallback>(actionParametersOf(
+                FridgePowerKey to !shortcut.active, VehicleKey to selection.key, LabelKey to shortcut.actionLabel,
+            ))
+        shortcut.id == VehicleShortcut.FIND -> actionStartActivity(
+            Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(MainActivity.EXTRA_FIND_CAR_SELECTION, selection.key),
+        )
+        shortcut.command != null -> actionRunCallback<CommandActionCallback>(actionParametersOf(
+            CommandKey to shortcut.command.name, VehicleKey to selection.key, LabelKey to shortcut.actionLabel,
+        ))
+        else -> refreshAction(selection)
+    }
+    val description = if (shortcut.state == shortcut.actionLabel) {
+        shortcut.actionLabel
+    } else {
+        context.getString(R.string.widget_shortcut_description, shortcut.state, shortcut.actionLabel)
+    }
+    Box(modifier.height(48.dp).clickable(action), contentAlignment = Alignment.Center) {
         Image(
-            provider = ImageProvider(spec.iconRes),
-            contentDescription = spec.label,
-            modifier = GlanceModifier.size(22.dp),
-            colorFilter = ColorFilter.tint(iconTint),
-        )
-        Spacer(GlanceModifier.height(2.dp))
-        Text(
-            spec.label,
-            maxLines = 1,
-            style = TextStyle(
-                color = labelColor,
-                fontWeight = FontWeight.Medium,
-                fontSize = 10.sp,
-                textAlign = TextAlign.Center,
-            ),
+            ImageProvider(shortcut.icon), description,
+            modifier = GlanceModifier.size(22.dp), colorFilter = ColorFilter.tint(when (shortcut.tone) {
+                ControlTone.ACTIVE -> colors.accent
+                ControlTone.GOOD -> colors.good
+                ControlTone.WARNING -> colors.warning
+                ControlTone.IDLE -> colors.muted
+            }),
         )
     }
 }
 
-/**
- * Runs a single [Command] from a widget tap. [ActionCallback.onAction] is a suspend function, so we
- * call the suspending command dispatcher directly; Glance keeps the broadcast alive for us. The whole
- * thing is time-boxed so a stuck network can't hold the receiver open past its budget.
- */
+private fun refreshAction(selection: WidgetSelection): Action =
+    actionRunCallback<WidgetRefreshCallback>(actionParametersOf(VehicleKey to selection.key))
+
+class WidgetRefreshCallback : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        val deps = (context.applicationContext as? DepsHolder)?.deps ?: return
+        val selection = WidgetSelection.from(deps.config.current()) ?: return
+        if (selection.key != parameters[VehicleKey]) return
+        updateFeedback(context, glanceId, selection, context.getString(R.string.widget_refreshing))
+        val read = WidgetVehicle.refresh(context, deps)
+        updateFeedback(
+            context, glanceId, selection,
+            if (read) "" else context.getString(R.string.widget_refresh_failed),
+            lifetimeMs = ERROR_FEEDBACK_MAX_AGE_MS,
+        )
+    }
+}
+
 class CommandActionCallback : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        val cmd = parameters[CmdKey]?.let { runCatching { Command.valueOf(it) }.getOrNull() } ?: return
-        val label = parameters[LabelKey] ?: cmd.title
-
-        val deps = (context.applicationContext as? DepsHolder)?.deps
-        if (deps == null) {
-            setStatusAndRender(context, glanceId, context.getString(R.string.widget_status_error))
+        val deps = (context.applicationContext as? DepsHolder)?.deps ?: return
+        val selection = WidgetSelection.from(deps.config.current())
+        // RemoteViews can outlive a login or vehicle change. Only act on the car shown by the old view.
+        if (selection == null || selection.key != parameters[VehicleKey]) {
+            QuickActionWidget.refreshAll(context)
             return
         }
-        // Not signed in / no car selected: don't attempt (and don't crash) - tell the user to open the app.
-        val cfg = deps.config.current()
-        if (cfg.accessToken.isBlank() || cfg.vin.isBlank()) {
-            setStatusAndRender(context, glanceId, context.getString(R.string.widget_status_sign_in))
+        if (parameters[CommandKey] == Command.FLASH_HORN.name) {
+            QuickActionWidget().update(context, glanceId)
             return
         }
-
-        setStatusAndRender(context, glanceId, context.getString(R.string.vehicle_cmd_progress, label))
-        val result = runCatching {
-            withTimeout(WIDGET_CMD_TIMEOUT_MS) { deps.vehicleControl.send(cmd) }
-        }.getOrElse { CallResult.Err(it.message ?: it.javaClass.simpleName) }
-        Logx.d("widget", "${cmd.name} -> $result")
-
-        val text = when (result) {
-            is CallResult.Ok -> context.getString(R.string.vehicle_cmd_ok, label)
-            is CallResult.Err ->
-                // 088028 = car offline / cloud command queue full (CODE_QUEUE_FULL): say so plainly
-                // instead of a raw code - the user just needs BLE range or to wake the car.
-                if ("088028" in result.message.orEmpty()) context.getString(R.string.widget_status_offline)
-                else context.getString(R.string.vehicle_cmd_fail, label, result.message)
+        val cmd = allowedCommands.firstOrNull { it.name == parameters[CommandKey] }
+        if (cmd == Command.UNLOCK && (deps.config.current().slideToUnlock || WidgetVehicle.report(context, selection)?.locked != true)) {
+            QuickActionWidget.refreshAll(context)
+            return
         }
-        setStatusAndRender(context, glanceId, text) { prefs ->
-            // On a SUCCESSFUL toggle command, remember the new state so the tile flips right away.
-            if (result is CallResult.Ok) when (cmd) {
-                Command.LOCK -> prefs[LockedKey] = true
-                Command.UNLOCK -> prefs[LockedKey] = false
-                Command.SENTINEL_ON -> prefs[SentryKey] = true
-                Command.SENTINEL_OFF -> prefs[SentryKey] = false
-                else -> {}
+        val fridgeOn = parameters[FridgePowerKey]
+        if (cmd == null && fridgeOn == null) return
+        if (!sending.tryLock()) return
+        val timeout = if (fridgeOn != null) 24_000L else COMMAND_TIMEOUT_MS
+        try {
+            val label = parameters[LabelKey] ?: cmd?.title ?: context.getString(R.string.vehicle_fridge)
+            updateFeedback(
+                context, glanceId, selection, context.getString(R.string.vehicle_cmd_progress, label),
+                lifetimeMs = timeout,
+            )
+            val deadline = SystemClock.elapsedRealtime() + timeout
+            val result = withTimeoutOrNull(timeout) {
+                if (cmd != null) runShortcutCommand(context, deps, selection, cmd)
+                else setShortcutFridge(context, deps, selection, requireNotNull(fridgeOn))
+            } ?: CallResult.Ok(R.string.result_unconfirmed)
+            if (WidgetSelection.from(deps.config.current()) != selection) return
+            val message = when (result) {
+                is CallResult.Ok -> context.getString(result.value)
+                is CallResult.Err -> result.message
             }
+            updateFeedback(
+                context, glanceId, selection, message,
+                lifetimeMs = if (result is CallResult.Err) ERROR_FEEDBACK_MAX_AGE_MS else FEEDBACK_MAX_AGE_MS,
+            )
+            if (result is CallResult.Ok) {
+                if (result.value == R.string.result_unconfirmed || cmd == Command.SENTINEL_ON || cmd == Command.SENTINEL_OFF) {
+                    WidgetVehicle.enqueue(context, delayMs = 4_000)
+                }
+                WidgetVehicle.refresh(context, deps, timeout = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+                QuickActionWidget.refreshAll(context)
+            }
+        } finally {
+            sending.unlock()
         }
-    }
-
-    private suspend fun setStatusAndRender(
-        context: Context,
-        glanceId: GlanceId,
-        text: String,
-        mutate: (MutablePreferences) -> Unit = {},
-    ) {
-        updateAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId) { prefs ->
-            prefs.toMutablePreferences().apply { this[StatusKey] = text; mutate(this) }
-        }
-        QuickActionWidget().update(context, glanceId)
     }
 
     private companion object {
-        // Kept under the broadcast/goAsync budget; the BLE path is ~1.5 s and a cloud command a few s.
-        private const val WIDGET_CMD_TIMEOUT_MS = 9_000L
+        private const val COMMAND_TIMEOUT_MS = 21_000L
+        private val sending = Mutex()
+        private val allowedCommands = listOf(
+            Command.LOCK, Command.UNLOCK, Command.AC_ON, Command.AC_OFF,
+            Command.CHARGE_LID_OPEN, Command.CHARGE_LID_CLOSE, Command.SENTINEL_ON, Command.SENTINEL_OFF,
+        )
     }
 }
 
-/** Receiver that binds the Glance widget to the AppWidget framework (declared in the manifest). */
+@Composable
+private fun widgetFeedback(prefs: Preferences, selection: WidgetSelection?): String? {
+    if (selection == null || prefs[FeedbackVehicleKey] != selection.key) return null
+    val message = prefs[FeedbackKey]?.takeIf { it.isNotBlank() } ?: return null
+    val sentAt = prefs[FeedbackTimeKey] ?: return null
+    val lifetime = prefs[FeedbackLifetimeKey] ?: FEEDBACK_MAX_AGE_MS
+    return key(sentAt, lifetime, message) {
+        // An already-rendered RemoteView only changes when Glance sends a new one.
+        val remaining = (lifetime - (System.currentTimeMillis() - sentAt)).coerceIn(0, lifetime)
+        val visible by produceState(remaining > 0) {
+            if (remaining > 0) delay(remaining)
+            value = false
+        }
+        message.takeIf { visible }
+    }
+}
+
+private suspend fun updateFeedback(
+    context: Context,
+    id: GlanceId,
+    selection: WidgetSelection,
+    message: String,
+    lifetimeMs: Long = FEEDBACK_MAX_AGE_MS,
+) {
+    updateAppWidgetState(context, id) { prefs ->
+        prefs[FeedbackKey] = message
+        prefs[FeedbackVehicleKey] = selection.key
+        prefs[FeedbackTimeKey] = System.currentTimeMillis()
+        prefs[FeedbackLifetimeKey] = lifetimeMs
+    }
+    QuickActionWidget().update(context, id)
+}
+
 class QuickActionWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = QuickActionWidget()
+
+    override fun onUpdate(context: Context, manager: AppWidgetManager, appWidgetIds: IntArray) {
+        super.onUpdate(context, manager, appWidgetIds)
+        WidgetVehicle.enqueue(context)
+    }
 }

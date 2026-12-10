@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">OpenZeekr</string>
+    <string name="app_name">ZeekrMate</string>
     <string name="send_to_car_label">Siųsti į Zeekr</string>
 
     <!-- AppRoot / navigation scaffold -->
@@ -48,7 +48,7 @@
     <string name="nav_support">Paremti ❤️</string>
     <string name="nav_maybe_later">Galbūt vėliau</string>
     <string name="nav_update_available_title">Yra naujinys</string>
-    <string name="nav_update_available_body">Yra OpenZeekr %1$s. Turite %2$s.</string>
+    <string name="nav_update_available_body">Yra ZeekrMate %1$s. Turite %2$s.</string>
     <string name="nav_download">Atsisiųsti</string>
     <string name="nav_later">Vėliau</string>
 
@@ -143,10 +143,10 @@
     <string name="settings_ble_logging">BLE žurnalai</string>
     <string name="settings_ble_logging_desc">Žurnaluoja skaitmeninio rakto / artumo BLE srautą (rakto medžiagą).</string>
     <string name="settings_hero_lab">Hero lab (grafikos testas)</string>
-    <string name="settings_pinging_vehicle">Pinguojamas automobilis…</string>
-    <string name="settings_ping_ok">Ping OK - automobilis atsakė (komandų ryšys gyvas).</string>
-    <string name="settings_ping_no_reply">Ping: nėra atsakymo - neprisijungta arba ryšys įstrigęs (prisijunkite Rakto skirtuke ir bandykite dar kartą).</string>
-    <string name="settings_ping_vehicle_btn">Pinguoti automobilį (derin.)</string>
+    <string name="settings_listening_for_vehicle">Laukiama automobilio pranešimo…</string>
+    <string name="settings_vehicle_activity_received">Skaitmeninio rakto ryšys patvirtintas.</string>
+    <string name="settings_vehicle_activity_unconfirmed">Naujo automobilio pranešimo nėra. Rakto ryšys nepatvirtintas.</string>
+    <string name="settings_check_key_connection">Tikrinti rakto ryšį</string>
     <string name="settings_fetching_ccc">Gaunamas CCC siejimo kodas…</string>
     <string name="settings_ccc_result">CCC siejimo kodas: %1$s\n(BT,NFC piniginės URL nukopijuotas - atidarykite iPhone)\n\nBT,NFC: %2$s\n\nUWB zondas: %3$s</string>
     <string name="settings_ccc_failed">CCC siejimo kodas nepavyko: %1$s</string>
@@ -271,8 +271,10 @@
     <string name="vehicle_pos_front_r">Priekinė d.</string>
     <string name="vehicle_pos_rear_l">Galinė k.</string>
     <string name="vehicle_pos_rear_r">Galinė d.</string>
-    <string name="vehicle_pos_driver">Vairuotojas</string>
-    <string name="vehicle_pos_passenger">Keleivis</string>
+    <string name="sched_seat_rear_left">Antroji eilė kairėje</string>
+    <string name="sched_seat_rear_right">Antroji eilė dešinėje</string>
+    <string name="vehicle_pos_driver">Vairuotojo sėdynė</string>
+    <string name="vehicle_pos_passenger">Keleivio sėdynė</string>
     <string name="vehicle_section_connectivity">Ryšio duomenys</string>
     <string name="vehicle_gb">%1$s GB</string>
     <string name="vehicle_stat_used">Panaudota</string>
@@ -333,7 +335,7 @@
     <string name="vehicle_fridge_holding">Palaiko tikslą</string>
     <string name="vehicle_fridge_running">Veikia</string>
     <string name="vehicle_fridge_off">Išjungta</string>
-    <string name="vehicle_fridge_set_temp">Nustatykite temperatūrą (nuo −6 iki 50 °C)</string>
+    <string name="vehicle_fridge_set_temp">Nustatykite temperatūrą (nuo %1$d iki %2$d °C)</string>
     <string name="vehicle_const_temp">Pastovi temp.</string>
     <string name="vehicle_defrost">Atitirpinimas</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->
@@ -347,7 +349,7 @@
     <string name="onb_step_num_2">2</string>
     <string name="onb_step_num_3">3</string>
     <string name="onb_welcome_title">Sveiki</string>
-    <string name="onb_welcome_body">Tai nustato OpenZeekr jūsų pačių Zeekr automobiliui trimis greitais žingsniais:</string>
+    <string name="onb_welcome_body">Tai nustato ZeekrMate jūsų pačių Zeekr automobiliui trimis greitais žingsniais:</string>
     <string name="onb_bullet_login_title">Prisijungti</string>
     <string name="onb_bullet_login_body">Prisijunkite su savo Zeekr paskyra, kad pasiektumėte debesį ir savo automobilį.</string>
     <string name="onb_bullet_key_title">Skaitmeninis raktas (neprivaloma)</string>
@@ -419,7 +421,7 @@
     <string name="setup_connecting_try_again">Jungiamasi prie automobilio - pabandykite Kalibruoti dar kartą, kai bus prisijungta</string>
     <string name="setup_reset">Atstatyti</string>
     <string name="setup_calib_cleared">Kalibravimas išvalytas - atrakinimas priėjus išjungtas</string>
-    <string name="setup_calib_needed">Atrakinimui priėjus reikalingas vienkartinis kalibravimo pasivaikščiojimas prie jūsų automobilio (~2 min). Iki tol jis lieka išjungtas.</string>
+    <string name="setup_calibration_recommended">Rekomenduojame kalibruoti prie automobilio, kad priartėjus jis būtų patikimiau atrakinamas, o nutolus – užrakinamas.</string>
     <string name="setup_calibrate_btn">Kalibruoti prie jūsų automobilio</string>
     <string name="setup_toggle_approach_title">Automatinis atrakinimas priėjus</string>
     <string name="setup_toggle_approach_sub">Atrakina, kai prieinate prie automobilio</string>
@@ -497,8 +499,8 @@
 
     <!-- ===== LogShare (logshare_) ===== -->
     <string name="logshare_failed_nothing">Bendrinti nepavyko - nieko nebendrinta.</string>
-    <string name="logshare_email_subject">OpenZeekr užšifruotas žurnalas %1$s</string>
-    <string name="logshare_email_body">Pridėtas OpenZeekr užšifruotas derinimo žurnalas (perskaityti gali tik kūrėjai).</string>
+    <string name="logshare_email_subject">ZeekrMate užšifruotas žurnalas %1$s</string>
+    <string name="logshare_email_body">Pridėtas ZeekrMate užšifruotas derinimo žurnalas (perskaityti gali tik kūrėjai).</string>
     <string name="logshare_chooser_title">Siųsti užšifruotą žurnalą</string>
     <string name="logshare_ready">Užšifruotas žurnalas paruoštas siųsti - pasirinkite savo el. pašto programėlę.</string>
     <string name="logshare_failed_reason">Bendrinti nepavyko: %1$s</string>
@@ -547,7 +549,7 @@
     <string name="sentry_level_unknown">"?"</string>
     <string name="sentry_download_clip">"  Atsisiųsti klipą"</string>
     <string name="sentry_upload_download">"  Įkelti + atsisiųsti"</string>
-    <string name="sentry_clip_description">OpenZeekr Sentry klipas</string>
+    <string name="sentry_clip_description">ZeekrMate Sentry klipas</string>
     <string name="sentry_no_events">Diapazone nėra Sentry įvykių</string>
     <string name="sentry_load_to_begin">Įkelkite Sentry įvykius, kad pradėtumėte</string>
     <string name="sentry_footage_note">Debesies įrašai per sentinel-monitoring-service. Tiesioginei peržiūrai reikia RTC teikėjo SDK (dar neidentifikuota).</string>
@@ -767,7 +769,6 @@
     <string name="sec_enter_pin">Įveskite PIN</string>
     <string name="sec_glovebox_label">Daiktadėžė</string>
     <string name="sec_visitor_label">Svečio režimas</string>
-    <string name="sec_send_to_car_note">Siuntimas į automobilį nėra mygtukas - OpenZeekr registruojasi kaip bendrinimo tikslas, todėl Maps numestas smeigtukas keliauja tiesiai į automobilio navigaciją.</string>
     <string name="sec_getting_location">Gaunama jūsų vieta…</string>
     <string name="sec_no_location_fix">Nepavyko nustatyti vietos - patikrinkite vietos leidimą ir ar vieta įjungta.</string>
     <string name="sec_location_perm_needed">Norint pridėti išimties zoną, reikalingas vietos leidimas.</string>
@@ -795,24 +796,18 @@
     <string name="sec_pin">PIN</string>
     <string name="sec_confirm">Patvirtinti</string>
     <!-- i18n: recovered English values (appended) -->
-    <string name="parking_blind_probe">Aklasis zondas (derin.) - stebėkite logcat</string>
-    <string name="parking_blind_probe_hint">Vieną kartą paleidžia visus parkavimo/judėjimo opkodus, ignoruodamas automobilio vartus. Paleiskite tik esant laisvai erdvei aplink automobilį - jei automobilis priima autonominę komandą, jis gali pajudėti.</string>
     <string name="herolab_cd_back">Atgal</string>
     <string name="herolab_title">Hero Lab</string>
     <string name="herolab_mode_still">Stovi</string>
     <string name="herolab_mode_charging">Įkraunama</string>
     <string name="herolab_mode_driving">Važiuoja</string>
     <!-- i18n: recovered English values (appended) -->
-    <string name="setup_probing">Zonduojama…</string>
-    <string name="setup_probe_rpa">Zonduoti RPA pradžią (0x0A)</string>
-    <string name="setup_probe_error">klaida: %1$s</string>
-    <string name="setup_car_reply">Automobilio atsakymas: %1$s</string>
 
     <!-- Android Auto tab (AndroidAutoScreen) -->
     <string name="aa_heading">Android Auto patobulinimas</string>
     <string name="aa_enable_feature">Įjungti Android Auto patobulinimą</string>
     <string name="aa_enable_feature_desc">Automobilyje įjungia elektromobilių maršrutus ir Waze policijos įspėjimus. Pagal numatytuosius nustatymus išjungta.</string>
-    <string name="aa_cert_error_desc">OpenZeekr nepavyko nuskaityti reikiamo sertifikato iš Android Auto. Įsitikinkite, kad Android Auto įdiegta ir atnaujinta, tada išskleiskite iš naujo.</string>
+    <string name="aa_cert_error_desc">ZeekrMate nepavyko nuskaityti reikiamo sertifikato iš Android Auto. Įsitikinkite, kad Android Auto įdiegta ir atnaujinta, tada išskleiskite iš naujo.</string>
     <string name="aa_what_header">Ką tai daro</string>
     <string name="aa_what_ev_routing">Prideda elektromobilių maršrutus į Google Maps.</string>
     <string name="aa_what_police_alerts">Rodo Waze policijos įspėjimus prietaisų skydelyje ir pakeičia antrinį žemėlapį.</string>
@@ -821,7 +816,7 @@
     <string name="aa_setup_devmode_help">Kaip įjungti kūrėjo nustatymus (Google vadovas)</string>
     <string name="aa_setup_step2">Android Auto kūrėjo nustatymuose išjunkite Wireless Android Auto.</string>
     <string name="aa_setup_step3">Android Auto nustatymų trijų taškų meniu pasirinkite ir paleiskite Head unit server - jis turi likti veikti.</string>
-    <string name="aa_setup_step4">Pirmą kartą jungiantis laikykite telefoną pažadintą ir atrakintą - Android parodo sistemos dialogo langą, prašantį leisti OpenZeekr prisijungti prie automobilio Wi-Fi, ir turite jį patvirtinti (jo negalima patvirtinti, kai ekranas užrakintas).</string>
+    <string name="aa_setup_step4">Pirmą kartą jungiantis laikykite telefoną pažadintą ir atrakintą - Android parodo sistemos dialogo langą, prašantį leisti ZeekrMate prisijungti prie automobilio Wi-Fi, ir turite jį patvirtinti (jo negalima patvirtinti, kai ekranas užrakintas).</string>
     <string name="aa_subtitle">Belaidžio Android Auto manipuliatorius: paleidžia automobilį per Bluetooth, sujungia projekciją, įterpia elektromobilio energijos modelį ir gali piešti Waze policiją prietaisų skydelyje.</string>
     <string name="aa_android_version_notice">Šiame įrenginyje veikia Android %1$s. Belaidžio Android Auto sujungimui reikia Android 13 ar naujesnės versijos; toliau esantys nustatymai vis tiek išsaugomi, bet paslaugos čia paleisti negalima.</string>
     <string name="aa_status_header">Būsena</string>
@@ -918,7 +913,7 @@
     <string name="journey_duration_hm">%1$d h %2$d min</string>
     <string name="journey_duration_m">%1$d min</string>
     <string name="settings_clip_ccc">CCC siejimas</string>
-    <string name="settings_clip_config">OpenZeekr konfigūracija</string>
+    <string name="settings_clip_config">ZeekrMate konfigūracija</string>
     <string name="nav_scroll_left_cd">Slinkti skirtukus kairėn</string>
     <string name="nav_scroll_right_cd">Slinkti skirtukus dešinėn</string>
 </resources>

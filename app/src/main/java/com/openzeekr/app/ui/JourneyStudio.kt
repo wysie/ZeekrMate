@@ -210,7 +210,7 @@ private fun StatGrid(stats: List<Pair<String, String>>, modifier: Modifier = Mod
 private fun JourneyMessage(icon: ImageVector, title: String, text: String, tint: Color?, onReload: () -> Unit) {
     StudioCard(padding = PaddingValues(horizontal = 16.dp, vertical = 24.dp), spacing = 16.dp) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            StudioIconDot(icon, tint = tint, onTint = Brand.onCrit, size = 52.dp)
+            StudioIconDot(icon, tint = tint, size = 52.dp)
             Text(title, fontFamily = Brand.display, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Brand.text, textAlign = TextAlign.Center)
             Text(text, fontSize = 13.sp, color = Brand.muted, textAlign = TextAlign.Center)
         }

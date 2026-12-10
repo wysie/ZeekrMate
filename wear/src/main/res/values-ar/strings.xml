@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="wear_getting_key">جارٍ جلب المفتاح من الهاتف…</string>
-    <string name="wear_open_on_phone">افتح OpenZeekr على هاتفك</string>
+    <string name="wear_open_on_phone">افتح ZeekrMate على هاتفك</string>
     <string name="wear_retry">إعادة المحاولة</string>
     <string name="wear_key_phone_not_connected">الهاتف غير متصل. افتح تطبيق الساعة على الهاتف</string>
     <string name="wear_key_asking">جارٍ طلب المفتاح من الهاتف…</string>

@@ -18,20 +18,26 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.openzeekr.app.Deps
 import com.openzeekr.app.DepsHolder
+import com.openzeekr.app.wear.WearLinkArbiter
 import com.openzeekr.app.util.CarNotifier
 import com.openzeekr.app.util.Logx
 import com.openzeekr.core.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Foreground service that keeps the digital key live once the phone is provisioned:
@@ -92,7 +98,9 @@ class ProximityService : Service() {
                 // engageFromPresence (not connect): the offloaded match is authoritative, so it can
                 // PREEMPT a stuck screen-off active scan and connect straight to the cached device -
                 // otherwise connect() bails with "already SCANNING" and this match is dropped.
-                runCatching { deps.ble.engageFromPresence(mac) } // wakelock follows state via manageWakeLock
+                if (deps.config.current().canConnectFromPresence(WearLinkArbiter.linkSuspended.value)) {
+                    runCatching { deps.ble.engageFromPresence(mac) }
+                }
             }
             ACTION_ABSENT -> {
                 // MATCH_LOST (BleScanReceiver already cleared DkBleManager.carInRange) or a dropped
@@ -183,23 +191,17 @@ class ProximityService : Service() {
      * manual lock/unlock connects on demand. The [ProximityController] only reads RSSI off this live
      * session; it never connects or disconnects, so the two can't fight over the GATT.
      */
-    /** True when at least one auto-proximity option is enabled and calibrated - the only consumer of the
-     *  background presence scan + keep-alive. When false we run nothing (0 battery) and manual control
-     *  connects on demand. Matches ProximityController.runApproach's start condition. */
-    private fun autoProximityWanted(deps: Deps): Boolean {
-        val c = deps.config.config.value
-        return c.proximityEnabled && c.isProximityCalibrated && (c.autoUnlockOnApproach || c.autoLockOnWalkAway)
-    }
+    private fun autoProximityWanted(deps: Deps): Boolean = deps.config.config.value.isAutoProximityEnabled
 
     private suspend fun keepConnected(deps: Deps) {
         while (scope.isActive) {
             // The watch is borrowing the car link (only one BLE peer allowed): stand down —
             // release our session and don't reconnect until it resumes us (or the fail-safe
             // deadline passes, in case the watch app died mid-handover).
-            if (com.openzeekr.app.wear.WearLinkArbiter.linkSuspended.value) {
-                if (com.openzeekr.app.wear.WearLinkArbiter.expired()) {
+            if (WearLinkArbiter.linkSuspended.value) {
+                if (WearLinkArbiter.expired()) {
                     Logx.d("svc", "keep-alive: watch link-borrow expired — reclaiming")
-                    com.openzeekr.app.wear.WearLinkArbiter.resume()
+                    WearLinkArbiter.resume()
                 } else {
                     when (deps.ble.state.value) {
                         DkBleManager.State.IDLE, DkBleManager.State.ERROR -> {}
@@ -215,7 +217,9 @@ class ProximityService : Service() {
             if (!autoProximityWanted(deps)) {
                 if (deps.ble.presenceArmed) runCatching { deps.ble.disarmPresenceScan() }
                 wantedPresenceMode = null
-                delay(RECONNECT_INTERVAL_MS)
+                combine(deps.config.config, WearLinkArbiter.linkSuspended) { cfg, watchHasLink ->
+                    cfg.isAutoProximityEnabled || watchHasLink
+                }.first { it }
                 continue
             }
             if (deps.ble.hasCredential && deps.ble.bluetoothAvailable) {
@@ -259,17 +263,11 @@ class ProximityService : Service() {
         }
     }
 
-    /** Start/stop the RSSI approach controller to follow the persisted setting. Approach-unlock is GATED
-     *  on a proximity calibration existing: without measured door/6 m anchors we don't run it at all (the
-     *  fixed presets were never reliable for a non-stock phone - see [SecretsConfig.isProximityCalibrated]). */
+    /** Start or stop the RSSI controller as the proximity settings change. */
     private suspend fun runApproach(deps: Deps) {
         deps.config.config.collect { cfg ->
             val running = deps.proximity.state.value.running
-            // Don't run the controller if both halves of the proximity feature are off (unlock-on-approach
-            // AND lock-on-walk-away) - it would spin and do nothing. The two sub-flags are read inside the
-            // controller; this just avoids starting it when neither is wanted.
-            val wanted = cfg.proximityEnabled && cfg.isProximityCalibrated &&
-                (cfg.autoUnlockOnApproach || cfg.autoLockOnWalkAway)
+            val wanted = cfg.isAutoProximityEnabled
             if (wanted && !running) runCatching { deps.proximity.start() }
             else if (!wanted && running) runCatching { deps.proximity.stop() }
         }
@@ -312,13 +310,18 @@ class ProximityService : Service() {
             endJob?.cancel(); endJob = null
         }
         combine(deps.motion.state, deps.config.config) { m, cfg ->
-            Triple(m, cfg.presenceOffloadEnabled, autoProximityWanted(deps))
+            Triple(m, cfg.presenceOffloadEnabled, cfg.isAutoProximityEnabled)
         }.distinctUntilChanged().collect { (m, offload, active) ->
             when {
                 // No auto option enabled -> stop the scan entirely (0 battery). `active` is in the distinct
                 // key so toggling a proximity option re-evaluates this promptly.
-                !active -> { stopWalk(); want(null) }
-                !offload -> { stopWalk(); want(null) }
+                !active || !offload -> {
+                    sigActiveJob?.cancel()
+                    sigActiveJob = null
+                    sigMotionActive.value = false
+                    stopWalk()
+                    want(null)
+                }
                 // SIGMOTION tier (no wake-up sensor): the presence scan is owned by [sigMotionBaseline] +
                 // [enterSigActive] (LOW_POWER baseline + wakelock-held ACTIVE windows), so this
                 // walk-state-driven path stands aside to avoid fighting it over the scan registration.
@@ -410,45 +413,32 @@ class ProximityService : Service() {
         if (sigActiveJob?.isActive == true) return
         sigActiveJob = scope.launch {
             sigMotionActive.value = true   // manageWakeLock holds the CPU for the whole window
-            var mode = if (lowLatency) DkBleManager.PresenceMode.WALKING else DkBleManager.PresenceMode.LONG_WALK
+            val mode = if (lowLatency) DkBleManager.PresenceMode.WALKING else DkBleManager.PresenceMode.LONG_WALK
             wantedPresenceMode = mode
             if (deps.ble.bluetoothAvailable) deps.ble.armPresenceScan(mode)
             Logx.d("svc", "sig-active ENTER ($reason) scan=$mode")
-            val start = System.currentTimeMillis()
-            var stillSince = 0L
+            val easeScan = if (lowLatency) launch {
+                delay(SIG_LOWLAT_MS)
+                wantedPresenceMode = DkBleManager.PresenceMode.LONG_WALK
+                if (deps.ble.bluetoothAvailable) deps.ble.armPresenceScan(DkBleManager.PresenceMode.LONG_WALK)
+                Logx.d("svc", "sig-active: scan BALANCED")
+            } else null
             try {
-                while (scope.isActive) {
-                    delay(SIG_ACTIVE_POLL_MS)
-                    val now = System.currentTimeMillis()
-                    if (now - start >= SIG_ACTIVE_MAX_MS) { Logx.d("svc", "sig-active: ${SIG_ACTIVE_MAX_MS / 60_000}-min cap - close"); break }
-                    // STILL for a dwell = you've stopped: close (sig-motion / BT will reopen on the next move).
-                    // A momentary still resets nothing until it has held for SIG_STILL_STOP_MS.
-                    if (deps.motion.state.value == MotionMonitor.Motion.STILL) {
-                        if (stillSince == 0L) stillSince = now
-                        else if (now - stillSince >= SIG_STILL_STOP_MS) { Logx.d("svc", "sig-active: still ${SIG_STILL_STOP_MS / 1000}s - close"); break }
-                    } else {
-                        stillSince = 0L
-                    }
-                    // Approach path: ease LOW_LATENCY -> BALANCED after the first window.
-                    if (mode == DkBleManager.PresenceMode.WALKING && now - start >= SIG_LOWLAT_MS) {
-                        mode = DkBleManager.PresenceMode.LONG_WALK
-                        wantedPresenceMode = mode
-                        if (deps.ble.bluetoothAvailable) deps.ble.armPresenceScan(mode)
-                        Logx.d("svc", "sig-active: ${SIG_LOWLAT_MS / 60_000} min - scan BALANCED")
-                    }
+                val still = withTimeoutOrNull(SIG_ACTIVE_MAX_MS) {
+                    deps.motion.state.awaitSustainedStillness(SIG_STILL_STOP_MS)
                 }
+                Logx.d("svc", "sig-active: closing on " + if (still == null) "time limit" else "sustained stillness")
             } finally {
-                sigMotionActive.value = false
-                // Drop back to the LOW_POWER baseline - unless the user disabled all auto options meanwhile,
-                // in which case keepConnected disarms the scan entirely (0 battery).
-                if (autoProximityWanted(deps) && deps.ble.bluetoothAvailable) {
-                    wantedPresenceMode = DkBleManager.PresenceMode.BACKGROUND
-                    deps.ble.armPresenceScan(DkBleManager.PresenceMode.BACKGROUND)
-                } else {
-                    wantedPresenceMode = null
+                easeScan?.cancel()
+                if (sigActiveJob === coroutineContext[Job]) {
+                    sigMotionActive.value = false
+                    if (isActive && autoProximityWanted(deps) && deps.config.config.value.presenceOffloadEnabled) {
+                        wantedPresenceMode = DkBleManager.PresenceMode.BACKGROUND
+                        if (deps.ble.bluetoothAvailable) deps.ble.armPresenceScan(DkBleManager.PresenceMode.BACKGROUND)
+                    }
+                    sigActiveJob = null
                 }
                 Logx.d("svc", "sig-active EXIT ($reason)")
-                sigActiveJob = null
             }
         }
     }
@@ -495,9 +485,9 @@ class ProximityService : Service() {
         while (scope.isActive) {
             runCatching {
                 if (deps.config.config.value.overseasReady) {
-                    val res = deps.inbox.messages()
+                    val res = deps.inbox.messagePage(polling = true)
                     if (res is com.openzeekr.app.remote.CallResult.Ok) {
-                        val msgs = res.value.filter { it.timeMs != null }
+                        val msgs = res.value.messages.filter { it.timeMs != null }
                         val newest = msgs.maxOfOrNull { it.timeMs ?: 0L } ?: 0L
                         if (!seeded) {
                             seeded = true
@@ -522,7 +512,7 @@ class ProximityService : Service() {
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(getString(R.string.proximity_notif_title))
             .setContentText(getString(R.string.proximity_notif_text))
-            .setSmallIcon(R.drawable.ic_logo)
+            .setSmallIcon(R.drawable.ic_zeekrmate_notification)
             .setOngoing(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
@@ -573,8 +563,6 @@ class ProximityService : Service() {
         private const val SIG_ACTIVE_MAX_MS = 30 * 60_000L
         /** Continuous STILL this long inside an ACTIVE window closes it. */
         private const val SIG_STILL_STOP_MS = 30_000L
-        /** ACTIVE-window housekeeping tick (CPU is held, so this fires on time). */
-        private const val SIG_ACTIVE_POLL_MS = 2_000L
 
         fun start(context: Context) {
             val i = Intent(context, ProximityService::class.java)
@@ -603,3 +591,7 @@ class ProximityService : Service() {
         }
     }
 }
+
+@OptIn(FlowPreview::class)
+internal suspend fun Flow<MotionMonitor.Motion>.awaitSustainedStillness(dwellMs: Long) =
+    debounce(dwellMs).first { it == MotionMonitor.Motion.STILL }

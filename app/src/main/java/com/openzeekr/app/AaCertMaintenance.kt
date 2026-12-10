@@ -15,13 +15,7 @@ import kotlinx.coroutines.launch
  * refreshes itself before it expires. Only a hard, unusable failure surfaces (CertProvider sets
  * AppStatus.CertSource.EXTRACTION_FAILED and the screen shows a card for that one state).
  *
- * Both maintenance steps are reused as-is from :aa (we do NOT reinvent them):
- *   - CertProvider.getKeyStore: loads/extracts the cached cert (sets REAL_EXTRACTED or
- *     EXTRACTION_FAILED on AppStatus).
- *   - CertProvider.refreshFromLatestApkIfDue: silently downloads the latest gearhead APK and
- *     re-extracts a fresher cert when the cached one nears expiry. Already throttled (1/day) and
- *     only downloads within 30 days of expiry, so this is cheap to call on every app start.
- *
+ * Uses the installed Android Auto package.
  * Runs only when the Android Auto Enhancement feature is enabled (AA_SETTINGS/aa_enabled) and on
  * Android 13+ (the AA feature is gated to TIRAMISU app-wide). Always off the main thread.
  */
@@ -71,8 +65,6 @@ object AaCertMaintenance {
             // getKeyStore throws CertUnavailableException when the cert is unusable; it has already
             // recorded EXTRACTION_FAILED on AppStatus, which is what the screen reacts to.
             runCatching { CertProvider.getKeyStore(appCtx) }
-            // Best-effort fresher cert from the latest APK; any failure leaves the cache untouched.
-            runCatching { CertProvider.refreshFromLatestApkIfDue(appCtx) }
         }
     }
 }

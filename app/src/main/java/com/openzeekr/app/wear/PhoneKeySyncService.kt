@@ -4,6 +4,9 @@ import android.util.Log
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
+import com.openzeekr.app.R
+import com.openzeekr.app.widget.WidgetSelection
+import com.openzeekr.app.ui.runVehicleAction
 import com.openzeekr.app.DepsHolder
 import com.openzeekr.app.ble.DkBleManager
 import com.openzeekr.app.ble.DkIdentity
@@ -81,14 +84,23 @@ class PhoneKeySyncService : WearableListenerService() {
             WearControl.CHARGE_PORT_CLOSE -> Command.CHARGE_LID_CLOSE to emptyList<ServiceParameter>()
             WearControl.FLASH_HORN -> Command.FLASH_HORN to emptyList<ServiceParameter>()
         }
+        val selection = WidgetSelection.from(deps.config.current())
+        if (selection == null) {
+            send(nodeId, WearKeyProtocol.PATH_CONTROL_ACK, "${control.name}|err|${getString(R.string.result_vehicle_changed)}".toByteArray())
+            return
+        }
         deps.appScope.launch {
-            val err = when (val r = deps.vehicleControl.send(cmd, extra)) {
-                is CallResult.Ok -> null
-                is CallResult.Err -> r.message ?: "failed"
+            val result = runVehicleAction(applicationContext, deps, selection, cmd, extra)
+            val ack = when (result) {
+                is CallResult.Err -> "${control.name}|err|${result.message}"
+                is CallResult.Ok -> {
+                    val text = getString(result.value)
+                    val confirmed = result.value != R.string.result_unconfirmed &&
+                        result.value != R.string.result_no_status
+                    "${control.name}|${if (confirmed) "ok" else "pending"}|$text"
+                }
             }
-            val ack = if (err == null) "${control.name}|ok" else "${control.name}|err|$err"
             send(nodeId, WearKeyProtocol.PATH_CONTROL_ACK, ack.toByteArray())
-            deps.vehicleState.refreshAfterCommand() // nudge the car's status Ts forward
             delay(1_500)
             sendSnapshot(nodeId)
         }
@@ -115,27 +127,29 @@ class PhoneKeySyncService : WearableListenerService() {
     }
 
     private fun buildSnapshot(deps: com.openzeekr.app.Deps): WearVehicleSnapshot {
-        val bean = deps.vehicleState.state.value
-        val ev = bean?.additionalVehicleStatus?.electricVehicleStatus
         val cfg = deps.config.current()
+        val snapshot = deps.vehicleState.snapshot.value?.takeIf { it.vin == cfg.vin }
+        val bean = snapshot?.status
+        val ev = bean?.additionalVehicleStatus?.electricVehicleStatus
         // Match the phone VehicleScreen exactly: SOC is stateOfCharge (chargeLevel is blank on this
         // car); range is EV-only distance, falling back to the basic range.
         val socStr = ev?.stateOfCharge?.takeIf { it.isNotBlank() } ?: ev?.chargeLevel
         val rangeStr = ev?.distanceToEmptyOnBatteryOnly?.takeIf { it.isNotBlank() && it != "0" }
             ?: bean?.basicVehicleStatus?.distanceToEmpty
         return WearVehicleSnapshot(
-            cloudOnline = bean != null && deps.vehicleState.lastError == null,
-            locked = bean?.additionalVehicleStatus?.drivingSafetyStatus?.centralLockingStatus?.let { it == "1" },
+            cloudOnline = bean != null && snapshot.error == null,
+            locked = snapshot?.locked,
             soc = socStr?.toFloatOrNull()?.toInt(),
             rangeKm = rangeStr?.toDoubleOrNull()?.toInt(),
             charging = ev?.chargingActive ?: false,
             pluggedIn = ev?.pluggedIn ?: false,
-            portOpen = ev?.portOpen ?: false,
+            portOpen = ev?.portOpen == true,
+            portStateKnown = ev?.portOpen != null,
             chargeKw = ev?.chargePowerW?.let { it / 1000.0 },
             acOn = bean?.additionalVehicleStatus?.climateStatus?.acOn ?: false,
             insideTempC = bean?.additionalVehicleStatus?.climateStatus?.interiorTemp?.toDoubleOrNull(),
-            updatedAt = System.currentTimeMillis(),
-            chargeLimit = cfg.chargeLimitPct,
+            updatedAt = bean?.updateTime?.takeIf { it > 0 } ?: snapshot?.checkedAt ?: 0L,
+            chargeLimit = deps.vehicleState.chargeLimit.value?.takeIf { it.vin == cfg.vin }?.tenths?.div(10),
             minutesToFull = ev?.timeToFullyCharged?.takeIf { it > 0 && ev.chargingActive },
             distanceUnit = cfg.distanceUnit,
             carName = cfg.carNickname.takeIf { it.isNotBlank() },

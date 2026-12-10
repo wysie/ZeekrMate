@@ -83,7 +83,7 @@ internal fun StudioCarShare(s: StudioCarShareState, a: StudioCarShareActions, mo
             }
             s.error != null && s.shares.isEmpty() -> PagesEmptyCard(
                 Icons.Filled.Group, stringResource(R.string.carshare_load_failed_title),
-                s.error.ifBlank { stringResource(R.string.carshare_unknown_error) }, tone = Brand.crit, onTone = Brand.onCrit,
+                s.error.ifBlank { stringResource(R.string.carshare_unknown_error) }, tone = Brand.crit,
                 action = stringResource(R.string.carshare_reload), onAction = a.onReload,
             )
             s.shares.isEmpty() -> PagesEmptyCard(

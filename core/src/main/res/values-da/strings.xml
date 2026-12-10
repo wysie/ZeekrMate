@@ -19,7 +19,7 @@
     <string name="notification_channel_other_description">Kan omfatte sikkerhedsalarmer leveret i baggrunden og andre biladvarsler uden en genkendt kategori</string>
 
     <!-- ProximityService foreground digital-key service -->
-    <string name="proximity_notif_title">OpenZeekr digital nøgle aktiv</string>
+    <string name="proximity_notif_title">ZeekrMate digital nøgle aktiv</string>
     <string name="proximity_notif_text">Holder din nøgle forbundet til låsning/oplåsning</string>
     <string name="proximity_channel_name">Digital nøgle</string>
 </resources>

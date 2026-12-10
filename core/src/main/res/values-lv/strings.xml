@@ -19,7 +19,7 @@
     <string name="notification_channel_other_description">Var ietvert fonā piegādātas drošības trauksmes un citus automašīnas brīdinājumus bez atpazītas kategorijas</string>
 
     <!-- ProximityService foreground digital-key service -->
-    <string name="proximity_notif_title">OpenZeekr digitālā atslēga ir aktīva</string>
+    <string name="proximity_notif_title">ZeekrMate digitālā atslēga ir aktīva</string>
     <string name="proximity_notif_text">Uztur atslēgu savienotu slēgšanai/atslēgšanai</string>
     <string name="proximity_channel_name">Digitālā atslēga</string>
 </resources>

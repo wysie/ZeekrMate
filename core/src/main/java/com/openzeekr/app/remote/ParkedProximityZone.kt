@@ -1,0 +1,103 @@
+package com.openzeekr.app.remote
+
+import com.openzeekr.app.config.GeoZone
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/** Zone evidence for the parked car. The phone is a proxy only while it is close to the car. */
+internal class ParkedProximityZone {
+    private data class Evidence(val inside: Boolean, val at: Long, val source: String, val since: Long)
+
+    private var vehicleKey = ""
+    private var zones = emptyList<GeoZone>()
+    private val _inside = MutableStateFlow(false)
+    val inside = _inside.asStateFlow()
+    private var parking: Evidence? = null
+        set(value) {
+            field = value
+            _inside.value = value?.inside == true
+        }
+    private var latestVehicleReportAt: Long? = null
+    private var odometerKm: Int? = null
+    private var odometerAt: Long? = null
+    private var lastTravelAt: Long? = null
+    private var vehicleMovingAt: Long? = null
+
+    fun select(vehicleKey: String, zones: List<GeoZone>) {
+        if (this.vehicleKey == vehicleKey && this.zones == zones) return
+        this.vehicleKey = vehicleKey
+        this.zones = zones
+        parking = null
+        latestVehicleReportAt = null
+        odometerKm = null
+        odometerAt = null
+        lastTravelAt = null
+        vehicleMovingAt = null
+    }
+
+    fun recordVehicle(at: Long, moving: Boolean, inside: Boolean?, odometer: Int? = null) {
+        val km = odometer?.takeIf { it > 0 }
+        if (!moving && inside == null && km == null) return
+        if (latestVehicleReportAt?.let { at < it } == true) return
+        latestVehicleReportAt = at
+        val parked = parking
+        // Both ends of the distance measurement must belong to this parking session.
+        val travelled = parked != null && odometerAt?.let { it >= parked.since } == true &&
+            km != null && odometerKm?.let { km > it } == true
+        if (km != null) {
+            odometerKm = km
+            odometerAt = at
+        }
+        if (moving || travelled) {
+            lastTravelAt = at
+            if (parked != null && parked.at <= at) parking = null
+        }
+        if (moving) {
+            vehicleMovingAt = at
+        } else if (inside != null && vehicleMovingAt != at) {
+            vehicleMovingAt = null
+            recordParking(at, inside, "vehicle")
+        }
+    }
+
+    fun recordNearbyPhone(at: Long, inside: Boolean?, clearlyAway: Boolean = false) {
+        if (inside == null || lastTravelAt?.let { at <= it } == true ||
+            vehicleMovingAt?.let { at - it <= EVIDENCE_MAX_AGE_MS } == true
+        ) return
+        // A nearby phone can cross the boundary while the car stays inside. A distant fix or
+        // a fresh outside fix on a later encounter can establish a new parking location.
+        val parked = parking
+        val recentlyInside = parked?.inside == true && at - parked.at in 0L..EVIDENCE_MAX_AGE_MS
+        if (inside || clearlyAway || !recentlyInside) recordParking(at, inside, "nearby phone")
+    }
+
+    private fun recordParking(at: Long, inside: Boolean, source: String) {
+        val previous = parking
+        if (previous != null && at < previous.at) return
+        val since = previous?.takeIf { it.inside == inside }?.since ?: at
+        parking = Evidence(inside, at, source, since)
+    }
+
+    fun state(now: Long, recentOnly: Boolean = false): Boolean? {
+        if (zones.isEmpty()) return false
+        val evidence = parking ?: return null
+        val age = now - evidence.at
+        if (age < 0) return null
+        // A confirmed exclusion applies to the parked car through a silent or dropped BLE link.
+        return evidence.inside.takeIf { age <= EVIDENCE_MAX_AGE_MS || (it && !recentOnly) }
+    }
+
+    fun describe(now: Long): String {
+        val evidence = parking ?: return "unknown (no parked location)"
+        val result = when (state(now)) {
+            true -> "inside"
+            false -> "outside"
+            null -> "unknown"
+        }
+        return "$result (${evidence.source}, age=${(now - evidence.at) / 1000}s)"
+    }
+
+    private companion object {
+        const val EVIDENCE_MAX_AGE_MS = 90_000L
+    }
+}

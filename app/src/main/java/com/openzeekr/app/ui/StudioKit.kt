@@ -22,7 +22,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -30,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
@@ -61,10 +62,10 @@ import com.openzeekr.app.ui.theme.Brand
  * `if (Brand.isStudio)` branch; the Classic look keeps its own widgets and must not change.
  *
  * The visual language, so every page reads as one app:
- *  - Page: ground colour Brand.bg, 12dp side gutter, cards 12dp apart. A page opens with StudioPageHeader.
- *  - Card: Brand.surface, 22dp corners, 16dp padding (StudioCard). One subject per card.
- *  - Type: Space Grotesk (Brand.display) for page titles, card titles and big figures; Inter for the rest.
- *    Sizes: page title 26sp, card title 16sp, row title 15sp, supporting text 12.5-13sp, never under 11sp.
+ *  - Page: ground colour Brand.bg, 20dp side gutter, sections spaced apart. A page opens with StudioPageHeader.
+ *  - Card: Brand.surface, 6dp corners, 16dp padding (StudioCard). One subject per card.
+ *  - Type: Inter for titles, figures and body text.
+ *    Sizes: page title 28sp, card title 16sp, row title 15sp, supporting text 12.5-13sp, never under 11sp.
  *  - Colour says state, not decoration: accent = selected or primary action, energy = heat, charging, caution,
  *    good = safe or confirmed, crit = destructive. "On" surfaces are a quiet tint of the colour with a 1dp edge
  *    of it (Brand.tint), never a white or black slab.
@@ -77,19 +78,19 @@ import com.openzeekr.app.ui.theme.Brand
 @Composable
 fun StudioPage(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(top = 4.dp, bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp), content = content,
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 12.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp), content = content,
     )
 }
 
 /** Page title with an optional line under it and an optional control or status at the end. */
 @Composable
 fun StudioPageHeader(title: String, subtitle: String? = null, modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = null) {
-    Row(modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+    Row(modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, fontFamily = Brand.display, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Brand.text,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(title, style = MaterialTheme.typography.headlineMedium, fontFamily = Brand.display,
+                fontWeight = FontWeight.Bold, color = Brand.text, modifier = Modifier.semantics { heading() })
             if (subtitle != null) Text(subtitle, fontSize = 13.sp, color = Brand.muted)
         }
         trailing?.invoke()
@@ -102,12 +103,11 @@ fun StudioCard(
     modifier: Modifier = Modifier,
     padding: PaddingValues = PaddingValues(16.dp),
     spacing: Dp = 12.dp,
-    radius: Dp = 22.dp,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
-        modifier.fillMaxWidth().cardSurface(radius).let { if (onClick != null) it.clickable(role = Role.Button, onClick = onClick) else it }.padding(padding),
+        modifier.fillMaxWidth().cardSurface().let { if (onClick != null) it.clickable(role = Role.Button, onClick = onClick) else it }.padding(padding),
         verticalArrangement = Arrangement.spacedBy(spacing), content = content,
     )
 }
@@ -117,8 +117,9 @@ fun StudioCard(
 fun StudioCardTitle(title: String, hint: String? = null, modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = null) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, fontFamily = Brand.display, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
-            if (hint != null) Text(hint, fontSize = 12.5.sp, color = Brand.muted)
+            Text(title, style = MaterialTheme.typography.titleMedium, fontFamily = Brand.display,
+                fontWeight = FontWeight.SemiBold, color = Brand.text, modifier = Modifier.semantics { heading() })
+            if (hint != null) Text(hint, style = MaterialTheme.typography.bodyMedium, color = Brand.muted)
         }
         trailing?.invoke()
     }
@@ -137,11 +138,11 @@ fun StudioDivider(modifier: Modifier = Modifier) {
     Box(modifier.fillMaxWidth().height(1.dp).background(Brand.line))
 }
 
-/** The round icon holder used by rows and tiles. [tint] set = "on": filled with that colour. */
+/** A standalone icon for rows and tiles. The tint carries its status. */
 @Composable
-fun StudioIconDot(icon: ImageVector, modifier: Modifier = Modifier, tint: Color? = null, onTint: Color = Brand.onAccent, size: Dp = 40.dp) {
-    Box(modifier.size(size).clip(CircleShape).background(tint ?: Brand.surface2), contentAlignment = Alignment.Center) {
-        Icon(icon, null, tint = if (tint != null) onTint else Brand.text, modifier = Modifier.size(size * 0.5f))
+fun StudioIconDot(icon: ImageVector, modifier: Modifier = Modifier, tint: Color? = null, size: Dp = 40.dp) {
+    Box(modifier.size(size), contentAlignment = Alignment.Center) {
+        Icon(icon, null, tint = tint ?: Brand.text, modifier = Modifier.size(size * 0.5f))
     }
 }
 
@@ -162,14 +163,14 @@ fun StudioRow(
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     Row(
-        modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+        modifier.fillMaxWidth().heightIn(min = 48.dp).clip(MaterialTheme.shapes.small)
             .let { if (onClick != null) it.clickable(enabled = enabled, role = Role.Button, onClick = onClick) else it },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (icon != null) StudioIconDot(icon, tint = iconTint)
+        if (icon != null) Icon(icon, null, tint = iconTint ?: Brand.text, modifier = Modifier.size(22.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (enabled) titleColor else Brand.faint)
-            if (subtitle != null) Text(subtitle, fontSize = 12.5.sp, color = if (enabled) Brand.muted else Brand.faint)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = if (enabled) Brand.muted else Brand.faint)
         }
         trailing?.invoke(this)
     }
@@ -194,14 +195,14 @@ fun StudioSwitchRow(
     enabled: Boolean = true, onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
-        modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+        modifier.fillMaxWidth().heightIn(min = 48.dp).clip(MaterialTheme.shapes.small)
             .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (icon != null) StudioIconDot(icon, tint = if (checked) Brand.accent else null)
+        if (icon != null) Icon(icon, null, tint = if (checked) Brand.accent else Brand.text, modifier = Modifier.size(22.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (enabled) Brand.text else Brand.faint)
-            if (subtitle != null) Text(subtitle, fontSize = 12.5.sp, color = if (enabled) Brand.muted else Brand.faint)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = if (enabled) Brand.muted else Brand.faint)
         }
         Switch(checked = checked, onCheckedChange = null, enabled = enabled, colors = brandSwitchColors())
     }
@@ -228,7 +229,7 @@ fun StudioButton(
     busy: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = MaterialTheme.shapes.small
     val fill = when {
         !enabled -> Brand.surface3
         style == StudioButtonStyle.Primary -> Brand.accent
@@ -259,13 +260,11 @@ fun StudioButton(
     }
 }
 
-/** A round icon-only button. [description] is what a screen reader says. */
+/** An icon-only button. [description] is what a screen reader says. */
 @Composable
 fun StudioIconButton(icon: ImageVector, description: String, modifier: Modifier = Modifier, tint: Color = Brand.text, enabled: Boolean = true, onClick: () -> Unit) {
-    // surface3 stands out both on the page ground and on a card, in light and in dark (surface2 equals the
-    // light page ground, so a button filled with it would lose its shape there).
     Box(
-        modifier.size(44.dp).clip(CircleShape).background(Brand.surface3)
+        modifier.size(48.dp).clip(MaterialTheme.shapes.small)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) { Icon(icon, null, tint = if (enabled) tint else Brand.faint, modifier = Modifier.size(22.dp)) }
@@ -276,18 +275,18 @@ fun StudioIconButton(icon: ImageVector, description: String, modifier: Modifier 
 fun StudioPill(text: String, color: Color = Brand.muted, modifier: Modifier = Modifier) {
     Text(
         text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1,
-        modifier = modifier.clip(RoundedCornerShape(10.dp)).background(Brand.tint(color)).padding(horizontal = 10.dp, vertical = 4.dp),
+        modifier = modifier.clip(MaterialTheme.shapes.small).background(Brand.tint(color)).padding(horizontal = 10.dp, vertical = 4.dp),
     )
 }
 
 /** One choice out of a few, side by side (units, distances, modes). Labels shrink to fit their share. */
 @Composable
 fun StudioSegmented(options: List<String>, selected: Int, modifier: Modifier = Modifier, enabled: Boolean = true, onSelect: (Int) -> Unit) {
-    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Brand.surface2).padding(4.dp),
+    Row(modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).background(Brand.surface2).padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         options.forEachIndexed { i, label ->
             val on = i == selected
-            val shape = RoundedCornerShape(11.dp)
+            val shape = MaterialTheme.shapes.small
             Box(
                 Modifier.weight(1f).heightIn(min = 40.dp).clip(shape)
                     .background(if (on) Brand.tint(Brand.accent) else Color.Transparent)
@@ -311,7 +310,7 @@ fun StudioChoiceTile(
     icon: ImageVector, label: String, selected: Boolean, modifier: Modifier = Modifier, color: Color = Brand.accent,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = MaterialTheme.shapes.small
     val tint = if (selected) color else Brand.text
     Column(
         modifier.heightIn(min = 76.dp).clip(shape).background(if (selected) Brand.tint(color) else Brand.surface2)
@@ -341,7 +340,7 @@ fun StudioStepper(
 @Composable
 private fun StudioStepButton(symbol: String, description: String, enabled: Boolean, onClick: () -> Unit) {
     Box(
-        Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(Brand.surface2)
+        Modifier.size(44.dp).clip(MaterialTheme.shapes.small).background(Brand.surface2)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) { Text(symbol, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = if (enabled) Brand.text else Brand.faint) }
@@ -361,7 +360,7 @@ fun StudioStat(label: String, value: String, modifier: Modifier = Modifier, colo
 /** A tinted note: an explanation, a warning ([color] = energy) or an error ([color] = crit). */
 @Composable
 fun StudioNote(text: String, modifier: Modifier = Modifier, color: Color = Brand.accent, icon: ImageVector? = null) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = MaterialTheme.shapes.small
     Row(
         modifier.fillMaxWidth().clip(shape).background(Brand.tint(color)).border(1.dp, color.copy(alpha = 0.45f), shape).padding(12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -410,7 +409,7 @@ fun StudioTextField(
     OutlinedTextField(
         value = value, onValueChange = onValueChange, modifier = modifier.fillMaxWidth(), singleLine = singleLine, enabled = enabled,
         isError = isError, label = { Text(label) }, keyboardOptions = keyboardOptions, visualTransformation = visualTransformation,
-        supportingText = supportingText?.let { { Text(it) } }, trailingIcon = trailingIcon, shape = RoundedCornerShape(16.dp),
+        supportingText = supportingText?.let { { Text(it) } }, trailingIcon = trailingIcon, shape = MaterialTheme.shapes.small,
         colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = Brand.surface2, unfocusedContainerColor = Brand.surface2, disabledContainerColor = Brand.surface2,
             errorContainerColor = Brand.surface2,

@@ -1,0 +1,149 @@
+package com.openzeekr.app.ble
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class ApproachArrivalTest {
+    @Test fun immediateReturnNeedsAFreshNearSampleAfterLockCompletes() {
+        val arrival = ApproachArrival()
+        fun sample(t: Long, near: Boolean, blocked: Boolean) = arrival.sample(t, near, !near, true, blocked)
+        assertTrue(sample(1000, true, false))
+        assertFalse(sample(2000, false, true))
+        assertFalse(sample(3000, true, true))
+        assertTrue(arrival.awaitingSample(7000))
+        assertFalse(sample(7100, true, true)) // lock still in flight after cooldown
+        assertTrue(sample(7400, true, false))
+        assertFalse(sample(8100, true, false))
+        assertFalse(arrival.awaitingSample(8100))
+    }
+
+    @Test fun intermediateSampleKeepsOriginalRetryDeadlineWithoutUnlocking() {
+        val arrival = ApproachArrival()
+        assertFalse(arrival.sample(1000, near = true, far = false, eligible = true, blocked = true))
+        assertFalse(arrival.sample(2000, near = false, far = false, eligible = true, blocked = false))
+        assertTrue(arrival.awaitingSample(2000))
+        assertFalse(arrival.awaitingSample(16000))
+        assertTrue(arrival.sample(16001, near = true, far = false, eligible = true, blocked = false))
+        assertFalse(arrival.sample(16002, near = true, far = false, eligible = true, blocked = false))
+    }
+
+    @Test fun departureOrDisabledUnlockDropsTheRetryAndWaitingIsBounded() {
+        val arrival = ApproachArrival()
+        assertFalse(arrival.sample(10, true, false, true, true))
+        assertFalse(arrival.awaitingSample(20000))
+        assertFalse(arrival.sample(20001, false, true, true, false))
+        assertFalse(arrival.sample(20002, true, false, true, true))
+        assertFalse(arrival.sample(20100, true, false, false, false))
+        assertFalse(arrival.awaitingSample(20101))
+    }
+
+    @Test fun boundarySpikesAfterALockCannotUnlockButASustainedReturnCan() {
+        val arrival = ApproachArrival()
+        arrival.onDeparture()
+        fun sample(ms: Long, near: Boolean, far: Boolean = false) =
+            arrival.sample(ms, near, far, eligible = true, blocked = false)
+
+        assertFalse(sample(0, true))
+        assertTrue(arrival.awaitingSample(0))
+        assertFalse(sample(250, false))
+        assertFalse(sample(800, true))
+        assertFalse(sample(1_000, false, far = true))
+        assertFalse(sample(2_000, true))
+        assertFalse(sample(2_500, true))
+        assertTrue(sample(3_000, true))
+        assertFalse(sample(3_200, true))
+    }
+
+    @Test fun missingSamplesAndReconnectsCannotCompleteAPartialReturn() {
+        val arrival = ApproachArrival()
+        arrival.onDeparture()
+        fun near(ms: Long) = arrival.sample(ms, true, false, eligible = true, blocked = false)
+        assertFalse(near(1_000))
+        assertFalse(near(4_000))
+        arrival.cancelRetry()
+        assertFalse(near(5_000))
+        assertTrue(near(6_000))
+    }
+
+    @Test fun aSingleWeakIdleReadingCannotTriggerAWalkAway() {
+        val far = SignalDwell(durationMs = 5_000, maxGapMs = 4_500)
+        // First idle read in the report was -83 dBm, followed by a smoothed -77 above the -79 threshold.
+        assertFalse(far.sample(0, true))
+        assertFalse(far.sample(204, false))
+        assertFalse(far.sample(408, true))
+        assertFalse(far.sample(3_409, true))
+        assertFalse(far.sample(6_414, false))
+        // Sustained far readings during a real departure can confirm across active and idle cadence.
+        assertFalse(far.sample(8_000, true))
+        assertFalse(far.sample(11_000, true))
+        assertTrue(far.sample(14_000, true))
+    }
+
+    @Test fun twoIsolatedFarReadingsCannotCountTheTimeThePhoneWasAsleep() {
+        val far = SignalDwell(durationMs = 5_000, maxGapMs = 4_500)
+        assertFalse(far.sample(500, true))
+        assertFalse(far.sample(20_000, true))
+        far.reset()
+        assertFalse(far.sample(23_000, true))
+    }
+
+    @Test fun confirmedLockWhileAwayAllowsOneStableReturn() {
+        val arrival = ApproachArrival()
+        arrival.onUnlockConfirmed("car", 1_000)
+        // The recorded walk had only two seconds below the lock threshold.
+        for (ms in 12_000L..14_000L step 200L) {
+            assertFalse(arrival.observeRange(ms, near = false, far = true))
+        }
+        arrival.observeRange(14_250, near = false, far = false)
+        assertTrue(arrival.onVehicleLocked("car", 14_300, 14_350, manual = false))
+        assertFalse(arrival.unlockedByApproach)
+        assertFalse(arrival.waitingForDeparture)
+        // The initiating button can receive its confirmation after the status observer.
+        assertFalse(arrival.onVehicleLocked("car", 11_700, 14_500, manual = true))
+        assertFalse(arrival.sample(15_700, true, false, true, false))
+        assertTrue(arrival.sample(16_700, true, false, true, false))
+        assertFalse(arrival.sample(16_900, true, false, true, false))
+    }
+
+    @Test fun deliberateLockAtTheDoorRequiresDepartureEvenIfBluetoothFluctuates() {
+        val arrival = ApproachArrival()
+        assertTrue(arrival.onVehicleLocked("car", 1_000, 1_000, manual = true))
+        fun sample(ms: Long, near: Boolean, far: Boolean): Boolean {
+            val result = arrival.sample(ms, near, far, eligible = true, blocked = false)
+            arrival.observeRange(ms, near, far)
+            return result
+        }
+        assertFalse(sample(1_100, true, false))
+        assertFalse(sample(1_600, false, true))
+        assertFalse(sample(1_800, true, false))
+        assertFalse(sample(3_000, true, false))
+        assertTrue(arrival.waitingForDeparture)
+        assertFalse(sample(4_000, false, true))
+        assertFalse(sample(7_000, false, true))
+        assertFalse(sample(9_000, false, true))
+        assertFalse(arrival.waitingForDeparture)
+        assertFalse(sample(9_500, true, false))
+        assertTrue(sample(10_500, true, false))
+    }
+
+    @Test fun oldReportsOtherVehiclesAndAnOrdinaryLockedBaselineDoNotEndAnApproach() {
+        val arrival = ApproachArrival()
+        assertFalse(arrival.onVehicleLocked("car", 500, 500, manual = false))
+        arrival.onUnlockConfirmed("car", 1_000)
+        assertFalse(arrival.onVehicleLocked("other", 1_500, 1_500, manual = false))
+        assertFalse(arrival.onVehicleLocked("car", 950, 1_500, manual = false))
+        assertTrue(arrival.unlockedByApproach)
+        assertTrue(arrival.onVehicleLocked("car", 1_500, 1_600, manual = false))
+        assertFalse(arrival.unlockedByApproach)
+        assertTrue(arrival.waitingForDeparture)
+    }
+
+    @Test fun staleFarEvidenceCannotRearmAtALaterLock() {
+        val arrival = ApproachArrival()
+        arrival.onUnlockConfirmed("car", 500)
+        arrival.observeRange(1_000, false, true)
+        arrival.observeRange(2_100, false, true)
+        assertTrue(arrival.onVehicleLocked("car", 12_000, 12_100, manual = false))
+        assertTrue(arrival.waitingForDeparture)
+    }
+}

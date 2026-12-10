@@ -17,6 +17,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -36,10 +38,15 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -53,18 +60,24 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import com.openzeekr.app.remote.Command
+import com.openzeekr.app.R
 import com.openzeekr.app.ui.theme.Brand
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -151,7 +164,7 @@ class Hero3dFx {
         when (c) {
             Command.FLASH, Command.FLASH_HORN -> flash()
             Command.FRONT_TRUNK -> expect(scope, "hood", 1f)
-            Command.TRUNK_OPEN, Command.TRUNK_UNLOCK -> expect(scope, "tailgate", 1f)
+            Command.TRUNK_OPEN -> expect(scope, "tailgate", 1f)
             Command.TRUNK_LOCK -> expect(scope, "tailgate", 0f)
             Command.WINDOW_OPEN -> expect(scope, "window", 1f)
             Command.WINDOW_VENT -> expect(scope, "window", 0.25f)
@@ -162,6 +175,10 @@ class Hero3dFx {
 }
 
 internal class H3Layer(val bmp: ImageBitmap, val x: Float, val y: Float)
+
+internal class OrbitFrames(
+    val angles: Int, val heights: Int, val home: Int, val load: (Int, Int) -> H3Layer?,
+)
 
 internal class H3Pack(
     val w: Int, val h: Int, val steps: Int,
@@ -177,6 +194,7 @@ internal class H3Pack(
     val wheelFrames: List<List<H3Layer>>, val wheelSmear: List<H3Layer>,
     val lights: H3Layer?, val neonLines: H3Layer?, val neonGlow: H3Layer?,
     /** Number of turntable angles (0 = no turntable in this pack) and a loader that tints one of them. */
+    val orbit: OrbitFrames?,
     val spinCount: Int, val spinFrame: (Int) -> H3Layer?,
 )
 
@@ -187,9 +205,12 @@ object Hero3dAssets {
     /** Asset-pack folder name for a catalogue model key, e.g. "7GT" -> "7gt". */
     fun packKey(modelKey: String): String = modelKey.lowercase()
 
-    fun available(ctx: Context, modelKey: String): Boolean = runCatching {
-        ctx.assets.open("$HERO3D_ROOT/${packKey(modelKey)}/manifest.json").close(); true
-    }.getOrDefault(false)
+    fun available(ctx: Context, modelKey: String): Boolean = packDirectory(ctx, packKey(modelKey)) != null
+
+    private fun packDirectory(ctx: Context, key: String): String? =
+        listOf("$HERO3D_ROOT/$key", "bundled-cars/hero3d/$key").firstOrNull { dir ->
+            runCatching { ctx.assets.open("$dir/manifest.json").close() }.isSuccess
+        }
 
     private val toLin = FloatArray(256) { i ->
         val c = i / 255f
@@ -243,22 +264,72 @@ object Hero3dAssets {
         return H3Layer(bmp.asImageBitmap(), o.getInt("x").toFloat(), o.getInt("y").toFloat())
     }
 
+    private fun paintProfile(m: JSONObject, paint: Color): Pair<FloatArray, IntArray> {
+        val albedo = m.optDouble("w_albedo", 0.8).toFloat()
+        fun lin(c: Float) = toLin[(c * 255f + 0.5f).toInt().coerceIn(0, 255)]
+        val tint = floatArrayOf(lin(paint.red) / albedo, lin(paint.green) / albedo, lin(paint.blue) / albedo)
+        // The renders are deliberately flat (plain sRGB, so the colour maths above is exact); this curve
+        // puts the contrast back. Layers without paint had it applied when the pack was built.
+        val cj = m.optJSONObject("curve")
+        val black = cj?.optDouble("black", 0.0)?.toFloat() ?: 0f
+        val gamma = cj?.optDouble("gamma", 1.0)?.toFloat() ?: 1f
+        val curve = IntArray(256) { i -> (((i / 255f - black) / (1f - black)).coerceIn(0f, 1f).pow(gamma) * 255f + 0.5f).toInt() }
+        return tint to curve
+    }
+
+    /** One nose-up frame for the tyre diagram. Packs without overhead artwork use the schematic. */
+    internal suspend fun overhead(ctx: Context, modelKey: String, paint: Color): ImageBitmap? =
+        withContext(Dispatchers.Default) {
+            val dir = packDirectory(ctx, "${packKey(modelKey)}/orbit") ?: return@withContext null
+            runCatching {
+                val manifest = ctx.assets.open("$dir/manifest.json").bufferedReader().use { JSONObject(it.readText()) }
+                val frame = manifest.optJSONObject("overhead") ?: return@runCatching null
+                val (tint, curve) = paintProfile(manifest, paint)
+                painted(ctx, dir, frame, tint, curve)?.bmp
+            }.getOrNull()
+        }
+
+    private val thumbnails = android.util.LruCache<String, Bitmap>(4)
+
+    internal suspend fun thumbnail(ctx: Context, renderKey: String, paint: Color, fallback: String?): Bitmap? =
+        withContext(Dispatchers.Default) {
+            val id = "$renderKey|${paint.value}|$fallback"
+            thumbnails.get(id)?.let { return@withContext it }
+            val key = packKey(renderKey)
+            val frame = sequenceOf("$key/orbit", key).firstNotNullOfOrNull { candidate ->
+                val dir = packDirectory(ctx, candidate) ?: return@firstNotNullOfOrNull null
+                runCatching {
+                    val manifest = JSONObject(ctx.assets.open("$dir/manifest.json").bufferedReader().use { it.readText() })
+                    val angle = if (manifest.has("orbit")) {
+                        manifest.optJSONObject("thumbnail") ?: manifest.optJSONObject("body")
+                    } else {
+                        val frames = manifest.optJSONObject("spin")?.optJSONArray("frames") ?: return@runCatching null
+                        (1 until frames.length()).firstNotNullOfOrNull { frames.optJSONObject(it) }
+                    }
+                    val (tint, curve) = paintProfile(manifest, paint)
+                    painted(ctx, dir, angle, tint, curve)?.bmp?.asAndroidBitmap()
+                }.getOrNull()
+            } ?: fallback?.let { path ->
+                runCatching { ctx.assets.open(path).use { BitmapFactory.decodeStream(it) } }.getOrNull()
+            }
+            if (frame == null) return@withContext null
+            val scale = minOf(1f, 480f / frame.width, 256f / frame.height)
+            val resized = if (scale < 1f) Bitmap.createScaledBitmap(
+                frame, (frame.width * scale).roundToInt().coerceAtLeast(1),
+                (frame.height * scale).roundToInt().coerceAtLeast(1), true,
+            ).also { frame.recycle() } else frame
+            thumbnails.put(id, resized)
+            resized
+        }
+
     internal suspend fun load(ctx: Context, modelKey: String, paint: Color): H3Pack? = withContext(Dispatchers.Default) {
         val key = packKey(modelKey)
         val id = "$key|${paint.value}"
         synchronized(this@Hero3dAssets) { if (cacheKey == id) return@withContext cached }
-        val dir = "$HERO3D_ROOT/$key"
+        val dir = packDirectory(ctx, key) ?: return@withContext null
         val pack = runCatching {
             val m = JSONObject(ctx.assets.open("$dir/manifest.json").bufferedReader().use { it.readText() })
-            val albedo = m.optDouble("w_albedo", 0.8).toFloat()
-            fun lin(c: Float) = toLin[(c * 255f + 0.5f).toInt().coerceIn(0, 255)]
-            val tint = floatArrayOf(lin(paint.red) / albedo, lin(paint.green) / albedo, lin(paint.blue) / albedo)
-            // The renders are deliberately flat (plain sRGB, so the colour maths above is exact); this curve
-            // puts the contrast back. Layers without paint had it applied when the pack was built.
-            val cj = m.optJSONObject("curve")
-            val black = cj?.optDouble("black", 0.0)?.toFloat() ?: 0f
-            val gamma = cj?.optDouble("gamma", 1.0)?.toFloat() ?: 1f
-            val curve = IntArray(256) { i -> (((i / 255f - black) / (1f - black)).coerceIn(0f, 1f).pow(gamma) * 255f + 0.5f).toInt() }
+            val (tint, curve) = paintProfile(m, paint)
             val canvas = m.getJSONArray("canvas")
             val steps = m.getInt("steps")
             val carX = m.getJSONArray("car_x")
@@ -295,6 +366,15 @@ object Hero3dAssets {
                 lights = plain(ctx, dir, m.optJSONObject("lights")),
                 neonLines = plain(ctx, dir, m.optJSONObject("neon_lines")),
                 neonGlow = plain(ctx, dir, m.optJSONObject("neon_glow")),
+                orbit = m.optJSONObject("orbit")?.let { orbit ->
+                    val rings = orbit.getJSONArray("rings")
+                    val sharedDir = orbit.optString("shared_pack").takeIf { it.isNotEmpty() }?.let { packDirectory(ctx, it) }
+                    OrbitFrames(orbit.getInt("angles"), rings.length(), orbit.getInt("home")) { row, angle ->
+                        val layer = rings.getJSONArray(row).getJSONObject(angle)
+                        val source = if (layer.optBoolean("shared")) sharedDir else dir
+                        source?.let { painted(ctx, it, layer, tint, curve) }
+                    }
+                },
                 spinCount = spinJ?.length() ?: 0,
                 spinFrame = { i -> painted(ctx, dir, spinJ?.optJSONObject(i), tint, curve) },
             )
@@ -307,8 +387,18 @@ object Hero3dAssets {
 /** The animated hero: the car itself, no card behind it. Falls back to nothing but a spinner while loading;
  *  the caller decides (via [Hero3dAssets.available]) whether to use this or the classic hero at all. */
 @Composable
-fun Hero3d(modelKey: String, paint: Color, status: Hero3dStatus, fx: Hero3dFx, modifier: Modifier = Modifier) {
+fun Hero3d(
+    modelKey: String,
+    paint: Color,
+    status: Hero3dStatus,
+    fx: Hero3dFx,
+    modifier: Modifier = Modifier,
+    showRotationHint: Boolean = false,
+    onRotate: () -> Unit = {},
+    displayScale: Float = 1f,
+) {
     val ctx = LocalContext.current.applicationContext
+    val orbitView = modelKey.endsWith("/orbit")
     var pack by remember(modelKey, paint) { mutableStateOf<H3Pack?>(null) }
     LaunchedEffect(modelKey, paint) { pack = Hero3dAssets.load(ctx, modelKey, paint) }
     // Turntable frames are tinted in the background once the hero is up, the angles nearest to it first. They
@@ -321,10 +411,18 @@ fun Hero3d(modelKey: String, paint: Color, status: Hero3dStatus, fx: Hero3dFx, m
             spin[i] = withContext(Dispatchers.Default) { runCatching { p.spinFrame(i) }.getOrNull() }
         }
     }
-    Box(modifier.fillMaxWidth().padding(horizontal = 6.dp).aspectRatio(2f), contentAlignment = Alignment.Center) {
+    Box(modifier.fillMaxWidth().padding(horizontal = 6.dp)
+        .padding(top = if (orbitView) 12.dp else 0.dp, bottom = if (orbitView) 6.dp else 0.dp)
+        .aspectRatio(if (orbitView) 1.45f else 2f), contentAlignment = Alignment.Center) {
         val p = pack
         if (p == null) CircularProgressIndicator(Modifier.size(30.dp), color = Brand.muted, strokeWidth = 3.dp)
-        else Hero3dCanvas(p, status, fx, spin)
+        else {
+            Hero3dCanvas(p, status, fx, spin, displayScale, onRotate)
+            if (showRotationHint && p.orbit == null && spin.any { it != null }) {
+                Text(stringResource(R.string.design_rotate), color = Brand.muted, fontSize = 12.sp,
+                    modifier = Modifier.align(Alignment.BottomCenter))
+            }
+        }
     }
 }
 
@@ -341,7 +439,8 @@ private fun DrawScope.lightPool(cx: Float, cy: Float, rx: Float, ry: Float, alph
 }
 
 @Composable
-private fun Hero3dCanvas(p: H3Pack, status: Hero3dStatus, fx: Hero3dFx, spin: List<H3Layer?>) {
+private fun Hero3dCanvas(p: H3Pack, status: Hero3dStatus, fx: Hero3dFx, spin: List<H3Layer?>, displayScale: Float, onRotate: () -> Unit) {
+    val notifyRotation by rememberUpdatedState(onRotate)
     @Composable
     fun part(name: String, open: Boolean, ms: Int = 900): Float {
         val v by animateFloatAsState(fx.resolve(name, if (open) 1f else 0f), tween(ms, easing = LinearEasing), label = name)
@@ -397,7 +496,11 @@ private fun Hero3dCanvas(p: H3Pack, status: Hero3dStatus, fx: Hero3dFx, spin: Li
     val streak = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.13f)
     // Every car stands in a soft pool of light, behind and under it: on the dark app background a dark car
     // (and any car's black roof and sills) would otherwise lose its outline. Only a light background skips it.
-    val pool = if (MaterialTheme.colorScheme.background.luminance() < 0.2f) 1f else 0f
+    val pool = when {
+        MaterialTheme.colorScheme.background.luminance() >= 0.2f -> 0f
+        p.orbit != null -> 0.56f
+        else -> 1f
+    }
 
     // Drag sideways to turn the car. Away from the home angle the pre-rendered turntable frame is shown (car
     // shut, no effects); a moment after letting go the car turns back home and the live hero takes over again.
@@ -413,6 +516,7 @@ private fun Hero3dCanvas(p: H3Pack, status: Hero3dStatus, fx: Hero3dFx, spin: Li
             spin[Math.floorMod(idx + d, spinN)] ?: spin[Math.floorMod(idx - d, spinN)]
         }
     }
+    val orbit = p.orbit?.let { rememberOrbitView(it, p.body, notifyRotation) }
     val spinGesture = if (spinN < 2) Modifier else Modifier.pointerInput(p, spinN) {
         val tracker = VelocityTracker()
         fun settle(velocity: Float) {
@@ -425,7 +529,11 @@ private fun Hero3dCanvas(p: H3Pack, status: Hero3dStatus, fx: Hero3dFx, spin: Li
             }
         }
         detectHorizontalDragGestures(
-            onDragStart = { spinJob[0]?.cancel(); tracker.resetTracking() },
+            onDragStart = {
+                spinJob[0]?.cancel()
+                tracker.resetTracking()
+                notifyRotation()
+            },
             onHorizontalDrag = { change, dx ->
                 tracker.addPosition(change.uptimeMillis, change.position)
                 spinDeg += dx * SPIN_DEG_PER_PX * p.w / size.width
@@ -436,9 +544,19 @@ private fun Hero3dCanvas(p: H3Pack, status: Hero3dStatus, fx: Hero3dFx, spin: Li
         )
     }
 
-    Canvas(Modifier.fillMaxSize().then(spinGesture)) {
-        val sc = size.width / p.w
-        scale(sc, sc, pivot = Offset.Zero) {
+    Canvas(Modifier.fillMaxSize().graphicsLayer(scaleX = displayScale, scaleY = displayScale)
+        .then(orbit?.gesture ?: spinGesture)) {
+        val frame = orbit?.frame ?: p.body
+        // Keep the optical scale steady as the car turns. Back off just enough to fit tall roof views.
+        val sc = if (orbit != null) minOf(size.width * 1.37f / p.w, size.width * .96f / frame.bmp.width,
+            size.height * .94f / frame.bmp.height) else size.width / p.w
+        withTransform({
+            if (orbit != null) translate(
+                size.width / 2f - (frame.x + frame.bmp.width / 2f) * sc,
+                size.height / 2f - (frame.y + frame.bmp.height / 2f) * sc,
+            )
+            scale(sc, sc, pivot = Offset.Zero)
+        }) {
             fun layer(l: H3Layer?, alpha: Float = 1f, tint: Color? = null, blend: BlendMode = BlendMode.SrcOver) {
                 if (l == null || alpha <= 0f) return
                 drawImage(l.bmp, topLeft = Offset(l.x, l.y), alpha = alpha,
@@ -454,9 +572,13 @@ private fun Hero3dCanvas(p: H3Pack, status: Hero3dStatus, fx: Hero3dFx, spin: Li
                 val floorY = p.carBottom - 0.05f * ch
                 lightPool(cx, floorY, min(0.62f * cw, maxRx), min(0.24f * ch, p.h - floorY), 0.24f * pool)
             }
+            if (orbit != null && frame !== p.body) {
+                layer(frame)
+                return@withTransform
+            }
             if (spinLayer != null) {
                 layer(spinLayer)        // shadow and car in one picture
-                return@scale
+                return@withTransform
             }
             if (moving) streaks(p, roadPx, streak)
             layer(p.shadow)
@@ -515,6 +637,85 @@ private fun Hero3dCanvas(p: H3Pack, status: Hero3dStatus, fx: Hero3dFx, spin: Li
             }
         }
     }
+}
+
+private class OrbitView(val frame: H3Layer, val gesture: Modifier)
+
+/** Load just the requested camera view; retaining every painted frame would exhaust smaller phones. */
+@Composable
+private fun rememberOrbitView(orbit: OrbitFrames, home: H3Layer, onRotate: () -> Unit): OrbitView {
+    var yaw by remember(orbit) { mutableFloatStateOf(0f) }
+    var height by remember(orbit) { mutableFloatStateOf(orbit.home.toFloat()) }
+    var frame by remember(orbit) { mutableStateOf(home) }
+    val notify by rememberUpdatedState(onRotate)
+    val scope = rememberCoroutineScope()
+    var reset by remember(orbit) { mutableStateOf<Job?>(null) }
+
+    LaunchedEffect(orbit) {
+        val cache = object : android.util.LruCache<Int, H3Layer>(12 * 1024 * 1024) {
+            override fun sizeOf(key: Int, value: H3Layer) = value.bmp.width * value.bmp.height * 4
+        }
+        snapshotFlow { height.roundToInt() * orbit.angles + Math.floorMod(yaw.roundToInt(), orbit.angles) }
+            .conflate().collect { index ->
+                val row = index / orbit.angles
+                val angle = index % orbit.angles
+                if (row == orbit.home && angle == 0) frame = home
+                else {
+                    val layer = cache.get(index) ?: withContext(Dispatchers.Default) { orbit.load(row, angle) }
+                        ?.also { cache.put(index, it) }
+                    if (layer != null) frame = layer
+                }
+            }
+    }
+
+    fun settle() {
+        reset?.cancel()
+        reset = scope.launch {
+            delay(2500)
+            val from = yaw
+            val to = (from / orbit.angles).roundToInt() * orbit.angles
+            val fromHeight = height
+            animate(0f, 1f, animationSpec = tween(850, easing = FastOutSlowInEasing)) { t, _ ->
+                yaw = from + (to - from) * t
+                height = fromHeight + (orbit.home - fromHeight) * t
+            }
+            yaw = 0f
+        }
+    }
+
+    fun move(dx: Float, dy: Float) {
+        yaw += dx
+        height = (height + dy).coerceIn(0f, orbit.heights - 1f)
+    }
+    fun step(dx: Float, dy: Float): Boolean {
+        reset?.cancel()
+        move(dx, dy)
+        notify()
+        settle()
+        return true
+    }
+
+    val label = stringResource(R.string.design_orbit)
+    val left = stringResource(R.string.design_orbit_left)
+    val right = stringResource(R.string.design_orbit_right)
+    val up = stringResource(R.string.design_orbit_up)
+    val down = stringResource(R.string.design_orbit_down)
+    val gesture = Modifier.semantics {
+        contentDescription = label
+        customActions = listOf(
+            CustomAccessibilityAction(left) { step(-1f, 0f) }, CustomAccessibilityAction(right) { step(1f, 0f) },
+            CustomAccessibilityAction(up) { step(0f, 1f) }, CustomAccessibilityAction(down) { step(0f, -1f) },
+        )
+    }.pointerInput(orbit) {
+        detectDragGestures(
+            onDragStart = { reset?.cancel(); notify() },
+            onDragEnd = { settle() }, onDragCancel = { settle() },
+        ) { change, drag ->
+            change.consume()
+            move(drag.x * orbit.angles / size.width, -drag.y * (orbit.heights - 1) / size.height)
+        }
+    }
+    return OrbitView(frame, gesture)
 }
 
 /** Faint ground streaks sliding towards the rear (the nose points right on this camera angle). */

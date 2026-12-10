@@ -117,8 +117,7 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
     fun setProximityCalibration(nearRssi: Int, farRssi: Int, insideRssi: Int = 0) =
         update { it.copy(calibNearRssi = nearRssi, calibFarRssi = farRssi, calibInsideRssi = insideRssi) }
 
-    /** Clear the calibration AND turn approach-unlock off: it is now gated on a calibration existing,
-     *  so a cleared calibration must not leave the proximity service running on the fixed presets. */
+    /** Clear calibration and turn proximity off until the user chooses to enable it with the fixed presets. */
     fun clearProximityCalibration() =
         update { it.copy(calibNearRssi = 0, calibFarRssi = 0, calibInsideRssi = 0, proximityEnabled = false) }
 

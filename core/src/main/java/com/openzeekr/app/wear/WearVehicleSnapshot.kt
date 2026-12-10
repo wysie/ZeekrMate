@@ -27,6 +27,8 @@ data class WearVehicleSnapshot(
     val pluggedIn: Boolean = false,
     /** Charge-port flap open. */
     val portOpen: Boolean = false,
+    /** Older phones omit this flag and can only positively identify an open port. */
+    val portStateKnown: Boolean? = null,
     val chargeKw: Double? = null,
     /** A/C / pre-climate currently running (drives the climate toggle). */
     val acOn: Boolean = false,

@@ -1,5 +1,6 @@
 package com.openzeekr.app.ui
 
+import com.openzeekr.app.net.model.FindCarMode
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -21,6 +22,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.LocalParking
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -33,7 +36,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.openzeekr.app.Deps
+import com.openzeekr.app.remote.Command
 import com.openzeekr.app.ble.rpa.RpaController
 import com.openzeekr.app.ble.rpa.RpaReq
 import com.openzeekr.app.ui.theme.Brand
@@ -60,7 +63,6 @@ import com.openzeekr.app.ui.theme.Brand
 internal class RpaActions(rpa: RpaController) {
     val connect: () -> Unit = { rpa.begin() }
     val stop: () -> Unit = { rpa.stop() }
-    val blindProbe: () -> Unit = { rpa.blindProbe() }
     val searchSlot: () -> Unit = { rpa.searchSlot() }
     val parkIn: () -> Unit = { rpa.startParkIn() }
     val continueParking: () -> Unit = { rpa.continueParking() }
@@ -112,7 +114,13 @@ internal val ParkOutOptions = listOf(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ParkingScreen(deps: Deps, modifier: Modifier = Modifier) {
+internal fun ParkingScreen(
+    deps: Deps,
+    modifier: Modifier = Modifier,
+    findEnabled: Boolean,
+    finding: Boolean,
+    onFind: () -> Unit,
+) {
     val state by deps.rpa.state.collectAsState()
     val cfg by deps.config.config.collectAsState()
     val rpa = remember(deps.rpa) { RpaActions(deps.rpa) }
@@ -122,6 +130,9 @@ fun ParkingScreen(deps: Deps, modifier: Modifier = Modifier) {
         val ctx = LocalContext.current
         val loc = rememberCarLocation(deps)
         val pos = loc.pos
+        val reading by deps.vehicleState.snapshot.collectAsState()
+        val basic = reading?.takeIf { it.vin == cfg.vin }?.status?.basicVehicleStatus
+        val parked = basic?.engineStatus.equals("engine-off", ignoreCase = true) && (basic?.speed ?: 0) <= 0
         StudioLocationPage(
             StudioLocationState(
                 lat = pos?.first, lng = pos?.second,
@@ -130,10 +141,16 @@ fun ParkingScreen(deps: Deps, modifier: Modifier = Modifier) {
                 // the life of the process. Pass null to show coordinates only.
                 address = rememberCarAddress(pos),
                 updated = if (pos != null) loc.updatedAt?.takeIf { it > 0L }?.let { formatLocationTime(ctx, it) } else null,
+                parked = parked,
+                approximate = loc.position?.approximate == true,
+                locationIssue = loc.issue?.label,
                 devMode = cfg.devMode,
                 rpa = state,
             ),
             onNavigate = { if (pos != null) navigateToCar(ctx, pos.first, pos.second) },
+            findEnabled = findEnabled,
+            findBusy = finding,
+            onFind = onFind,
             rpa = rpa,
             modifier = modifier,
         )
@@ -145,6 +162,10 @@ fun ParkingScreen(deps: Deps, modifier: Modifier = Modifier) {
     ) {
         // Where's my car — MapLibre location + navigate deeplink. Always shown.
         CarLocationSection(deps)
+        if (findEnabled) GhostButton(
+            stringResource(R.string.design_find_car), Modifier.fillMaxWidth(),
+            enabled = findEnabled && !finding, onClick = onFind,
+        )
 
         // Remote Parking is an IN-DEVELOPMENT tool, gated behind developer mode (Settings -> tap the
         // version 10x). Normal users only see "where's my car" above. (Proximity calibration + car-side
@@ -154,6 +175,26 @@ fun ParkingScreen(deps: Deps, modifier: Modifier = Modifier) {
             // 0x1000, streams 0x117 SYNC, issues 0x115 challenges); NOT DK-3.0/SE tier-walled. To
             // actually maneuver, Remote Parking must be ARMED on the car's centre screen first.
             RemoteParkingControls(rpa, state)
+        }
+    }
+}
+
+internal val FindCarMode.label: Int get() = when (this) {
+    FindCarMode.FLASH -> R.string.find_car_flash_lights
+    FindCarMode.HONK_AND_FLASH -> R.string.find_car_honk_and_flash
+    FindCarMode.HORN -> R.string.find_car_horn
+}
+
+internal val FindCarMode.icon get() = if (this == FindCarMode.FLASH) Icons.Filled.FlashOn else Icons.Filled.Campaign
+
+@Composable
+internal fun FindCarSheet(modes: Set<FindCarMode>, onDismiss: () -> Unit, onSelect: (Command) -> Unit) {
+    StudioSheet(onDismiss, stringResource(R.string.design_find_car)) {
+        if (modes.isEmpty()) Text(stringResource(R.string.find_car_unavailable))
+        for (mode in modes) {
+            StudioButton(stringResource(mode.label), Modifier.fillMaxWidth(), StudioButtonStyle.Tonal, icon = mode.icon) {
+                onSelect(mode.command)
+            }
         }
     }
 }
@@ -181,13 +222,6 @@ private fun RemoteParkingControls(rpa: RpaActions, state: RpaController.UiState)
             PrimaryButton(if (connecting) stringResource(R.string.parking_connecting) else stringResource(R.string.parking_connect), Modifier.weight(1f), enabled = canConnect) { rpa.connect() }
             GhostButton(stringResource(R.string.parking_stop), Modifier.weight(1f), enabled = active, tint = Brand.crit) { rpa.stop() }
         }
-
-        // DEBUG: fire every maneuver opcode once (skips the REQ_MODE→SYNC gate) to learn if
-        // any command downstream gets a non-0x100a response. RPA is absent from stock Android
-        // (iOS/DK3.0/UWB-gated), so this is exploratory. ⚠️ Keep clear space around the car.
-        GhostButton(stringResource(R.string.parking_blind_probe), Modifier.fillMaxWidth(), tint = Brand.energy) { rpa.blindProbe() }
-        Text(stringResource(R.string.parking_blind_probe_hint),
-            color = Brand.faint, fontSize = 11.sp)
 
         SectionHeader(stringResource(R.string.parking_section_park_in))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

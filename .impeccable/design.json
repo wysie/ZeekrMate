@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-08T14:40:05Z",
+  "title": "ZeekrMate Android Design System",
+  "extensions": {
+    "motion": [
+      {
+        "name": "vehicle-turntable-settle-pause",
+        "value": "2500ms",
+        "purpose": "Time after the turntable loses its drag momentum before it returns to the live pose."
+      },
+      {
+        "name": "vehicle-turntable-return",
+        "value": "900ms",
+        "purpose": "The car returns to its live pose by the shorter turn using Compose FastOutSlowInEasing."
+      },
+      {
+        "name": "vehicle-charge-fill",
+        "value": "1200ms",
+        "purpose": "The render's charge outline transitions to the reported battery level while charging."
+      },
+      {
+        "name": "vehicle-charge-sweep",
+        "value": "1900ms",
+        "purpose": "A linear sweep repeats through the charging outline."
+      },
+      {
+        "name": "vehicle-charge-pulse",
+        "value": "1300ms",
+        "purpose": "Each leg of the reversing brightness pulse on the charging outline."
+      }
+    ]
+  }
+}

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="wear_getting_key">Sleutel ophalen van telefoon…</string>
-    <string name="wear_open_on_phone">Open OpenZeekr op je telefoon</string>
+    <string name="wear_open_on_phone">Open ZeekrMate op je telefoon</string>
     <string name="wear_retry">Opnieuw</string>
     <string name="wear_key_phone_not_connected">Telefoon niet verbonden. Open je horloge-app op de telefoon</string>
     <string name="wear_key_asking">Telefoon om de sleutel vragen…</string>

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -53,6 +54,7 @@ import com.openzeekr.app.ui.theme.Brand
 internal class StudioInboxState(
     val messages: List<InboxMessage>,
     val loading: Boolean,
+    val hasMore: Boolean,
     val error: String?,
     /** Something is unread, on this page or a deeper one. */
     val hasUnread: Boolean,
@@ -66,6 +68,7 @@ internal class StudioInboxState(
 internal class StudioInboxActions(
     val onBack: () -> Unit,
     val onReload: () -> Unit,
+    val onOlder: () -> Unit,
     val onMarkAll: () -> Unit,
     val onOpen: (InboxMessage) -> Unit,
     val onClose: () -> Unit,
@@ -82,6 +85,8 @@ internal fun StudioInbox(s: StudioInboxState, a: StudioInboxActions, modifier: M
             backDescription = stringResource(R.string.inbox_cd_back),
             onBack = a.onBack,
             modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            trailing = { StudioIconButton(androidx.compose.material.icons.Icons.Filled.Refresh,
+                stringResource(R.string.carshare_reload), onClick = a.onReload) },
             subtitle = when {
                 s.hasUnread -> stringResource(R.string.inbox_studio_has_unread)
                 s.messages.isNotEmpty() -> stringResource(R.string.inbox_studio_all_read)
@@ -97,6 +102,10 @@ internal fun StudioInbox(s: StudioInboxState, a: StudioInboxActions, modifier: M
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 20.dp + navBar),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (s.error != null && s.messages.isNotEmpty()) item {
+                    Text(s.error, color = Brand.crit)
+                    StudioButton(stringResource(R.string.carshare_reload), Modifier.fillMaxWidth(), StudioButtonStyle.Tonal, onClick = a.onReload)
+                }
                 // Unread can sit on a deeper page than the one shown, so this is offered whatever the list holds.
                 if (s.hasUnread) item(key = "mark-all") {
                     StudioButton(
@@ -111,7 +120,7 @@ internal fun StudioInbox(s: StudioInboxState, a: StudioInboxActions, modifier: M
                     s.error != null && s.messages.isEmpty() -> item(key = "error") {
                         PagesEmptyCard(
                             Icons.Filled.NotificationsNone, stringResource(R.string.inbox_load_failed_title),
-                            s.error.ifBlank { stringResource(R.string.inbox_unknown_error) }, tone = Brand.crit, onTone = Brand.onCrit,
+                            s.error.ifBlank { stringResource(R.string.inbox_unknown_error) }, tone = Brand.crit,
                             action = stringResource(R.string.carshare_reload), onAction = a.onReload,
                         )
                     }
@@ -123,6 +132,10 @@ internal fun StudioInbox(s: StudioInboxState, a: StudioInboxActions, modifier: M
                         StudioMessageCard(m, m.timeMs?.let { inboxRelativeTime(ctx, it) }) { a.onOpen(m) }
                     }
                 }
+                if (s.hasMore && s.error == null) item {
+                    StudioButton(stringResource(R.string.inbox_older), Modifier.fillMaxWidth(), StudioButtonStyle.Tonal,
+                        busy = s.loading, onClick = a.onOlder)
+                }
             }
         }
     }
@@ -133,8 +146,8 @@ internal fun StudioInbox(s: StudioInboxState, a: StudioInboxActions, modifier: M
             title = m.title?.takeIf { it.isNotBlank() } ?: stringResource(R.string.inbox_message_fallback_title),
             subtitle = m.timeMs?.let { inboxRelativeTime(ctx, it) },
         ) {
-            StudioCard {
-                Text(m.body?.takeIf { it.isNotBlank() } ?: stringResource(R.string.inbox_no_details), fontSize = 14.5.sp, color = Brand.text)
+            m.body?.takeIf { it.isNotBlank() }?.let {
+                StudioCard { Text(it, fontSize = 14.5.sp, color = Brand.text) }
             }
             // Only a real web link is offered, and only on an explicit tap.
             if (s.openLink != null) StudioButton(
@@ -195,10 +208,10 @@ internal fun PagesBackHeader(
 @Composable
 internal fun PagesEmptyCard(
     icon: ImageVector, title: String, body: String, modifier: Modifier = Modifier,
-    tone: Color? = null, onTone: Color = Brand.onAccent, action: String? = null, onAction: (() -> Unit)? = null,
+    tone: Color? = null, action: String? = null, onAction: (() -> Unit)? = null,
 ) {
     StudioCard(modifier, padding = PaddingValues(horizontal = 20.dp, vertical = 28.dp), spacing = 8.dp) {
-        StudioIconDot(icon, Modifier.align(Alignment.CenterHorizontally).padding(bottom = 4.dp), tint = tone, onTint = onTone, size = 52.dp)
+        StudioIconDot(icon, Modifier.align(Alignment.CenterHorizontally).padding(bottom = 4.dp), tint = tone, size = 52.dp)
         Text(title, fontFamily = Brand.display, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Brand.text,
             textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
         Text(body, fontSize = 13.sp, color = Brand.muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())

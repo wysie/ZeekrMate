@@ -19,7 +19,7 @@
     <string name="notification_channel_other_description">Może obejmować alarmy bezpieczeństwa dostarczane w tle oraz inne alerty auta bez rozpoznanej kategorii</string>
 
     <!-- ProximityService foreground digital-key service -->
-    <string name="proximity_notif_title">Klucz cyfrowy OpenZeekr aktywny</string>
+    <string name="proximity_notif_title">Klucz cyfrowy ZeekrMate aktywny</string>
     <string name="proximity_notif_text">Utrzymuje klucz połączony do zamykania/otwierania</string>
     <string name="proximity_channel_name">Klucz cyfrowy</string>
 </resources>

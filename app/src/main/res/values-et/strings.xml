@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">OpenZeekr</string>
+    <string name="app_name">ZeekrMate</string>
     <string name="send_to_car_label">Saada Zeekrisse</string>
 
     <!-- AppRoot / navigation scaffold -->
@@ -48,7 +48,7 @@
     <string name="nav_support">Toeta ❤️</string>
     <string name="nav_maybe_later">Võib-olla hiljem</string>
     <string name="nav_update_available_title">Uuendus saadaval</string>
-    <string name="nav_update_available_body">OpenZeekr %1$s on saadaval. Sul on %2$s.</string>
+    <string name="nav_update_available_body">ZeekrMate %1$s on saadaval. Sul on %2$s.</string>
     <string name="nav_download">Laadi alla</string>
     <string name="nav_later">Hiljem</string>
 
@@ -143,10 +143,10 @@
     <string name="settings_ble_logging">BLE-logimine</string>
     <string name="settings_ble_logging_desc">Logib digivõtme / läheduse BLE-liikluse (võtmematerjal).</string>
     <string name="settings_hero_lab">Hero-labor (graafikatest)</string>
-    <string name="settings_pinging_vehicle">Pingin sõidukit…</string>
-    <string name="settings_ping_ok">Ping OK - auto vastas (käsuühendus töötab).</string>
-    <string name="settings_ping_no_reply">Ping: vastust pole - pole ühendatud või ühendus on kinni (ühenda Võti-vahekaardil ja proovi uuesti).</string>
-    <string name="settings_ping_vehicle_btn">Pingi sõidukit (silumine)</string>
+    <string name="settings_listening_for_vehicle">Oodatakse autolt teadet…</string>
+    <string name="settings_vehicle_activity_received">Digivõtme ühendus on kinnitatud.</string>
+    <string name="settings_vehicle_activity_unconfirmed">Autolt pole uut teadet. Võtme ühendus on kinnitamata.</string>
+    <string name="settings_check_key_connection">Kontrolli võtme ühendust</string>
     <string name="settings_fetching_ccc">Toon CCC sidumiskoodi…</string>
     <string name="settings_ccc_result">CCC sidumiskood: %1$s\n(BT,NFC rahakoti URL kopeeritud - ava iPhone\'is)\n\nBT,NFC: %2$s\n\nUWB-sond: %3$s</string>
     <string name="settings_ccc_failed">CCC sidumiskood ebaõnnestus: %1$s</string>
@@ -271,8 +271,10 @@
     <string name="vehicle_pos_front_r">Esi P</string>
     <string name="vehicle_pos_rear_l">Taga V</string>
     <string name="vehicle_pos_rear_r">Taga P</string>
-    <string name="vehicle_pos_driver">Juht</string>
-    <string name="vehicle_pos_passenger">Kaasreisija</string>
+    <string name="sched_seat_rear_left">Teine rida vasakul</string>
+    <string name="sched_seat_rear_right">Teine rida paremal</string>
+    <string name="vehicle_pos_driver">Juhiiste</string>
+    <string name="vehicle_pos_passenger">Kõrvaliste</string>
     <string name="vehicle_section_connectivity">Ühenduvuse andmeside</string>
     <string name="vehicle_gb">%1$s GB</string>
     <string name="vehicle_stat_used">Kasutatud</string>
@@ -333,7 +335,7 @@
     <string name="vehicle_fridge_holding">Hoiab eesmärki</string>
     <string name="vehicle_fridge_running">Töötab</string>
     <string name="vehicle_fridge_off">Väljas</string>
-    <string name="vehicle_fridge_set_temp">Määra temperatuur (−6 kuni 50 °C)</string>
+    <string name="vehicle_fridge_set_temp">Määra temperatuur (%1$d kuni %2$d °C)</string>
     <string name="vehicle_const_temp">Püsitemp.</string>
     <string name="vehicle_defrost">Sulatus</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->
@@ -347,7 +349,7 @@
     <string name="onb_step_num_2">2</string>
     <string name="onb_step_num_3">3</string>
     <string name="onb_welcome_title">Tere tulemast</string>
-    <string name="onb_welcome_body">See seadistab OpenZeekri sinu enda Zeekr-sõidukile kolme kiire sammuga:</string>
+    <string name="onb_welcome_body">See seadistab ZeekrMatei sinu enda Zeekr-sõidukile kolme kiire sammuga:</string>
     <string name="onb_bullet_login_title">Logi sisse</string>
     <string name="onb_bullet_login_body">Logi sisse Zeekri kontoga, et jõuda pilve ja oma sõidukini.</string>
     <string name="onb_bullet_key_title">Digivõti (valikuline)</string>
@@ -419,7 +421,7 @@
     <string name="setup_connecting_try_again">Ühendan autoga - proovi Kalibreeri uuesti, kui ühendus on loodud</string>
     <string name="setup_reset">Lähtesta</string>
     <string name="setup_calib_cleared">Kalibreering tühjendatud - lähenemisel avamine välja lülitatud</string>
-    <string name="setup_calib_needed">Lähenemisel avamine vajab ühekordset kalibreerimiskõndi sinu auto juures (~2 min). Seni jääb see välja.</string>
+    <string name="setup_calibration_recommended">Usaldusväärsemaks avamiseks lähenemisel ja lukustamiseks eemaldumisel soovitame kalibreerida auto juures.</string>
     <string name="setup_calibrate_btn">Kalibreeri oma auto juures</string>
     <string name="setup_toggle_approach_title">Automaatne avamine lähenemisel</string>
     <string name="setup_toggle_approach_sub">Ava lukk, kui auto juurde kõnnid</string>
@@ -497,8 +499,8 @@
 
     <!-- ===== LogShare (logshare_) ===== -->
     <string name="logshare_failed_nothing">Jagamine ebaõnnestus - midagi ei jagatud.</string>
-    <string name="logshare_email_subject">OpenZeekr krüptitud logi %1$s</string>
-    <string name="logshare_email_body">OpenZeekr krüptitud silumislogi manuses (loetav ainult arendajatele).</string>
+    <string name="logshare_email_subject">ZeekrMate krüptitud logi %1$s</string>
+    <string name="logshare_email_body">ZeekrMate krüptitud silumislogi manuses (loetav ainult arendajatele).</string>
     <string name="logshare_chooser_title">Saada krüptitud logi</string>
     <string name="logshare_ready">Krüptitud logi valmis saatmiseks - vali oma e-posti rakendus.</string>
     <string name="logshare_failed_reason">Jagamine ebaõnnestus: %1$s</string>
@@ -547,7 +549,7 @@
     <string name="sentry_level_unknown">"?"</string>
     <string name="sentry_download_clip">"  Laadi klipp alla"</string>
     <string name="sentry_upload_download">"  Laadi üles + alla"</string>
-    <string name="sentry_clip_description">OpenZeekr Sentry klipp</string>
+    <string name="sentry_clip_description">ZeekrMate Sentry klipp</string>
     <string name="sentry_no_events">Vahemikus pole Sentry sündmusi</string>
     <string name="sentry_load_to_begin">Laadi Sentry sündmused, et alustada</string>
     <string name="sentry_footage_note">Pilvesalvestis sentinel-monitoring-service kaudu. Live-vaade vajab RTC-pakkuja SDK-d (pole veel tuvastatud).</string>
@@ -767,7 +769,6 @@
     <string name="sec_enter_pin">Sisesta PIN</string>
     <string name="sec_glovebox_label">Kindalaegas</string>
     <string name="sec_visitor_label">Külalisrežiim</string>
-    <string name="sec_send_to_car_note">Autosse saatmine ei ole nupp - OpenZeekr registreerub jagamissihtmärgina, nii et Kaartides pandud nööpnõel läheb otse auto navigatsiooni.</string>
     <string name="sec_getting_location">Hangin sinu asukohta…</string>
     <string name="sec_no_location_fix">Asukohta ei õnnestunud määrata - kontrolli asukohaluba ja et asukoht on sees.</string>
     <string name="sec_location_perm_needed">Välistustsooni lisamiseks on vaja asukohaluba.</string>
@@ -795,24 +796,18 @@
     <string name="sec_pin">PIN</string>
     <string name="sec_confirm">Kinnita</string>
     <!-- i18n: recovered English values (appended) -->
-    <string name="parking_blind_probe">Pime sond (silumine) - jälgi logcati</string>
-    <string name="parking_blind_probe_hint">Saadab kõik parkimis-/liikumiskoodid korra, ignoreerides auto väravat. Käivita ainult siis, kui auto ümber on vaba ruumi - kui auto võtab vastu autonoomse käsu, võib see liikuda.</string>
     <string name="herolab_cd_back">Tagasi</string>
     <string name="herolab_title">Hero Lab</string>
     <string name="herolab_mode_still">Paigal</string>
     <string name="herolab_mode_charging">Laeb</string>
     <string name="herolab_mode_driving">Sõidab</string>
     <!-- i18n: recovered English values (appended) -->
-    <string name="setup_probing">Sondeerin…</string>
-    <string name="setup_probe_rpa">Sondeeri RPA start (0x0A)</string>
-    <string name="setup_probe_error">viga: %1$s</string>
-    <string name="setup_car_reply">Auto vastus: %1$s</string>
 
     <!-- Android Auto tab (AndroidAutoScreen) -->
     <string name="aa_heading">Android Auto täiustus</string>
     <string name="aa_enable_feature">Luba Android Auto täiustus</string>
     <string name="aa_enable_feature_desc">Lülitab autos sisse elektriautode marsruudid ja Waze\'i politseihoiatused. Vaikimisi väljas.</string>
-    <string name="aa_cert_error_desc">OpenZeekr ei suutnud lugeda Android Autost vajalikku sertifikaati. Veendu, et Android Auto on paigaldatud ja ajakohane, ning eralda see uuesti.</string>
+    <string name="aa_cert_error_desc">ZeekrMate ei suutnud lugeda Android Autost vajalikku sertifikaati. Veendu, et Android Auto on paigaldatud ja ajakohane, ning eralda see uuesti.</string>
     <string name="aa_what_header">Mida see teeb</string>
     <string name="aa_what_ev_routing">Lisab elektriautode marsruudid Google Mapsi.</string>
     <string name="aa_what_police_alerts">Kuvab Waze\'i politseihoiatused armatuurlaual, asendades teisese kaardi.</string>
@@ -821,7 +816,7 @@
     <string name="aa_setup_devmode_help">Kuidas lubada arendaja seaded (Google\'i juhend)</string>
     <string name="aa_setup_step2">Lülita Android Auto arendaja seadetes välja Wireless Android Auto.</string>
     <string name="aa_setup_step3">Vali Android Auto seadete kolme punkti menüüst Head unit server ja käivita see - see peab jääma tööle.</string>
-    <string name="aa_setup_step4">Esimesel ühendusel hoia telefon ärkvel ja lukustamata - Android kuvab süsteemidialoogi, mis palub lubada rakendusel OpenZeekr auto Wi-Fi-ga liituda, ja sa pead selle heaks kiitma (seda ei saa kinnitada, kui ekraan on lukus).</string>
+    <string name="aa_setup_step4">Esimesel ühendusel hoia telefon ärkvel ja lukustamata - Android kuvab süsteemidialoogi, mis palub lubada rakendusel ZeekrMate auto Wi-Fi-ga liituda, ja sa pead selle heaks kiitma (seda ei saa kinnitada, kui ekraan on lukus).</string>
     <string name="aa_subtitle">Juhtmevaba Android Auto manipulaator: käivitab auto Bluetoothi kaudu, sillestab projektsiooni, lisab elektriauto energiamudeli ja oskab joonistada Waze’i politsei näidikuplokile.</string>
     <string name="aa_android_version_notice">See seade kasutab Androidi %1$s. Juhtmevaba Android Auto sillestamine vajab Androidi 13 või uuemat; allolevad seaded salvestuvad endiselt, kuid teenust ei saa siin käivitada.</string>
     <string name="aa_status_header">Olek</string>
@@ -918,7 +913,7 @@
     <string name="journey_duration_hm">%1$d h %2$d min</string>
     <string name="journey_duration_m">%1$d min</string>
     <string name="settings_clip_ccc">CCC sidumine</string>
-    <string name="settings_clip_config">OpenZeekri seadistus</string>
+    <string name="settings_clip_config">ZeekrMatei seadistus</string>
     <string name="nav_scroll_left_cd">Keri vahekaarte vasakule</string>
     <string name="nav_scroll_right_cd">Keri vahekaarte paremale</string>
 </resources>

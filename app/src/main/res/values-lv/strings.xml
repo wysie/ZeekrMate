@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">OpenZeekr</string>
+    <string name="app_name">ZeekrMate</string>
     <string name="send_to_car_label">Sūtīt uz Zeekr</string>
 
     <!-- AppRoot / navigation scaffold -->
@@ -48,7 +48,7 @@
     <string name="nav_support">Atbalstīt ❤️</string>
     <string name="nav_maybe_later">Varbūt vēlāk</string>
     <string name="nav_update_available_title">Pieejams atjauninājums</string>
-    <string name="nav_update_available_body">Pieejams OpenZeekr %1$s. Jums ir %2$s.</string>
+    <string name="nav_update_available_body">Pieejams ZeekrMate %1$s. Jums ir %2$s.</string>
     <string name="nav_download">Lejupielādēt</string>
     <string name="nav_later">Vēlāk</string>
 
@@ -143,10 +143,10 @@
     <string name="settings_ble_logging">BLE žurnalēšana</string>
     <string name="settings_ble_logging_desc">Žurnalē digitālās atslēgas / tuvuma BLE datplūsmu (atslēgas materiālu).</string>
     <string name="settings_hero_lab">Hero lab (grafikas tests)</string>
-    <string name="settings_pinging_vehicle">Pingo automašīnu…</string>
-    <string name="settings_ping_ok">Ping OK - automašīna atbildēja (komandu saite dzīva).</string>
-    <string name="settings_ping_no_reply">Ping: nav atbildes - nav savienots vai saite iestrēgusi (savienojiet Atslēgas cilnē un mēģiniet vēlreiz).</string>
-    <string name="settings_ping_vehicle_btn">Pingot automašīnu (atkļūd.)</string>
+    <string name="settings_listening_for_vehicle">Gaida ziņu no automašīnas…</string>
+    <string name="settings_vehicle_activity_received">Digitālās atslēgas savienojums ir apstiprināts.</string>
+    <string name="settings_vehicle_activity_unconfirmed">No automašīnas nav jaunas ziņas. Atslēgas savienojums nav apstiprināts.</string>
+    <string name="settings_check_key_connection">Pārbaudīt atslēgas savienojumu</string>
     <string name="settings_fetching_ccc">Iegūst CCC savienošanas kodu…</string>
     <string name="settings_ccc_result">CCC savienošanas kods: %1$s\n(BT,NFC maka URL nokopēts - atveriet iPhone)\n\nBT,NFC: %2$s\n\nUWB zonde: %3$s</string>
     <string name="settings_ccc_failed">CCC savienošanas kods neizdevās: %1$s</string>
@@ -271,8 +271,10 @@
     <string name="vehicle_pos_front_r">Priekšējā lab.</string>
     <string name="vehicle_pos_rear_l">Aizmugurējā kr.</string>
     <string name="vehicle_pos_rear_r">Aizmugurējā lab.</string>
-    <string name="vehicle_pos_driver">Vadītājs</string>
-    <string name="vehicle_pos_passenger">Pasažieris</string>
+    <string name="sched_seat_rear_left">Otrā rinda pa kreisi</string>
+    <string name="sched_seat_rear_right">Otrā rinda pa labi</string>
+    <string name="vehicle_pos_driver">Vadītāja sēdeklis</string>
+    <string name="vehicle_pos_passenger">Pasažiera sēdeklis</string>
     <string name="vehicle_section_connectivity">Savienojamības dati</string>
     <string name="vehicle_gb">%1$s GB</string>
     <string name="vehicle_stat_used">Izmantots</string>
@@ -333,7 +335,7 @@
     <string name="vehicle_fridge_holding">Uztur mērķi</string>
     <string name="vehicle_fridge_running">Darbojas</string>
     <string name="vehicle_fridge_off">Izslēgts</string>
-    <string name="vehicle_fridge_set_temp">Iestatiet temperatūru (−6 līdz 50 °C)</string>
+    <string name="vehicle_fridge_set_temp">Iestatiet temperatūru (%1$d līdz %2$d °C)</string>
     <string name="vehicle_const_temp">Konst. temp.</string>
     <string name="vehicle_defrost">Atkausēšana</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->
@@ -347,7 +349,7 @@
     <string name="onb_step_num_2">2</string>
     <string name="onb_step_num_3">3</string>
     <string name="onb_welcome_title">Laipni lūdzam</string>
-    <string name="onb_welcome_body">Tas iestata OpenZeekr jūsu paša Zeekr automašīnai trīs ātros soļos:</string>
+    <string name="onb_welcome_body">Tas iestata ZeekrMate jūsu paša Zeekr automašīnai trīs ātros soļos:</string>
     <string name="onb_bullet_login_title">Pierakstīties</string>
     <string name="onb_bullet_login_body">Pierakstieties ar savu Zeekr kontu, lai sasniegtu mākoni un savu automašīnu.</string>
     <string name="onb_bullet_key_title">Digitālā atslēga (neobligāti)</string>
@@ -419,7 +421,7 @@
     <string name="setup_connecting_try_again">Savienojas ar automašīnu - mēģiniet Kalibrēt vēlreiz, kad saite izveidota</string>
     <string name="setup_reset">Atiestatīt</string>
     <string name="setup_calib_cleared">Kalibrācija notīrīta - atslēgšana tuvojoties izslēgta</string>
-    <string name="setup_calib_needed">Atslēgšanai tuvojoties nepieciešama vienreizēja kalibrēšanas pastaiga pie jūsu automašīnas (~2 min). Līdz tam tā paliek izslēgta.</string>
+    <string name="setup_calibration_recommended">Iesakām kalibrēt pie automašīnas, lai tā uzticamāk atslēgtos, kad tuvojaties, un aizslēgtos, kad attālināties.</string>
     <string name="setup_calibrate_btn">Kalibrēt pie jūsu automašīnas</string>
     <string name="setup_toggle_approach_title">Automātiska atslēgšana tuvojoties</string>
     <string name="setup_toggle_approach_sub">Atslēdz, kad pieejat automašīnai</string>
@@ -497,8 +499,8 @@
 
     <!-- ===== LogShare (logshare_) ===== -->
     <string name="logshare_failed_nothing">Kopīgošana neizdevās - nekas nav kopīgots.</string>
-    <string name="logshare_email_subject">OpenZeekr šifrēts žurnāls %1$s</string>
-    <string name="logshare_email_body">Pievienots OpenZeekr šifrēts atkļūdošanas žurnāls (lasāms tikai izstrādātājiem).</string>
+    <string name="logshare_email_subject">ZeekrMate šifrēts žurnāls %1$s</string>
+    <string name="logshare_email_body">Pievienots ZeekrMate šifrēts atkļūdošanas žurnāls (lasāms tikai izstrādātājiem).</string>
     <string name="logshare_chooser_title">Nosūtīt šifrētu žurnālu</string>
     <string name="logshare_ready">Šifrētais žurnāls gatavs nosūtīšanai - izvēlieties savu e-pasta lietotni.</string>
     <string name="logshare_failed_reason">Kopīgošana neizdevās: %1$s</string>
@@ -547,7 +549,7 @@
     <string name="sentry_level_unknown">"?"</string>
     <string name="sentry_download_clip">"  Lejupielādēt klipu"</string>
     <string name="sentry_upload_download">"  Augšupielādēt + lejupielādēt"</string>
-    <string name="sentry_clip_description">OpenZeekr Sentry klips</string>
+    <string name="sentry_clip_description">ZeekrMate Sentry klips</string>
     <string name="sentry_no_events">Diapazonā nav Sentry notikumu</string>
     <string name="sentry_load_to_begin">Ielādējiet Sentry notikumus, lai sāktu</string>
     <string name="sentry_footage_note">Mākoņa ieraksti caur sentinel-monitoring-service. Tiešraidei nepieciešams RTC nodrošinātāja SDK (vēl nav identificēts).</string>
@@ -767,7 +769,6 @@
     <string name="sec_enter_pin">Ievadiet PIN</string>
     <string name="sec_glovebox_label">Cimdu nodalījums</string>
     <string name="sec_visitor_label">Viesa režīms</string>
-    <string name="sec_send_to_car_note">Sūtīšana uz automašīnu nav poga - OpenZeekr reģistrējas kā koplietošanas mērķis, tāpēc Maps nomests marķieris nonāk tieši automašīnas navigācijā.</string>
     <string name="sec_getting_location">Iegūst jūsu atrašanās vietu…</string>
     <string name="sec_no_location_fix">Neizdevās iegūt atrašanās vietu - pārbaudiet atrašanās vietas atļauju un ka atrašanās vieta ir ieslēgta.</string>
     <string name="sec_location_perm_needed">Lai pievienotu izslēgšanas zonu, nepieciešama atrašanās vietas atļauja.</string>
@@ -795,24 +796,18 @@
     <string name="sec_pin">PIN</string>
     <string name="sec_confirm">Apstiprināt</string>
     <!-- i18n: recovered English values (appended) -->
-    <string name="parking_blind_probe">Aklā zonde (atkļūd.) - vērojiet logcat</string>
-    <string name="parking_blind_probe_hint">Vienreiz izpilda visus novietošanas/kustības opkodus, ignorējot automašīnas vārtus. Palaidiet tikai ar brīvu telpu ap automašīnu - ja automašīna pieņem autonomu komandu, tā var kustēties.</string>
     <string name="herolab_cd_back">Atpakaļ</string>
     <string name="herolab_title">Hero Lab</string>
     <string name="herolab_mode_still">Stāv</string>
     <string name="herolab_mode_charging">Uzlādējas</string>
     <string name="herolab_mode_driving">Brauc</string>
     <!-- i18n: recovered English values (appended) -->
-    <string name="setup_probing">Zondē…</string>
-    <string name="setup_probe_rpa">Zondēt RPA sākumu (0x0A)</string>
-    <string name="setup_probe_error">kļūda: %1$s</string>
-    <string name="setup_car_reply">Automašīnas atbilde: %1$s</string>
 
     <!-- Android Auto tab (AndroidAutoScreen) -->
     <string name="aa_heading">Android Auto uzlabojums</string>
     <string name="aa_enable_feature">Iespējot Android Auto uzlabojumu</string>
     <string name="aa_enable_feature_desc">Automašīnā ieslēdz elektromobiļu maršrutēšanu un Waze policijas brīdinājumus. Pēc noklusējuma izslēgts.</string>
-    <string name="aa_cert_error_desc">OpenZeekr nevarēja nolasīt sertifikātu, kas tam nepieciešams no Android Auto. Pārliecinieties, ka Android Auto ir instalēts un atjaunināts, un pēc tam izvelciet to vēlreiz.</string>
+    <string name="aa_cert_error_desc">ZeekrMate nevarēja nolasīt sertifikātu, kas tam nepieciešams no Android Auto. Pārliecinieties, ka Android Auto ir instalēts un atjaunināts, un pēc tam izvelciet to vēlreiz.</string>
     <string name="aa_what_header">Ko tas dara</string>
     <string name="aa_what_ev_routing">Pievieno elektromobiļu maršrutēšanu pakalpojumam Google Maps.</string>
     <string name="aa_what_police_alerts">Rāda Waze policijas brīdinājumus instrumentu panelī, aizstājot sekundāro karti.</string>
@@ -821,7 +816,7 @@
     <string name="aa_setup_devmode_help">Kā iespējot izstrādātāja iestatījumus (Google rokasgrāmata)</string>
     <string name="aa_setup_step2">Android Auto izstrādātāja iestatījumos izslēdziet Wireless Android Auto.</string>
     <string name="aa_setup_step3">Android Auto iestatījumu trīs punktu izvēlnē atlasiet un palaidiet Head unit server - tam jāpaliek darbībā.</string>
-    <string name="aa_setup_step4">Pirmajā savienojuma reizē turiet tālruni nomodā un atbloķētu - Android parāda sistēmas dialoglodziņu, kurā lūdz ļaut OpenZeekr pievienoties automašīnas Wi-Fi, un jums tas jāapstiprina (to nevar apstiprināt, kamēr ekrāns ir bloķēts).</string>
+    <string name="aa_setup_step4">Pirmajā savienojuma reizē turiet tālruni nomodā un atbloķētu - Android parāda sistēmas dialoglodziņu, kurā lūdz ļaut ZeekrMate pievienoties automašīnas Wi-Fi, un jums tas jāapstiprina (to nevar apstiprināt, kamēr ekrāns ir bloķēts).</string>
     <string name="aa_subtitle">Bezvadu Android Auto manipulators: palaiž automašīnu caur Bluetooth, savieno projekciju, ievada elektromobiļa enerģijas modeli un var zīmēt Waze policiju instrumentu panelī.</string>
     <string name="aa_android_version_notice">Šajā ierīcē darbojas Android %1$s. Bezvadu Android Auto savienošanai nepieciešams Android 13 vai jaunāks; tālāk norādītie iestatījumi joprojām tiek saglabāti, taču pakalpojumu šeit nevar palaist.</string>
     <string name="aa_status_header">Statuss</string>
@@ -918,7 +913,7 @@
     <string name="journey_duration_hm">%1$d h %2$d min</string>
     <string name="journey_duration_m">%1$d min</string>
     <string name="settings_clip_ccc">CCC savienošana</string>
-    <string name="settings_clip_config">OpenZeekr konfigurācija</string>
+    <string name="settings_clip_config">ZeekrMate konfigurācija</string>
     <string name="nav_scroll_left_cd">Ritināt cilnes pa kreisi</string>
     <string name="nav_scroll_right_cd">Ritināt cilnes pa labi</string>
 </resources>

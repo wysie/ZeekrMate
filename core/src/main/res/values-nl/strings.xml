@@ -19,7 +19,7 @@
     <string name="notification_channel_other_description">Kan op de achtergrond bezorgde beveiligingsalarmen en andere autowaarschuwingen zonder herkende categorie bevatten</string>
 
     <!-- ProximityService foreground digital-key service -->
-    <string name="proximity_notif_title">OpenZeekr digitale sleutel actief</string>
+    <string name="proximity_notif_title">ZeekrMate digitale sleutel actief</string>
     <string name="proximity_notif_text">Houdt je sleutel verbonden voor vergrendelen/ontgrendelen</string>
     <string name="proximity_channel_name">Digitale sleutel</string>
 </resources>

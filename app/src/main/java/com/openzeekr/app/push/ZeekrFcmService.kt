@@ -1,7 +1,14 @@
 package com.openzeekr.app.push
 
+import com.openzeekr.app.AppForeground
+import com.openzeekr.app.DepsHolder
+import com.openzeekr.app.remote.remotePushReadings
+import com.openzeekr.app.widget.WidgetSelection
+import com.openzeekr.app.widget.WidgetVehicle
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import com.openzeekr.app.net.model.switchEvent
+import com.openzeekr.app.net.model.messageQuery
 import com.openzeekr.app.net.model.InboxMessage
 import com.openzeekr.app.util.CarNotifier
 import com.openzeekr.app.util.Logx
@@ -35,12 +42,25 @@ class ZeekrFcmService : FirebaseMessagingService() {
         super.onMessageReceived(message)
         val data = message.data
         val notif = message.notification
-        Logx.d(TAG, "onMessageReceived data=$data notif=${notif?.title}")
+        Logx.d(TAG, "onMessageReceived hasNotification=${notif != null}")
 
-        val deepLink = data["url"]                       // zeekr-overseas://… (stock deep link)
+        val deepLink = data["url"] ?: data["redirectUrl"]                       // zeekr-overseas://… (stock deep link)
         // The message-centre packs the human-facing text + display flags into the deep-link query
         // (title / content / showBanner / showToast), not the data keys, for these pushes.
-        val q = deepLink?.let(::queryParams) ?: emptyMap()
+        val q = messageQuery(deepLink)
+        val event = switchEvent(data)
+        val deps = (application as? DepsHolder)?.deps
+        val selection = deps?.let { WidgetSelection.from(it.config.current()) }
+        if (deps != null && selection != null) {
+            val readings = remotePushReadings(deepLink, event + switchEvent(q), selection.vin)
+            if (readings.isNotEmpty()) {
+                if (AppForeground.isForeground) {
+                    readings.forEach(deps.vehicleState.foregroundRefresh::request)
+                } else if (WidgetVehicle.placed(this)) {
+                    WidgetVehicle.enqueue(this, delayMs = 2_000L, forSelection = selection)
+                }
+            }
+        }
 
         // OTA assignment-status push: the LIVE install lifecycle signal (fresher than versionV2 polling).
         // Fan it out so the Updates screen can track the install in real time. Silent (showBanner=false),
@@ -58,11 +78,11 @@ class ZeekrFcmService : FirebaseMessagingService() {
         }
 
         // Prefer the notification payload's title/body, then the data keys, then the deep-link query.
-        val title = notif?.title
+        val title = notif?.title?.ifBlank { null }
             ?: data["title"]?.ifBlank { null }
             ?: q["title"]?.ifBlank { null }
             ?: "Zeekr"
-        val body = notif?.body
+        val body = notif?.body?.ifBlank { null }
             ?: data["content"]?.ifBlank { null }
             ?: data["body"]?.ifBlank { null }
             ?: data["desc"]?.ifBlank { null }
@@ -96,24 +116,12 @@ class ZeekrFcmService : FirebaseMessagingService() {
                 timeMs = message.sentTime.takeIf { it > 0 } ?: System.currentTimeMillis(),
                 read = false,
                 // Read named metadata fields from the query; never classify arbitrary URL text.
+                switchEvent = event,
                 categoryHints = listOf("bizType", "category", "type", "groupType").flatMap { key ->
                     listOfNotNull(data[key], q[key]).filter { it.isNotBlank() }
                 },
             ),
         )
-    }
-
-    /** Parse a `zeekr-overseas://…?a=b&c=d` deep-link query into key→value (URL-decoded). The stock
-     *  links keep the JSON `data` blob as a single value with no raw '&' inside, so a plain split is safe. */
-    private fun queryParams(url: String): Map<String, String> {
-        val q = url.substringAfter('?', "")
-        if (q.isEmpty()) return emptyMap()
-        return q.split('&').mapNotNull { part ->
-            val i = part.indexOf('=')
-            if (i <= 0) return@mapNotNull null
-            val v = part.substring(i + 1)
-            part.substring(0, i) to runCatching { java.net.URLDecoder.decode(v, "UTF-8") }.getOrDefault(v)
-        }.toMap()
     }
 
     /** FCM rotated our token — re-register it with the message centre (if we're logged in). */

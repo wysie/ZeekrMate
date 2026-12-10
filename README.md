@@ -4,9 +4,7 @@ ZeekrMate is a fork of **OpenZeekr**, the Android companion app created by **Emi
 
 [ZeekrMate on GitHub](https://github.com/wysie/ZeekrMate) · [OpenZeekr on GitHub](https://github.com/borconi/openzeekr)
 
-[![Latest release](https://img.shields.io/github/v/release/borconi/openzeekr?label=version&sort=semver)](https://github.com/borconi/openzeekr/releases/latest) · [Download the OpenZeekr APK](https://github.com/borconi/openzeekr/releases/latest) · [OpenZeekr changelog & releases](https://github.com/borconi/openzeekr/releases)
-
-> 📛 **OpenZeekr naming poll** The project stays **OpenZeekr**, but a possible **Google Play** release needs a different public name (Play won't list an app under a brand it isn't affiliated with). Pick **Valet for Zeekr** or **Sidekick for Zeekr**: 👉 **[cast your vote](https://github.com/borconi/openzeekr/discussions/86)**
+Open **Settings → Check for updates** to see the release notes and download the latest stable phone APK. Tap **Install update** to open the Android installer. ZeekrMate verifies the download and signing certificate first. [ZeekrMate releases](https://github.com/wysie/ZeekrMate/releases) For help reading an encrypted diagnostic export, see the [log guide](scripts/README.md).
 
 > 🧪 **Beta — testing in progress.** This is an experimental research project
 > under active development. It's usable and being tested by early users, but expect
@@ -83,6 +81,7 @@ Legend: ✅ working & verified · 🟡 built but **unverified** (may or may not 
 | **Foreground service** (keeps the DK BLE session connected; approach unlock/lock) | ✅ **Working at the car.** Sole owner of the DK link — holds it connected and reconnects on drop; releases it on request so the watch companion can borrow the car's single BLE slot (pause → act → resume), then reclaims it. Screen-off approach uses a hardware-offloaded presence scan (zero-CPU wake) |
 | **Proximity unlock / walk-away lock (RSSI)** | ✅ **Working at the car.** Rides the keep-alive session's connected-GATT RSSI with adaptive cadence (2 s idle → 250 ms burst near the threshold) + EMA smoothing; unlocks on approach and locks on walk-away (zone crossings + a link-loss walk-away lock when the session drops as you leave). Auto-retries a failed unlock by resetting the BLE link |
 | **Vehicle status** | ✅ **Working (EU)** — single GET (`vehicle/status/latest?latest=false&target=new`), tolerant JSON map (lock/doors/SOC/range/climate/odometer/tyres/location). Handles this platform's quirks: SOC lives in `chargeLevel` (not blank `stateOfCharge`); charging derived from live `chargeIAct×chargeUAct` kW (the `isCharging` flag is wrong) |
+| **SIM data balance (ZeekrMate)** | The Sevenfold SIM Store (`rf-mall-h5.sf-universe.com`) provides the combined allowance, remaining data, and active plans, including paid plans, when Zeekr returns an authenticated store session. Other providers show basic vehicle-reported data usage when available. |
 | **Sentry footage / live view** | 🔴 **CN-only — not available on EU (or any overseas) gateway.** `sentinel-monitoring-service` is unrouted (gateway 404 `00A01`); our request is byte-identical to stock, so it's a server-side regional gap, not a client bug. **Hidden in the app for now; back-burner** — see below |
 | **Remote parking (RPA/RSPA)** | 🔴 **Not working — gated by the car.** The full schema is reverse-engineered and implemented (flow, opcodes, 500 ms dead-man heartbeat, challenge auto-answer, RSSI stream, AES-CMAC frame trailer + ECIES `cmacKey` unwrap). But at the car every request is NAK'd (`0x100a`) even with an owner key, armed on the head unit — the car only authorizes RPA for a **DK 3.0 / Secure-Element key**, which a software key can't be. Schema is available; actuation is not reachable. **Breaktrough** on talking to car, **DK 3.0** might not be needed, but to early to conclude.  |
 | **Wear OS companion** (standalone watch app) | ✅ **Working at the car.** Pulls the phone's DK key over the Wear Data Layer (no separate sign-in — same `applicationId` + signing key), then locks/unlocks the car **directly over BLE from the watch**. Arbitrates the car's single BLE peer slot with the phone: stands down while phone Lock-on-approach is on, otherwise runs a pause → act → resume handover so the two never fight for the radio. Hero-style watch face (car render + one-tap lock/unlock) |
@@ -218,13 +217,20 @@ The app is split into two modules: **`:core`** (all BLE/DK/crypto/cloud logic + 
 secrets) and **`:app`** (the Compose UI). The map uses **MapLibre + OpenFreeMap** — free,
 no API key, no Google Play Services.
 
-### Car renders (not shipped)
+### Car renders
 
 The home screen tints a paint "identity card" and lays the car's white render on top.
-Those renders are Zeekr press images, so they're **gitignored** (like the secrets) and
-never published. Drop your own transparent white PNG/WebP per model into
+The press artwork for the 001, X, 7X, 7GT and 9X is a separate release input.
+The phone APK includes the frames and image manifests under `assets/cars/`. GitHub's
+source archive includes the renderer and the 009 frames. To use your own artwork, place a transparent PNG/WebP per model in
 `app/src/main/assets/cars/` as `car_{001,x,7x,7gt,9x}.webp`. If absent, the hero simply
 shows the coloured card with no car — the app still builds and runs.
+
+The Zeekr 009 bundles paintable 360° renders for body-colour and chrome grilles.
+The Grille setting uses an explicitly reported finish in Automatic mode, with
+body colour as the default when the car supplies no finish. The WebP frames
+were rendered in Blender from imperza911's licensed 2024 model and use
+[separate artwork terms](app/src/main/assets/bundled-cars/hero3d/009/LICENSE.txt).
 
 ## Signing (`X-SIGNATURE`)
 

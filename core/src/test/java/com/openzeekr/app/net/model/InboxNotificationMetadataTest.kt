@@ -66,4 +66,23 @@ class InboxNotificationMetadataTest {
         assertEquals(CarNotificationCategory.CHARGING, CarNotificationCategory.forMessage(charge))
         assertEquals(mapOf("102" to listOf("VEHICLE")), Inbox.homeCategories(wrapped))
     }
+
+    @Test
+    fun confirmedZeroClearsStaleRowsAndKeepsNewUnreadInOtherCategories() {
+        val rows = Inbox.parse(Json.parseToJsonElement("""[{"id":"a","customTypeId":"LOG","read":false},{"id":"b","customTypeId":"ALERT","read":false}]"""))
+        fun counts(log: Int, alert: Int) = Inbox.readSummary(Json.parseToJsonElement(
+            """[{"id":"LOG","typeName":"Operation log","unReadNum":$log},{"id":"ALERT","typeName":"Alert","unReadNum":$alert}]"""))
+        assertEquals(listOf(true, true), counts(0, 0).reconcile(rows).map { it.read })
+        assertEquals(listOf(true, false), counts(0, 1).reconcile(rows).map { it.read })
+    }
+
+    @Test
+    fun missingCountsDoNotTurnUnreadRowsIntoReadOnes() {
+        val rows = Inbox.parse(Json.parseToJsonElement("""[{"id":"1","customTypeId":"LOG","read":false}]"""))
+        val partial = Inbox.readSummary(Json.parseToJsonElement(
+            """[{"id":"ALERT","typeName":"Alert","unReadNum":0},{"id":"LOG","typeName":"Operation log","unReadNum":null}]"""))
+        assertEquals(null, partial.total)
+        assertEquals(rows, partial.reconcile(rows))
+        assertEquals(null, Inbox.readSummary(null).total)
+    }
 }

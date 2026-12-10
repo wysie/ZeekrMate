@@ -19,7 +19,7 @@
     <string name="notification_channel_other_description">Pot include alarme de securitate livrate în fundal și alte alerte ale vehiculului fără o categorie recunoscută</string>
 
     <!-- ProximityService foreground digital-key service -->
-    <string name="proximity_notif_title">Cheia digitală OpenZeekr este activă</string>
+    <string name="proximity_notif_title">Cheia digitală ZeekrMate este activă</string>
     <string name="proximity_notif_text">Menține cheia conectată pentru blocare/deblocare</string>
     <string name="proximity_channel_name">Cheie digitală</string>
 </resources>

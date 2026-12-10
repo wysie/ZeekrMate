@@ -9,6 +9,7 @@ import android.content.Intent
 import android.os.PowerManager
 import com.openzeekr.app.DepsHolder
 import com.openzeekr.app.util.Logx
+import com.openzeekr.app.wear.WearLinkArbiter
 
 /**
  * Receives the HARDWARE-OFFLOADED presence scan (see [DkBleManager.armPresenceScan]). The Bluetooth
@@ -23,15 +24,22 @@ class BleScanReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_SCAN_RESULT) return
+        val deps = (context.applicationContext as? DepsHolder)?.deps ?: return
+        val ble = deps.ble
+        val config = deps.config.current()
+        val scanEnabled = config.isAutoProximityEnabled && config.presenceOffloadEnabled
         val callbackType = intent.getIntExtra(BluetoothLeScanner.EXTRA_CALLBACK_TYPE, 0)
         val errorCode = intent.getIntExtra(BluetoothLeScanner.EXTRA_ERROR_CODE, -1)
         if (errorCode != -1) {
             Logx.e("ble", "presence scan error via PendingIntent: $errorCode (controller dropped the offload)")
             // The offloaded scan is gone: clear the armed flag so keep-alive re-arms it.
-            DkBleManager.get(context).onPresenceScanDropped()
-            ProximityService.notifyPresenceLost(context)
+            ble.onPresenceScanDropped()
+            if (scanEnabled) ProximityService.notifyPresenceLost(context)
             return
         }
+
+        // Android may deliver a result queued before the user switched off the scan.
+        if (!scanEnabled) return
 
         @Suppress("UNCHECKED_CAST")
         val results: List<ScanResult> =
@@ -44,7 +52,6 @@ class BleScanReceiver : BroadcastReceiver() {
         val mac = best?.device?.address
         val rssi = best?.rssi
 
-        val ble = (context.applicationContext as? DepsHolder)?.deps?.ble ?: DkBleManager.get(context)
         when (callbackType) {
             ScanSettings.CALLBACK_TYPE_MATCH_LOST -> {
                 Logx.d("ble", "presence MATCH_LOST${if (mac != null) " $mac" else ""} — car out of range")
@@ -54,6 +61,8 @@ class BleScanReceiver : BroadcastReceiver() {
             else -> {
                 // FIRST_MATCH (or ALL_MATCHES fallback): the car just came into range.
                 ble.onPresenceFound()
+                // Keep the range hint for the phone to use when the watch returns the link.
+                if (!config.canConnectFromPresence(WearLinkArbiter.linkSuspended.value)) return
                 when (ble.state.value) {
                     DkBleManager.State.CONNECTING, DkBleManager.State.CONNECTED, DkBleManager.State.SESSION_READY -> {
                         // The scan now stays armed during a session, so it can report the car while we're

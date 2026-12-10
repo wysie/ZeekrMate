@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,18 +16,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Bluetooth
-import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.LocalParking
 import androidx.compose.material.icons.filled.LocationOff
 import androidx.compose.material.icons.filled.Navigation
@@ -44,10 +41,10 @@ import androidx.compose.material.icons.filled.TurnSlightLeft
 import androidx.compose.material.icons.filled.TurnSlightRight
 import androidx.compose.material.icons.filled.UTurnLeft
 import androidx.compose.material.icons.filled.UTurnRight
-import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,7 +64,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
@@ -96,39 +92,60 @@ internal class StudioLocationState(
     val address: String?,
     /** When the position was reported, ready to show, or null when unknown. */
     val updated: String?,
+    val parked: Boolean,
+    val approximate: Boolean,
+    val locationIssue: Int?,
     /** Developer mode: the remote-parking card is shown. */
     val devMode: Boolean,
     val rpa: RpaController.UiState,
 )
 
 @Composable
-internal fun StudioLocationPage(s: StudioLocationState, onNavigate: () -> Unit, rpa: RpaActions, modifier: Modifier = Modifier) {
+internal fun StudioLocationPage(
+    s: StudioLocationState,
+    onNavigate: () -> Unit,
+    findEnabled: Boolean,
+    findBusy: Boolean,
+    onFind: () -> Unit,
+    rpa: RpaActions,
+    modifier: Modifier = Modifier,
+) {
     val lat = s.lat
     val lng = s.lng
     val known = lat != null && lng != null
     val coords = if (lat != null && lng != null) stringResource(R.string.location_coords_fmt, coordinate(lat), coordinate(lng)) else null
     BoxWithConstraints(modifier.fillMaxSize()) {
         // What a card has to lay its content out in: the page less its gutters and the card's own padding.
-        val cardWidth = maxWidth - 56.dp
+        val cardWidth = maxWidth - 72.dp
         val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
         // The map takes the room the page has: nearly all of it when it is the only card, a good third when the
         // remote-parking card follows, and never so little that the pin has no surroundings.
         val mapHeight = if (s.devMode) (maxHeight * 0.4f).coerceIn(200.dp, 340.dp) else (maxHeight - 280.dp).coerceIn(220.dp, 560.dp)
+        val stackActions = maxWidth < 300.dp * fontScale
         StudioPage {
-            StudioPageHeader(
-                stringResource(R.string.nav_tab_location),
-                subtitle = when {
-                    !known -> stringResource(R.string.map_location_unavailable)
-                    s.updated != null -> stringResource(R.string.location_updated_fmt, s.updated)
-                    else -> stringResource(R.string.map_wheres_my_car)
-                },
-            )
-            LocationCard(
-                lat = lat, lng = lng, mapHeight = mapHeight,
+            StudioPageHeader(stringResource(R.string.nav_tab_location))
+            LocationSummary(
+                known = known,
                 place = s.address ?: coords,
-                placeDetail = if (s.address != null) coords else null,
-                onNavigate = onNavigate,
+                placeDetail = listOfNotNull(
+                    stringResource(R.string.vehicle_state_parked).takeIf { known && s.parked },
+                    if (s.approximate) stringResource(R.string.location_approximate) else null,
+                    s.locationIssue?.let { stringResource(it) },
+                    s.updated?.let { stringResource(R.string.location_updated_fmt, it) },
+                ).joinToString(stringResource(R.string.vehicle_join_dot)),
             )
+            if (findEnabled) ButtonPair(
+                stacked = stackActions,
+                first = { m -> StudioButton(stringResource(R.string.design_directions), m,
+                    icon = Icons.Filled.Navigation, enabled = known, onClick = onNavigate) },
+                second = { m -> StudioButton(stringResource(R.string.design_find_car), m, StudioButtonStyle.Outline,
+                    icon = Icons.Filled.FlashOn, enabled = findEnabled, busy = findBusy, onClick = onFind) },
+            ) else StudioButton(stringResource(R.string.design_directions), Modifier.fillMaxWidth(),
+                icon = Icons.Filled.Navigation, enabled = known, onClick = onNavigate)
+            if (known) {
+                CarMap(lat, lng, Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small),
+                    darkMap = Brand.isDark, showLoadStatus = true, previewHeight = mapHeight)
+            }
             if (s.devMode) {
                 RemoteParkingCard(
                     state = s.rpa, a = rpa,
@@ -147,25 +164,17 @@ private fun coordinate(v: Double): String = String.format(Locale.US, "%.5f", v)
 // -------------------------------------------------------------------------------------------- where the car is
 
 @Composable
-private fun LocationCard(lat: Double?, lng: Double?, mapHeight: Dp, place: String?, placeDetail: String?, onNavigate: () -> Unit) {
-    val known = lat != null && lng != null
-    StudioCard(padding = PaddingValues(8.dp), spacing = 0.dp, radius = 28.dp) {
-        Box(Modifier.fillMaxWidth().height(mapHeight).clip(RoundedCornerShape(20.dp)).background(Brand.surface2)) {
-            CarMap(lat, lng, Modifier.matchParentSize())
-            // The map is a display, not a control. This layer takes the touches instead of the map view and
-            // uses none of them, so a drag that starts on the map scrolls the page.
-            Box(Modifier.matchParentSize().pointerInput(Unit) {})
-            if (!known) {
-                // No pin to show: mark the map as empty (the page title says "Location unavailable").
-                Box(Modifier.align(Alignment.Center).size(56.dp).clip(CircleShape).background(Brand.surface), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.LocationOff, null, tint = Brand.muted, modifier = Modifier.size(28.dp))
-                }
-            }
-        }
-        Column(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (place != null) StudioRow(place, subtitle = placeDetail, icon = Icons.Filled.Place, iconTint = Brand.accent)
-            StudioButton(stringResource(R.string.map_navigate_to_car), Modifier.fillMaxWidth(), icon = Icons.Filled.Navigation,
-                enabled = known, onClick = onNavigate)
+private fun LocationSummary(known: Boolean, place: String?, placeDetail: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(if (known) Icons.Filled.Place else Icons.Filled.LocationOff, contentDescription = null,
+            tint = Brand.accent, modifier = Modifier.size(25.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(place ?: stringResource(R.string.map_location_unavailable), fontSize = 19.sp,
+                fontWeight = FontWeight.SemiBold, color = Brand.text)
+            if (placeDetail.isNotEmpty()) Text(placeDetail, fontSize = 14.sp, color = Brand.muted)
         }
     }
 }
@@ -174,7 +183,7 @@ private fun LocationCard(lat: Double?, lng: Double?, mapHeight: Dp, place: Strin
 
 /**
  * Remote parking (developer mode). Top to bottom: what the link is doing, connect and stop, the park-in steps,
- * the six ways out of a space, the hold-to-move pads, and last the debug probe with its warning.
+ * the six ways out of a space, and the hold-to-move pads.
  */
 @Composable
 private fun RemoteParkingCard(state: RpaController.UiState, a: RpaActions, columns: Int, stackButtons: Boolean) {
@@ -235,12 +244,6 @@ private fun RemoteParkingCard(state: RpaController.UiState, a: RpaActions, colum
                 onHold = { a.holdMove(false) }, onRelease = a.releaseMove)
         }
 
-        // Debug: fires every manoeuvre opcode once, whatever the car's gate says. Kept apart from the real
-        // controls, with its warning next to it.
-        StudioDivider()
-        StudioButton(stringResource(R.string.parking_blind_probe), Modifier.fillMaxWidth(), StudioButtonStyle.Outline,
-            icon = Icons.Filled.BugReport, onClick = a.blindProbe)
-        StudioNote(stringResource(R.string.parking_blind_probe_hint), color = Brand.energy, icon = Icons.Filled.WarningAmber)
     }
 }
 
@@ -258,7 +261,7 @@ private fun RpaStatus(state: RpaController.UiState) {
         RpaController.Phase.ERROR -> Icons.Filled.ErrorOutline
         else -> Icons.Filled.LocalParking
     }
-    val shape = RoundedCornerShape(16.dp)
+    val shape = MaterialTheme.shapes.small
     Row(
         Modifier.fillMaxWidth().clip(shape).background(Brand.tint(color)).border(1.dp, color.copy(alpha = 0.45f), shape).padding(12.dp)
             .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
@@ -331,7 +334,7 @@ private fun HoldPad(label: String, icon: ImageVector, modifier: Modifier, onHold
     var held by remember { mutableStateOf(false) }
     val hold by rememberUpdatedState(onHold)
     val release by rememberUpdatedState(onRelease)
-    val shape = RoundedCornerShape(18.dp)
+    val shape = MaterialTheme.shapes.small
     val tint = if (held) Brand.accent else Brand.text
     Column(
         modifier.heightIn(min = 96.dp).clip(shape).background(if (held) Brand.tint(Brand.accent) else Brand.surface2)

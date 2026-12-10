@@ -121,7 +121,7 @@ object ForceUnlockManager {
             Logx.w("forceunlock", "USE_FULL_SCREEN_INTENT not granted (Android 14+) - combo launch may not auto-appear")
 
         val n = NotificationCompat.Builder(ctx, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_logo)
+            .setSmallIcon(R.drawable.ic_zeekrmate_notification)
             .setContentTitle("Car control ready")
             .setContentText("Double-press volume up to unlock the car, volume down to lock.")
             .setPriority(NotificationCompat.PRIORITY_HIGH)

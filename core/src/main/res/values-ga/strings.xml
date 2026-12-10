@@ -19,7 +19,7 @@
     <string name="notification_channel_other_description">D\'fhéadfadh aláraim slándála a sheoltar sa chúlra agus foláirimh cairr eile gan chatagóir aitheanta a bheith san áireamh</string>
 
     <!-- ProximityService foreground digital-key service -->
-    <string name="proximity_notif_title">Eochair dhigiteach OpenZeekr gníomhach</string>
+    <string name="proximity_notif_title">Eochair dhigiteach ZeekrMate gníomhach</string>
     <string name="proximity_notif_text">Ag coinneáil d\'eochair nasctha le haghaidh glasála/díghlasála</string>
     <string name="proximity_channel_name">Eochair dhigiteach</string>
 </resources>

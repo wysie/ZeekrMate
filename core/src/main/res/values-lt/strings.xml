@@ -19,7 +19,7 @@
     <string name="notification_channel_other_description">Gali apimti fone pristatytus saugos signalus ir kitus automobilio įspėjimus be atpažintos kategorijos</string>
 
     <!-- ProximityService foreground digital-key service -->
-    <string name="proximity_notif_title">OpenZeekr skaitmeninis raktas aktyvus</string>
+    <string name="proximity_notif_title">ZeekrMate skaitmeninis raktas aktyvus</string>
     <string name="proximity_notif_text">Palaikomas rakto ryšys užrakinimui/atrakinimui</string>
     <string name="proximity_channel_name">Skaitmeninis raktas</string>
 </resources>

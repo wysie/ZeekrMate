@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">OpenZeekr</string>
+    <string name="app_name">ZeekrMate</string>
     <string name="send_to_car_label">Send til Zeekr</string>
 
     <!-- AppRoot / navigation scaffold -->
@@ -49,7 +49,7 @@
     <string name="nav_support">Støtt ❤️</string>
     <string name="nav_maybe_later">Kanskje senere</string>
     <string name="nav_update_available_title">Oppdatering tilgjengelig</string>
-    <string name="nav_update_available_body">OpenZeekr %1$s er tilgjengelig. Du har %2$s.</string>
+    <string name="nav_update_available_body">ZeekrMate %1$s er tilgjengelig. Du har %2$s.</string>
     <string name="nav_download">Last ned</string>
     <string name="nav_later">Senere</string>
 
@@ -144,10 +144,10 @@
     <string name="settings_ble_logging">BLE-logging</string>
     <string name="settings_ble_logging_desc">Logger BLE-trafikk for digital nøkkel / nærhet (nøkkelmateriale).</string>
     <string name="settings_hero_lab">Hero-lab (grafikktest)</string>
-    <string name="settings_pinging_vehicle">Pinger kjøretøy…</string>
-    <string name="settings_ping_ok">Ping OK - bilen svarte (kommandolenke aktiv).</string>
-    <string name="settings_ping_no_reply">Ping: ingen svar - ikke tilkoblet, eller lenken har hengt seg opp (koble til på Nøkkel-fanen og prøv igjen).</string>
-    <string name="settings_ping_vehicle_btn">Ping kjøretøy (debug)</string>
+    <string name="settings_listening_for_vehicle">Venter på en oppdatering fra bilen…</string>
+    <string name="settings_vehicle_activity_received">Forbindelsen til den digitale nøkkelen er bekreftet.</string>
+    <string name="settings_vehicle_activity_unconfirmed">Ingen ny oppdatering fra bilen. Nøkkelforbindelsen er ubekreftet.</string>
+    <string name="settings_check_key_connection">Sjekk nøkkelforbindelsen</string>
     <string name="settings_fetching_ccc">Henter CCC-paringskode…</string>
     <string name="settings_ccc_result">CCC-paringskode: %1$s\n(BT,NFC-wallet-URL kopiert - åpne på en iPhone)\n\nBT,NFC: %2$s\n\nUWB-probe: %3$s</string>
     <string name="settings_ccc_failed">CCC-paringskode mislyktes: %1$s</string>
@@ -272,8 +272,10 @@
     <string name="vehicle_pos_front_r">Foran H</string>
     <string name="vehicle_pos_rear_l">Bak V</string>
     <string name="vehicle_pos_rear_r">Bak H</string>
-    <string name="vehicle_pos_driver">Fører</string>
-    <string name="vehicle_pos_passenger">Passasjer</string>
+    <string name="sched_seat_rear_left">Andre rad til venstre</string>
+    <string name="sched_seat_rear_right">Andre rad til høyre</string>
+    <string name="vehicle_pos_driver">Førersete</string>
+    <string name="vehicle_pos_passenger">Passasjersete</string>
     <string name="vehicle_section_connectivity">Tilkoblingsdata</string>
     <string name="vehicle_gb">%1$s GB</string>
     <string name="vehicle_stat_used">Brukt</string>
@@ -334,7 +336,7 @@
     <string name="vehicle_fridge_holding">Holder målet</string>
     <string name="vehicle_fridge_running">I gang</string>
     <string name="vehicle_fridge_off">Av</string>
-    <string name="vehicle_fridge_set_temp">Still inn temperaturen (−6 til 50 °C)</string>
+    <string name="vehicle_fridge_set_temp">Still inn temperaturen (%1$d til %2$d °C)</string>
     <string name="vehicle_const_temp">Konst. temp</string>
     <string name="vehicle_defrost">Avising</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->
@@ -348,7 +350,7 @@
     <string name="onb_step_num_2">2</string>
     <string name="onb_step_num_3">3</string>
     <string name="onb_welcome_title">Velkommen</string>
-    <string name="onb_welcome_body">Dette setter opp OpenZeekr for ditt eget Zeekr-kjøretøy i tre raske trinn:</string>
+    <string name="onb_welcome_body">Dette setter opp ZeekrMate for ditt eget Zeekr-kjøretøy i tre raske trinn:</string>
     <string name="onb_bullet_login_title">Logg inn</string>
     <string name="onb_bullet_login_body">Logg inn med Zeekr-kontoen din for å nå skyen og kjøretøyet ditt.</string>
     <string name="onb_bullet_key_title">Digital nøkkel (valgfritt)</string>
@@ -420,7 +422,7 @@
     <string name="setup_connecting_try_again">Kobler til bilen - prøv Kalibrer igjen når tilkoblet</string>
     <string name="setup_reset">Tilbakestill</string>
     <string name="setup_calib_cleared">Kalibrering fjernet - opplåsing ved tilnærming slått av</string>
-    <string name="setup_calib_needed">Opplåsing ved tilnærming krever en engangs kalibreringstur ved bilen din (~2 min). Fram til da forblir den av.</string>
+    <string name="setup_calibration_recommended">Vi anbefaler å kalibrere ved bilen, slik at den låses opp mer pålitelig når du nærmer deg og låses når du går bort.</string>
     <string name="setup_calibrate_btn">Kalibrer ved bilen din</string>
     <string name="setup_toggle_approach_title">Automatisk opplåsing ved tilnærming</string>
     <string name="setup_toggle_approach_sub">Lås opp når du går bort til bilen</string>
@@ -498,8 +500,8 @@
 
     <!-- ===== LogShare (logshare_) ===== -->
     <string name="logshare_failed_nothing">Deling mislyktes - ingenting delt.</string>
-    <string name="logshare_email_subject">OpenZeekr kryptert logg %1$s</string>
-    <string name="logshare_email_body">OpenZeekr kryptert debug-logg vedlagt (bare lesbar for utviklerne).</string>
+    <string name="logshare_email_subject">ZeekrMate kryptert logg %1$s</string>
+    <string name="logshare_email_body">ZeekrMate kryptert debug-logg vedlagt (bare lesbar for utviklerne).</string>
     <string name="logshare_chooser_title">Send kryptert logg</string>
     <string name="logshare_ready">Kryptert logg klar til å sendes - velg e-postappen din.</string>
     <string name="logshare_failed_reason">Deling mislyktes: %1$s</string>
@@ -548,7 +550,7 @@
     <string name="sentry_level_unknown">"?"</string>
     <string name="sentry_download_clip">"  Last ned klipp"</string>
     <string name="sentry_upload_download">"  Last opp + ned"</string>
-    <string name="sentry_clip_description">OpenZeekr Sentry-klipp</string>
+    <string name="sentry_clip_description">ZeekrMate Sentry-klipp</string>
     <string name="sentry_no_events">Ingen Sentry-hendelser i intervallet</string>
     <string name="sentry_load_to_begin">Last inn Sentry-hendelser for å begynne</string>
     <string name="sentry_footage_note">Skyopptak via sentinel-monitoring-service. Live-visning krever RTC-leverandørens SDK (ennå ikke identifisert).</string>
@@ -768,7 +770,6 @@
     <string name="sec_enter_pin">Oppgi PIN</string>
     <string name="sec_glovebox_label">Hanskerom</string>
     <string name="sec_visitor_label">Gjestemodus</string>
-    <string name="sec_send_to_car_note">Send-til-bil er ikke en knapp - OpenZeekr registrerer seg som et delingsmål, så en nål som slippes i Maps går rett til bilens navigasjon.</string>
     <string name="sec_getting_location">Henter posisjonen din…</string>
     <string name="sec_no_location_fix">Kunne ikke få en posisjonsbestemmelse - sjekk posisjonstillatelsen og at posisjon er på.</string>
     <string name="sec_location_perm_needed">Posisjonstillatelse kreves for å legge til en utelukkelsessone.</string>
@@ -796,24 +797,18 @@
     <string name="sec_pin">PIN</string>
     <string name="sec_confirm">Bekreft</string>
     <!-- i18n: recovered English values (appended) -->
-    <string name="parking_blind_probe">Blindprobe (debug) - se logcat</string>
-    <string name="parking_blind_probe_hint">Avfyrer alle parkerings-/forflytningsopkoder én gang og ignorerer bilens gate. Kjør bare med fritt rom rundt bilen - hvis bilen godtar en autonom kommando, kan den bevege seg.</string>
     <string name="herolab_cd_back">Tilbake</string>
     <string name="herolab_title">Hero Lab</string>
     <string name="herolab_mode_still">Stillestående</string>
     <string name="herolab_mode_charging">Lader</string>
     <string name="herolab_mode_driving">Kjører</string>
     <!-- i18n: recovered English values (appended) -->
-    <string name="setup_probing">Prober…</string>
-    <string name="setup_probe_rpa">Probe RPA-start (0x0A)</string>
-    <string name="setup_probe_error">feil: %1$s</string>
-    <string name="setup_car_reply">Bilens svar: %1$s</string>
 
     <!-- Android Auto tab (AndroidAutoScreen) -->
     <string name="aa_heading">Android Auto-forbedring</string>
     <string name="aa_enable_feature">Aktiver Android Auto-forbedring</string>
     <string name="aa_enable_feature_desc">Slår på elbil-ruteplanlegging og politivarsler fra Waze i bilen. Av som standard.</string>
-    <string name="aa_cert_error_desc">OpenZeekr kunne ikke lese sertifikatet den trenger fra Android Auto. Sørg for at Android Auto er installert og oppdatert, og trekk det ut på nytt.</string>
+    <string name="aa_cert_error_desc">ZeekrMate kunne ikke lese sertifikatet den trenger fra Android Auto. Sørg for at Android Auto er installert og oppdatert, og trekk det ut på nytt.</string>
     <string name="aa_what_header">Hva den gjør</string>
     <string name="aa_what_ev_routing">Legger til elbil-ruteplanlegging i Google Maps.</string>
     <string name="aa_what_police_alerts">Viser politivarsler fra Waze på instrumentpanelet og erstatter det sekundære kartet.</string>
@@ -822,7 +817,7 @@
     <string name="aa_setup_devmode_help">Slik aktiverer du utviklerinnstillinger (Google-veiledning)</string>
     <string name="aa_setup_step2">Slå av Wireless Android Auto i utviklerinnstillingene til Android Auto.</string>
     <string name="aa_setup_step3">Velg og start Head unit server fra trepunktsmenyen i Android Auto-innstillingene - den må fortsette å kjøre.</string>
-    <string name="aa_setup_step4">Ved den første tilkoblingen må du holde telefonen våken og opplåst - Android viser en systemdialog som ber deg la OpenZeekr koble til bilens Wi-Fi, og du må godkjenne den (den kan ikke godkjennes mens skjermen er låst).</string>
+    <string name="aa_setup_step4">Ved den første tilkoblingen må du holde telefonen våken og opplåst - Android viser en systemdialog som ber deg la ZeekrMate koble til bilens Wi-Fi, og du må godkjenne den (den kan ikke godkjennes mens skjermen er låst).</string>
     <string name="aa_subtitle">Trådløs Android Auto-manipulator: starter bilen via Bluetooth, bygger bro for projeksjonen, injiserer en energimodell for elbil, og kan tegne Waze-politi på instrumentpanelet.</string>
     <string name="aa_android_version_notice">Denne enheten kjører Android %1$s. Trådløs Android Auto-brobygging krever Android 13 eller nyere; innstillingene nedenfor lagres fortsatt, men tjenesten kan ikke starte her.</string>
     <string name="aa_status_header">Status</string>
@@ -919,7 +914,7 @@
     <string name="journey_duration_hm">%1$d t %2$d min</string>
     <string name="journey_duration_m">%1$d min</string>
     <string name="settings_clip_ccc">CCC-paring</string>
-    <string name="settings_clip_config">OpenZeekr-konfigurasjon</string>
+    <string name="settings_clip_config">ZeekrMate-konfigurasjon</string>
     <string name="nav_scroll_left_cd">Rull faner til venstre</string>
     <string name="nav_scroll_right_cd">Rull faner til høyre</string>
 </resources>

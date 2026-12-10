@@ -4,10 +4,13 @@ import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFact
 import com.openzeekr.app.config.ConfigStore
 import com.openzeekr.app.net.HeaderInterceptor
 import com.openzeekr.app.net.SignInterceptor
+import com.openzeekr.app.net.VehicleRequest
 import com.openzeekr.app.util.Logx
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -18,6 +21,7 @@ import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.Query
+import retrofit2.http.Tag
 
 /**
  * In-app digital-key provisioning (pure Kotlin — no external tooling).
@@ -44,6 +48,7 @@ class DkProvisioning(
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state
+    private val keyRemoval = Mutex()
 
     private companion object {
         // Gateway 429 backoff for create-owner-blu-key (mirrors the stock app's ~5s wait+retry).
@@ -352,35 +357,40 @@ class DkProvisioning(
     /**
      * Revoke + fully remove the digital key. Tells the cloud to delete it (the car then forgets it
      * too), drops the BLE session, and wipes ALL local key material — including the keypair and
-     * deviceId — so nothing reusable stays on the phone. The cloud step is best-effort (it needs an
-     * account + a known dkId); the local wipe ALWAYS runs. The watch copy is purged by the caller
-     * (which has a Context). Fixes "Remove key didn't actually revoke".
+     * deviceId. A cloud-issued key and account are kept for retry if revocation fails. The caller
+     * purges the watch copy after removal succeeds.
      */
-    suspend fun removeKey(): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            val cfg = store.current()
-            val deviceId = identity.deviceId
-            val dkId = identity.credential()?.cloudDkId?.takeIf { it.isNotBlank() }
-            if (dkId != null && cfg.userId.isNotBlank() && cfg.vin.isNotBlank()) {
-                // The car only forgets the key when the CLOUD revoke succeeds, and that revoke is signed by
-                // THIS local key. So a failed revoke must NOT wipe locally: that would strand a still-valid
-                // key on the car with nothing left to sign its removal. Let the failure propagate (no wipe,
-                // no "removed" message) so the user can retry once the car/network is reachable.
-                val sig = identity.signDkMessage(cfg.userId, cfg.vin)
-                val r = api.removeOneKey(RemoveKeyReq(deviceId = deviceId, dkId = dkId, signature = sig))
-                Logx.d("provision", "remove-one-key -> ${r.code}")
-                if (!ok(r.code)) error("cloud revoke failed (code=${r.code}); the key is still active on the car")
-            } else {
-                Logx.w("provision", "remove-one-key skipped (no dkId/account) - local-only key, wiping locally")
+    suspend fun removeKey(): Result<String?> = withContext(Dispatchers.IO) {
+        keyRemoval.withLock {
+            runCatching {
+                val cfg = store.current()
+                val credential = identity.credential()
+                if (credential != null && credential.cloudDkId.isNotBlank()) {
+                    check(cfg.userId.isNotBlank() && cfg.accessToken.isNotBlank()) {
+                        "Sign in again to revoke the digital key"
+                    }
+                    val vin = credential.vin.ifBlank { cfg.vin }
+                    check(vin.isNotBlank() && vin == cfg.vin) {
+                        "Select the vehicle linked to this digital key and try again"
+                    }
+                    val signature = identity.signDkMessage(cfg.userId, vin)
+                    val response = api.removeOneKey(
+                        RemoveKeyReq(deviceId = credential.deviceId, dkId = credential.cloudDkId, signature = signature),
+                        VehicleRequest(vin),
+                    )
+                    Logx.d("provision", "remove-one-key -> ${response.code}")
+                    check(response.success != false && ok(response.code)) { "Cloud revocation failed (code=${response.code}); the digital key is still active" }
+                }
+                ble.clearCredential()
+                identity.wipeAll()
+                ble.clearCertPins()
+                _state.value = State(Step.IDLE, "key removed")
+                Logx.d("provision", "=== key removed ===")
+                credential?.dkId
+            }.onFailure {
+                _state.value = State(Step.ERROR, it.message ?: "remove failed")
+                Logx.w("provision", "removeKey failed: ${it.message}")
             }
-            runCatching { ble.disconnect() }
-            identity.wipeAll()
-            ble.clearCertPins()
-            _state.value = State(Step.IDLE, "key removed")
-            Logx.d("provision", "=== key removed (cloud confirmed, local fully wiped) ===")
-        }.onFailure {
-            _state.value = State(Step.ERROR, it.message ?: "remove failed")
-            Logx.w("provision", "removeKey failed (local key kept for retry): ${it.message}")
         }
     }
 
@@ -474,7 +484,10 @@ interface DkApi {
     /** Revoke this device's key cloud-side; the vehicle then forgets it too. Body
      *  {deviceId, dkId, signature} (captured stock flow, OWNER_KEY_429_FINDINGS.md §6). */
     @POST("$DKC/remove-one-key")
-    suspend fun removeOneKey(@Body body: RemoveKeyReq): DkResp<kotlinx.serialization.json.JsonElement>
+    suspend fun removeOneKey(
+        @Body body: RemoveKeyReq,
+        @Tag vehicle: VehicleRequest? = null,
+    ): DkResp<kotlinx.serialization.json.JsonElement>
 
     /** Tell the cloud to (re)sync the whole key list down to the VEHICLE. This is the call the
      *  stock app makes from its BLE connect flow (ZeekrBleClient.getDksOfCem) and, unlike
@@ -521,7 +534,7 @@ interface DkApi {
 @Serializable data class RepushReq(val deviceId: String, val dkId: String, val signature: String)
 @Serializable data class RemoveKeyReq(val deviceId: String, val dkId: String, val signature: String)
 
-@Serializable data class DkResp<T>(val code: String? = null, val msg: String? = null, val data: T? = null)
+@Serializable data class DkResp<T>(val code: String? = null, val msg: String? = null, val data: T? = null, val success: Boolean? = null)
 @Serializable data class CreateCertReq(val deviceId: String, val csr: String)
 @Serializable data class CertData(val id: String? = null, val cert: String? = null)
 @Serializable data class KeyListReq(

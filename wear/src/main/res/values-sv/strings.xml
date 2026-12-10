@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="wear_getting_key">Hämtar nyckel från telefonen…</string>
-    <string name="wear_open_on_phone">Öppna OpenZeekr på telefonen</string>
+    <string name="wear_open_on_phone">Öppna ZeekrMate på telefonen</string>
     <string name="wear_retry">Försök igen</string>
     <string name="wear_key_phone_not_connected">Telefonen är inte ansluten. Öppna klockappen på telefonen</string>
     <string name="wear_key_asking">Ber telefonen om nyckeln…</string>

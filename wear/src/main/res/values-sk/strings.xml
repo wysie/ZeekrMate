@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="wear_getting_key">Načítava sa kľúč z telefónu…</string>
-    <string name="wear_open_on_phone">Otvorte OpenZeekr v telefóne</string>
+    <string name="wear_open_on_phone">Otvorte ZeekrMate v telefóne</string>
     <string name="wear_retry">Skúsiť znova</string>
     <string name="wear_key_phone_not_connected">Telefón nie je pripojený. Otvorte v ňom aplikáciu hodiniek</string>
     <string name="wear_key_asking">Žiadosť o kľúč z telefónu…</string>

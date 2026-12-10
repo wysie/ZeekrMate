@@ -19,12 +19,12 @@ import java.io.File
  * Settings (login fails before the app opens) can still send us a diagnostic log.
  */
 fun shareEncryptedLog(ctx: Context): String {
-    val blob = LogCrypto.encryptToBase64(Logx.dump())
+    val blob = LogCrypto.encryptToBase64(diagnosticLog(ctx))
         ?: return ctx.getString(R.string.logshare_failed_nothing)
     return runCatching {
         val dir = File(ctx.cacheDir, "exports").apply { mkdirs() }
         val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
-        val file = File(dir, "openzeekr-log-$stamp.txt").apply { writeText(blob) }
+        val file = File(dir, "zeekrmate-log-$stamp.txt").apply { writeText(blob) }
         val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -38,4 +38,11 @@ fun shareEncryptedLog(ctx: Context): String {
         ctx.startActivity(chooser)
         ctx.getString(R.string.logshare_ready)
     }.getOrElse { ctx.getString(R.string.logshare_failed_reason, it.message ?: "") }
+}
+
+
+internal fun diagnosticLog(context: android.content.Context): String {
+    val info = context.packageManager.getPackageInfo(context.packageName, 0)
+    val code = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info)
+    return "ZeekrMate ${info.versionName} (build $code)\n" + Logx.dump()
 }

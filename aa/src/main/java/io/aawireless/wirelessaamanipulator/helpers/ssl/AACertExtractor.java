@@ -104,21 +104,7 @@ public final class AACertExtractor {
         return extractFromApks(ctx, apks, versionCode);
     }
 
-    /** versionCode of an APK sitting on disk (e.g. a downloaded one), or -1. */
-    public static long getArchiveVersionCode(Context ctx, String apkPath) {
-        try {
-            android.content.pm.PackageInfo pi = ctx.getPackageManager().getPackageArchiveInfo(apkPath, 0);
-            return pi != null ? pi.getLongVersionCode() : -1L;
-        } catch (Exception e) {
-            return -1L;
-        }
-    }
-
-    /**
-     * Extract the AA client cert from an arbitrary set of gearhead APK files (the
-     * installed ones, or a freshly downloaded latest build). Same two-pass logic.
-     */
-    public static Result extractFromApks(Context ctx, List<String> apks, long versionCode) throws Exception {
+    private static Result extractFromApks(Context ctx, List<String> apks, long versionCode) throws Exception {
         // --- Pass 1: find the LEAF cert PEM directly in the dex string pool, across
         // ALL apks/dexes. This is independent of class loading and of whether the
         // cert lives in the same class as the key/salt (newer gearhead builds split

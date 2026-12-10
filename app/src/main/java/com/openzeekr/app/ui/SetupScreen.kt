@@ -59,7 +59,6 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.openzeekr.app.R
 import com.openzeekr.app.ble.DkBleManager
-import com.openzeekr.app.ble.DkLockController
 import com.openzeekr.app.ble.DkProvisioning
 import com.openzeekr.app.config.ConfigStore
 import com.openzeekr.app.config.SecretsConfig
@@ -76,7 +75,6 @@ import kotlinx.coroutines.launch
 fun SetupScreen(
     provisioning: DkProvisioning,
     ble: DkBleManager,
-    lock: DkLockController,
     config: ConfigStore,
     calib: com.openzeekr.app.ble.CalibrationTestController,
     sentryAutoArm: com.openzeekr.app.remote.SentryAutoArmer,
@@ -94,7 +92,6 @@ fun SetupScreen(
     // Owner vs shared is known from the vehicle-list (`isOwner`) captured at login — no manual pick.
     val owner = cfg.isOwner
     var confirmRemove by remember { mutableStateOf(false) }
-    var probing by remember { mutableStateOf(false) }
     var showCalib by remember { mutableStateOf(false) }
     // Force-unlock (volume combo on the lock screen) is only ENABLE-able on a phone with a secure lock:
     // without one, anyone could open the car just by waking a swipe-to-unlock screen.
@@ -138,20 +135,7 @@ fun SetupScreen(
         else -> context.getString(R.string.setup_status_not_connected) to Brand.faint
     }
     fun toggleLink() { if (connected || connecting) ble.disconnect() else connect() }
-    // DEBUG probe: fire 0x0110 / CTRL_RPA_START (0x0A) once and surface the car's reply.
-    // Only meaningful with a live session; never sent in normal operation.
-    fun probe() {
-        if (!probing) {
-            probing = true
-            scope.launch {
-                val reply = runCatching { lock.probeRpaStart() }.getOrElse { context.getString(R.string.setup_probe_error, it.message) }
-                probing = false
-                snackbar(context.getString(R.string.setup_car_reply, reply))
-            }
-        }
-    }
-    // The master switch only counts once calibrated; its halves, distances and zones show when both hold.
-    val passiveOn = cfg.proximityEnabled && cfg.isProximityCalibrated
+    val passiveOn = cfg.proximityEnabled
     fun setPassive(on: Boolean) { config.update { it.copy(proximityEnabled = on) } }
     fun openCalibration() {
         if (sessionReady) showCalib = true
@@ -184,7 +168,7 @@ fun SetupScreen(
                     bleState == DkBleManager.State.ERROR -> StudioKeyLink.ERROR
                     else -> StudioKeyLink.OFF
                 },
-                linkText = statusText, sessionReady = sessionReady, probing = probing,
+                linkText = statusText,
                 calibrated = cfg.isProximityCalibrated, calibNear = cfg.calibNearRssi, calibFar = cfg.calibFarRssi,
                 passiveOn = passiveOn, autoUnlock = cfg.autoUnlockOnApproach, autoLock = cfg.autoLockOnWalkAway,
                 unlockDistance = cfg.proximitySensitivity, unlockDistanceHint = unlockDistanceHint, lockDistance = cfg.lockSensitivity,
@@ -194,7 +178,6 @@ fun SetupScreen(
                 onProvision = { provision() },
                 onRemove = { confirmRemove = true },
                 onToggleLink = { toggleLink() },
-                onProbe = { probe() },
                 onPassive = { setPassive(it) },
                 onCalibrate = { openCalibration() },
                 onResetCalibration = { resetCalibration() },
@@ -272,18 +255,9 @@ fun SetupScreen(
                     )
                 }
             }
-            // DEBUG probe (see probe() above): only offered with a live session.
-            if (sessionReady) {
-                GhostButton(
-                    if (probing) stringResource(R.string.setup_probing) else stringResource(R.string.setup_probe_rpa),
-                    Modifier.fillMaxWidth(), tint = Brand.muted,
-                ) { probe() }
-            }
+
         }
 
-        // Passive entry. Approach-unlock is GATED on a one-time at-the-car calibration: the digital key
-        // can be provisioned from the cloud, but the phone's RSSI thresholds can only be learned at the
-        // car, so without calibration the feature stays unavailable (the calibrate button sits on top).
         SectionHeader(stringResource(R.string.setup_passive_entry))
         CockpitCard {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -294,16 +268,13 @@ fun SetupScreen(
                     Text(stringResource(R.string.setup_passive_title), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                     Text(stringResource(R.string.setup_passive_subtitle), color = Brand.muted, fontSize = 12.sp)
                 }
-                // Only togglable once calibrated; the switch reads off until then.
                 Switch(
                     checked = passiveOn,
-                    enabled = cfg.isProximityCalibrated,
                     onCheckedChange = { on -> setPassive(on) },
                     colors = brandSwitchColors(Brand.good),
                 )
             }
 
-            // --- Calibration: the prerequisite, prominent on top of the feature ---
             if (cfg.isProximityCalibrated) {
                 Text(stringResource(R.string.setup_calibrated, cfg.calibNearRssi, cfg.calibFarRssi),
                     color = Brand.good, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
@@ -312,13 +283,10 @@ fun SetupScreen(
                     SelectChip(stringResource(R.string.setup_reset), selected = false) { resetCalibration() }
                 }
             } else {
-                Text(stringResource(R.string.setup_calib_needed), color = Brand.faint, fontSize = 11.5.sp)
+                Text(stringResource(R.string.setup_calibration_recommended), color = Brand.faint, fontSize = 11.5.sp)
                 PrimaryButton(stringResource(R.string.setup_calibrate_btn), Modifier.fillMaxWidth()) { openCalibration() }
             }
 
-            // --- Independent halves: approach-unlock and walk-away-lock toggle separately. The master
-            // switch above + a calibration gate whether the proximity service runs at all; these pick
-            // which half actually actuates (both default on, so an upgrade keeps the old behaviour). ---
             if (passiveOn) {
                 PassiveToggle(
                     stringResource(R.string.setup_toggle_approach_title), stringResource(R.string.setup_toggle_approach_sub),
@@ -332,7 +300,6 @@ fun SetupScreen(
                 ProximityExclusionSection(config, sentryAutoArm)
             }
 
-            // --- Sensitivity: only meaningful once enabled (and thus calibrated) ---
             if (passiveOn) {
                 Text(stringResource(R.string.setup_sensitivity_label), color = Brand.muted, fontSize = 12.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -418,7 +385,7 @@ fun SetupScreen(
         title = { Text(stringResource(R.string.setup_remove_dialog_title)) },
         text = { Text(stringResource(R.string.setup_remove_dialog_body)) },
         confirmButton = {
-            TextButton(onClick = { onRemoveKey(); confirmRemove = false; snackbar(context.getString(R.string.setup_key_removed)) }) {
+            TextButton(onClick = { onRemoveKey(); confirmRemove = false }) {
                 Text(stringResource(R.string.setup_remove), color = Brand.crit)
             }
         },

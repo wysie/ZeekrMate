@@ -19,7 +19,7 @@
     <string name="notification_channel_other_description">Μπορεί να περιλαμβάνει συναγερμούς ασφάλειας που παραδίδονται στο παρασκήνιο και άλλες ειδοποιήσεις οχήματος χωρίς αναγνωρισμένη κατηγορία</string>
 
     <!-- ProximityService foreground digital-key service -->
-    <string name="proximity_notif_title">Το ψηφιακό κλειδί OpenZeekr είναι ενεργό</string>
+    <string name="proximity_notif_title">Το ψηφιακό κλειδί ZeekrMate είναι ενεργό</string>
     <string name="proximity_notif_text">Διατηρεί το κλειδί σας συνδεδεμένο για κλείδωμα/ξεκλείδωμα</string>
     <string name="proximity_channel_name">Ψηφιακό κλειδί</string>
 </resources>

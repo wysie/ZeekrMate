@@ -80,6 +80,9 @@ android {
 
     defaultConfig {
         minSdk = 26
+        val logPublicKey = providers.fileContents(rootProject.layout.projectDirectory.file("tools/log-decrypt/public_key.pem"))
+            .asText.get().lineSequence().filterNot { it.startsWith("-----") }.joinToString("").trim()
+        buildConfigField("String", "LOG_PUBLIC_KEY_B64", "\"$logPublicKey\"")
 
         // The genuinely-secret app-global values now live in the JNI native lib (libozsecrets.so),
         // injected at build time from secrets.properties (see the header generation above and

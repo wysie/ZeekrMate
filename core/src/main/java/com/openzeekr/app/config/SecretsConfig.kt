@@ -1,6 +1,7 @@
 package com.openzeekr.app.config
 
 import android.annotation.SuppressLint
+import com.openzeekr.app.net.model.GrilleFinish
 import com.openzeekr.app.util.NativeSecrets
 import com.openzeekr.core.BuildConfig
 import kotlinx.serialization.SerialName
@@ -85,6 +86,10 @@ data class SecretsConfig(
     /** All vehicles on the account (from the login vehicle-list), for the car switcher. The [vin] above
      *  is whichever of these is active. Empty on a single-car account (still works - [vin] is set). */
     val vehicles: List<VehicleRef> = emptyList(),
+    /** Manual paint by VIN. Values are factory paint names or custom #RRGGBB colours. */
+    val vehiclePaintOverrides: Map<String, String> = emptyMap(),
+    val vehicleShortcuts: Map<String, List<String>> = emptyMap(),
+    val vehicleGrilleOverrides: Map<String, GrilleFinish> = emptyMap(),
     /** Whether this account owns the active vehicle (vehicle-list `isOwner`). Drives the
      *  provisioning path automatically: owner → create-owner-blu-key, shared → key-list. */
     val isOwner: Boolean = false,
@@ -140,16 +145,16 @@ data class SecretsConfig(
     val sigVersion: String = "1.0",
 
     // ---- proximity (RSSI-based approach-unlock / walk-away-lock) ----
-    /** MASTER gate for the whole proximity feature: when on (and [isProximityCalibrated]), the
+    /** MASTER gate for the whole proximity feature: when on, the
      *  foreground key service starts the [com.openzeekr.app.ble.ProximityController]. The two
      *  sub-flags below then decide, INSIDE the controller, which half actually actuates - so the
      *  user can run approach-unlock and walk-away-lock independently. */
     val proximityEnabled: Boolean = false,
-    /** Auto-unlock as you walk UP to the car (approach). Gated by [proximityEnabled] + calibration.
+    /** Auto-unlock as you walk UP to the car (approach). Gated by [proximityEnabled].
      *  Defaults TRUE so an upgrade from a config that only had [proximityEnabled] keeps the old
      *  "both halves on" behaviour (the key is absent in old persisted JSON -> this default applies). */
     val autoUnlockOnApproach: Boolean = true,
-    /** Auto-lock as you walk AWAY from the car. Gated by [proximityEnabled] + calibration. Defaults
+    /** Auto-lock as you walk AWAY from the car. Gated by [proximityEnabled]. Defaults
      *  TRUE for the same upgrade-compatibility reason as [autoUnlockOnApproach]. */
     val autoLockOnWalkAway: Boolean = true,
     /** BLE MAC of the vehicle to range against (blank = strongest advertiser). */
@@ -253,6 +258,7 @@ data class SecretsConfig(
      *  "studio_light", "studio_dark", or "classic" (the original dark cockpit). An unknown value is treated
      *  as the default, so a config written by a newer build still loads. */
     val theme: String = "studio_auto",
+    val slideToUnlock: Boolean = true,
 
     // ---- display units (UI only) ----
     /** Tyre-pressure unit: "bar" | "psi" | "kpa". */
@@ -284,6 +290,7 @@ data class SecretsConfig(
         // account / vehicle identity
         userId = "", accountUuid = "", isOwner = false,
         vin = "", carNickname = "", vehicles = emptyList(),
+        vehiclePaintOverrides = emptyMap(), vehicleGrilleOverrides = emptyMap(), vehicleShortcuts = emptyMap(),
         deviceIdentifier = "", appInstanceId = "",
         // location + car BLE identity
         sentryExclusionZones = emptyList(), proximityExclusionZones = emptyList(),
@@ -410,6 +417,13 @@ data class SecretsConfig(
      * dB weaker than unlock (fixed hysteresis). Lock fires when RSSI falls at/below.
      */
     val effectiveLockRssi: Int get() = effectiveUnlockRssi - LOCK_RSSI_GAP_DB
+
+    /** True when the master switch and at least one automatic proximity action are enabled. */
+    internal val isAutoProximityEnabled: Boolean
+        get() = proximityEnabled && (autoUnlockOnApproach || autoLockOnWalkAway)
+
+    internal fun canConnectFromPresence(watchHasLink: Boolean): Boolean =
+        isAutoProximityEnabled && presenceOffloadEnabled && !watchHasLink
 
     /** True when a proximity calibration exists and is sane: both anchors negative and the door reading
      *  is meaningfully STRONGER (less negative) than the 6 m reading. */

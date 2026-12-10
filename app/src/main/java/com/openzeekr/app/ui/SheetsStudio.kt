@@ -1,5 +1,8 @@
 package com.openzeekr.app.ui
 
+import com.openzeekr.app.net.model.RoofShadeState
+import com.openzeekr.app.net.model.WindowControls
+import com.openzeekr.app.net.model.WindowState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -57,9 +60,11 @@ internal class StudioChargeState(
     val amps: Int?,
     val volts: Int?,
     val timeToFullMin: Int?,
-    val limitPct: Int,
-    val preheatOn: Boolean,
-    val portOpen: Boolean,
+    val limitPct: Float?,
+    val pendingLimit: Int?,
+    val limitError: String?,
+    val batteryConditioning: Boolean, val preheatOn: Boolean?,
+    val portOpen: Boolean?,
     /** Developer mode: show the AC charge-current control. */
     val devMode: Boolean,
     /** "Car reports: 16 A" or "not set yet", ready to show. */
@@ -87,7 +92,7 @@ internal fun ColumnScope.StudioChargeBody(s: StudioChargeState, a: StudioChargeA
     var previewLimit by remember { mutableStateOf<Int?>(null) }
 
     // Charge level, range, and the limit as a handle on the bar.
-    StudioCard(radius = 28.dp, padding = PaddingValues(top = 18.dp, bottom = 16.dp), spacing = 6.dp) {
+    StudioCard(padding = PaddingValues(top = 18.dp, bottom = 16.dp), spacing = 6.dp) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.Bottom) {
@@ -104,33 +109,37 @@ internal fun ColumnScope.StudioChargeBody(s: StudioChargeState, a: StudioChargeA
             }
         }
         ChargeLimitBar(s.soc, s.limitPct, s.charging, Modifier.padding(horizontal = 14.dp),
-            onPreview = { previewLimit = it }, onLimit = a.onLimit)
+            enabled = s.pendingLimit == null, onPreview = { previewLimit = it }, onLimit = a.onLimit)
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(stringResource(R.string.vehicle_charge_limit_target), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
-                Text(stringResource(R.string.vehicle_charge_limit_drag_hint), fontSize = 12.5.sp, color = Brand.muted)
+                val hint = s.pendingLimit?.let { stringResource(R.string.vehicle_charge_limit_pending, it) }
+                    ?: stringResource(R.string.vehicle_charge_limit_drag_hint)
+                Text(hint, fontSize = 12.5.sp, color = Brand.muted)
             }
-            Text(stringResource(R.string.vehicle_pct, (previewLimit ?: s.limitPct).toString()), fontFamily = Brand.display, fontSize = 24.sp,
+            Text(chargeLimitValue(previewLimit?.toFloat() ?: s.limitPct), fontFamily = Brand.display, fontSize = 24.sp,
                 fontWeight = FontWeight.Bold, color = if (previewLimit != null) Brand.accent else Brand.text, maxLines = 1, softWrap = false)
         }
     }
 
+    s.limitError?.let { Text(it, color = Brand.crit) }
     if (s.charging) ChargingStrip(s.powerKw, s.phases, s.amps, s.volts, s.timeToFullMin, s.limitPct)
 
-    StudioCard {
-        StudioSwitchRow(stringResource(R.string.vehicle_batt_temp_title), s.preheatOn,
+    if (s.batteryConditioning) StudioCard {
+        if (s.preheatOn == null) Text(stringResource(R.string.battery_temp_unknown))
+        else StudioSwitchRow(stringResource(R.string.vehicle_batt_temp_title), s.preheatOn,
             subtitle = stringResource(R.string.vehicle_batt_temp_subtitle), onCheckedChange = a.onPreheat)
     }
 
     StudioCard {
         StudioCardTitle(stringResource(R.string.vehicle_charge_port)) {
-            StudioPill(stringResource(if (s.portOpen) R.string.vehicle_label_open else R.string.vehicle_label_closed),
-                if (s.portOpen) Brand.energy else Brand.good)
+            StudioPill(stringResource(when (s.portOpen) { true -> R.string.vehicle_label_open; false -> R.string.vehicle_label_closed; null -> R.string.vehicle_status_unknown }),
+                when (s.portOpen) { true -> Brand.energy; false -> Brand.good; null -> Brand.muted })
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StudioButton(stringResource(R.string.vehicle_open_port), Modifier.weight(1f), StudioButtonStyle.Tonal, enabled = !s.portOpen, onClick = a.onPortOpen)
-            StudioButton(stringResource(R.string.vehicle_close_port), Modifier.weight(1f), StudioButtonStyle.Tonal, enabled = s.portOpen, onClick = a.onPortClose)
+            StudioButton(stringResource(R.string.vehicle_open_port), Modifier.weight(1f), StudioButtonStyle.Tonal, enabled = s.portOpen != true, onClick = a.onPortOpen)
+            StudioButton(stringResource(R.string.vehicle_close_port), Modifier.weight(1f), StudioButtonStyle.Tonal, enabled = s.portOpen != false, onClick = a.onPortClose)
         }
     }
 
@@ -158,43 +167,43 @@ internal fun ColumnScope.StudioChargeBody(s: StudioChargeState, a: StudioChargeA
 
 @Composable
 internal fun StudioWindowsSheet(
-    sunroof: Boolean, sunshade: Boolean,
-    windowsOpen: Boolean, windowsVenting: Boolean, sunroofOpen: Boolean,
+    windows: WindowControls, sunroof: Boolean, sunshade: Boolean,
+    windowState: WindowState, sunroofOpen: Boolean?, shadeState: RoofShadeState,
     onCmd: (Command, String) -> Unit, onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
     StudioSheet(onDismiss, stringResource(R.string.vehicle_label_windows), trailing = {
         StudioPill(
-            stringResource(when { windowsVenting -> R.string.vehicle_status_venting; windowsOpen -> R.string.vehicle_label_open; else -> R.string.vehicle_label_closed }),
-            when { windowsVenting -> Brand.accent; windowsOpen -> Brand.energy; else -> Brand.good },
+            stringResource(windowState.label),
+            when { windowState == WindowState.VENTING -> Brand.accent; windowState == WindowState.OPEN -> Brand.energy; windowState == WindowState.CLOSED -> Brand.good; else -> Brand.muted },
         )
     }) {
-        // The tile that matches what the car reports is the lit one.
-        StudioCard {
+        if (windows.openClose || windows.vent) StudioCard {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StudioChoiceTile(Icons.Filled.KeyboardArrowDown, stringResource(R.string.vehicle_label_open), windowsOpen && !windowsVenting,
+                if (windows.openClose) StudioChoiceTile(Icons.Filled.KeyboardArrowDown, stringResource(R.string.vehicle_label_open), windowState == WindowState.OPEN,
                     Modifier.weight(1f), Brand.energy) { onCmd(Command.WINDOW_OPEN, ctx.getString(R.string.vehicle_cmd_windows_open)) }
-                StudioChoiceTile(Icons.Filled.Air, stringResource(R.string.vehicle_label_vent), windowsVenting,
+                if (windows.vent) StudioChoiceTile(Icons.Filled.Air, stringResource(R.string.vehicle_label_vent), windowState == WindowState.VENTING,
                     Modifier.weight(1f), Brand.accent) { onCmd(Command.WINDOW_VENT, ctx.getString(R.string.vehicle_cmd_windows_vent)) }
-                StudioChoiceTile(Icons.Filled.KeyboardArrowUp, stringResource(R.string.vehicle_label_close), !windowsOpen,
+                if (windows.openClose) StudioChoiceTile(Icons.Filled.KeyboardArrowUp, stringResource(R.string.vehicle_label_close), windowState == WindowState.CLOSED,
                     Modifier.weight(1f), Brand.good) { onCmd(Command.WINDOW_CLOSE, ctx.getString(R.string.vehicle_cmd_windows_close)) }
             }
         }
         if (sunroof) StudioCard {
             StudioCardTitle(stringResource(R.string.vehicle_sunroof)) {
-                StudioPill(stringResource(if (sunroofOpen) R.string.vehicle_label_open else R.string.vehicle_label_closed),
-                    if (sunroofOpen) Brand.energy else Brand.good)
+                StudioPill(stringResource(when (sunroofOpen) { true -> R.string.vehicle_label_open; false -> R.string.vehicle_label_closed; null -> R.string.vehicle_status_unknown }),
+                    when (sunroofOpen) { true -> Brand.energy; false -> Brand.good; null -> Brand.muted })
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StudioChoiceTile(Icons.Filled.KeyboardArrowDown, stringResource(R.string.vehicle_label_open), sunroofOpen,
+                StudioChoiceTile(Icons.Filled.KeyboardArrowDown, stringResource(R.string.vehicle_label_open), sunroofOpen == true,
                     Modifier.weight(1f), Brand.energy) { onCmd(Command.SUNROOF_OPEN, ctx.getString(R.string.vehicle_cmd_sunroof_open)) }
-                StudioChoiceTile(Icons.Filled.KeyboardArrowUp, stringResource(R.string.vehicle_label_close), !sunroofOpen,
+                StudioChoiceTile(Icons.Filled.KeyboardArrowUp, stringResource(R.string.vehicle_label_close), sunroofOpen == false,
                     Modifier.weight(1f), Brand.good) { onCmd(Command.SUNROOF_CLOSE, ctx.getString(R.string.vehicle_cmd_sunroof_close)) }
             }
         }
-        // The sun-shield reports no position, so these are plain actions.
         if (sunshade) StudioCard {
-            StudioCardTitle(stringResource(R.string.vehicle_sunshade))
+            StudioCardTitle(stringResource(R.string.vehicle_sunshade)) {
+                StudioPill(stringResource(shadeState.label), Brand.muted)
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StudioButton(stringResource(R.string.vehicle_label_open), Modifier.weight(1f), StudioButtonStyle.Tonal) {
                     onCmd(Command.SUNSHADE_OPEN, ctx.getString(R.string.vehicle_cmd_sunshade_open))
@@ -211,33 +220,40 @@ internal fun StudioWindowsSheet(
 
 @Composable
 internal fun ColumnScope.StudioFridgeBody(
-    temp: Double, on: Boolean, constTemp: Boolean,
+    on: Boolean?, constTemp: Boolean,
+    displayTemperature: String, temperatureLabel: String,
+    targetLabel: String, rangeLabel: String, modePicker: @Composable () -> Unit,
+    showThermostat: Boolean, canDecrease: Boolean, canIncrease: Boolean,
     onMinus: () -> Unit, onPlus: () -> Unit, onConstTemp: (Boolean) -> Unit, onPower: () -> Unit,
 ) {
-    // Set-point and the power button.
-    StudioCard(radius = 28.dp, padding = PaddingValues(20.dp)) {
+    // Temperature display and the power button.
+    StudioCard(padding = PaddingValues(20.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
-                Text(stringResource(if (on) (if (constTemp) R.string.vehicle_fridge_holding else R.string.vehicle_fridge_running) else R.string.vehicle_fridge_off),
-                    fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = if (on) Brand.accent else Brand.muted)
-                Text(stringResource(R.string.vehicle_celsius, temp.toInt()), fontFamily = Brand.display, fontSize = 56.sp, lineHeight = 60.sp,
+                Text(stringResource(if (on == null) R.string.vehicle_status_unknown else if (on) (if (constTemp) R.string.vehicle_fridge_holding else R.string.vehicle_fridge_running) else R.string.vehicle_fridge_off),
+                    fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = if (on == true) Brand.accent else Brand.muted)
+                Text(temperatureLabel, fontSize = 12.5.sp, color = Brand.muted)
+                Text(displayTemperature, fontFamily = Brand.display, fontSize = 56.sp, lineHeight = 60.sp,
                     fontWeight = FontWeight.Bold, letterSpacing = (-1.5).sp, color = Brand.text, maxLines = 1, softWrap = false)
             }
-            StudioPowerButton(on, stringResource(if (on) R.string.vehicle_climate_stop else R.string.vehicle_climate_start), onPower)
+            StudioPowerButton(on == true, stringResource(if (on == true) R.string.vehicle_climate_stop else R.string.vehicle_climate_start), onPower)
         }
     }
     StudioCard {
-        Text(stringResource(R.string.vehicle_fridge_set_temp), fontSize = 13.sp, color = Brand.muted)
+        modePicker()
+        Text(rangeLabel, fontSize = 13.sp, color = Brand.muted)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             StudioStepper(
-                stringResource(R.string.vehicle_celsius, temp.toInt()),
+                targetLabel,
                 stringResource(R.string.vehicle_step_minus), stringResource(R.string.vehicle_step_plus),
                 stringResource(R.string.vehicle_temp_lower_cd), stringResource(R.string.vehicle_temp_raise_cd),
-                minusEnabled = temp > -6.0, plusEnabled = temp < 50.0, onMinus = onMinus, onPlus = onPlus,
+                minusEnabled = canDecrease, plusEnabled = canIncrease, onMinus = onMinus, onPlus = onPlus,
             )
         }
-        StudioDivider()
-        StudioSwitchRow(stringResource(R.string.vehicle_const_temp), constTemp, icon = Icons.Filled.AcUnit, onCheckedChange = onConstTemp)
+        if (showThermostat) {
+            StudioDivider()
+            StudioSwitchRow(stringResource(R.string.vehicle_const_temp), constTemp, icon = Icons.Filled.AcUnit, onCheckedChange = onConstTemp)
+        }
     }
 }
 
@@ -257,4 +273,11 @@ internal fun StudioPowerButton(on: Boolean, label: String, onClick: () -> Unit) 
         Icon(Icons.Filled.PowerSettingsNew, null, tint = ink, modifier = Modifier.size(26.dp))
         AutoSizeText(label, color = ink, maxFontSize = 12.sp, minFontSize = 9.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.fillMaxWidth())
     }
+}
+
+internal val WindowState.label: Int get() = when (this) {
+    WindowState.OPEN -> R.string.vehicle_label_open
+    WindowState.VENTING -> R.string.vehicle_status_venting
+    WindowState.CLOSED -> R.string.vehicle_label_closed
+    WindowState.UNKNOWN -> R.string.vehicle_status_unknown
 }

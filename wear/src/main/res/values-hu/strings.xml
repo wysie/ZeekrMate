@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="wear_getting_key">Kulcs lekérése a telefonról…</string>
-    <string name="wear_open_on_phone">Nyisd meg az OpenZeekr appot a telefonon</string>
+    <string name="wear_open_on_phone">Nyisd meg az ZeekrMate appot a telefonon</string>
     <string name="wear_retry">Újra</string>
     <string name="wear_key_phone_not_connected">A telefon nincs csatlakozva. Nyisd meg az óra appját a telefonon</string>
     <string name="wear_key_asking">Kulcs kérése a telefontól…</string>

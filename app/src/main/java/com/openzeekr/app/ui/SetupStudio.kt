@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bluetooth
@@ -29,6 +28,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,13 +74,10 @@ internal class StudioKeyState(
     val link: StudioKeyLink,
     /** The link state as a ready sentence ("Connected - ready at the car", "Error: ..."). */
     val linkText: String,
-    /** The encrypted session is up: the debug probe can be sent. */
-    val sessionReady: Boolean,
-    val probing: Boolean,
     val calibrated: Boolean,
     val calibNear: Int,
     val calibFar: Int,
-    /** Passive entry is switched on and calibrated: its two halves, distances and zones apply. */
+    /** Passive entry is switched on. */
     val passiveOn: Boolean,
     val autoUnlock: Boolean,
     val autoLock: Boolean,
@@ -101,7 +98,6 @@ internal class StudioKeyActions(
     val onRemove: () -> Unit,
     /** Connect, or disconnect / stop connecting. */
     val onToggleLink: () -> Unit,
-    val onProbe: () -> Unit,
     val onPassive: (Boolean) -> Unit,
     /** Open the calibration walk (connects first when there is no session yet). */
     val onCalibrate: () -> Unit,
@@ -172,7 +168,7 @@ private fun KeyStatusPill(s: StudioKeyState) {
 @Composable
 private fun KeyLead(title: String, line: String, on: Boolean) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        StudioIconDot(Icons.Filled.VpnKey, tint = if (on) Brand.good else null, onTint = Brand.onGood, size = 48.dp)
+        StudioIconDot(Icons.Filled.VpnKey, tint = if (on) Brand.good else null, size = 48.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(title, fontFamily = Brand.display, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
             Text(line, fontSize = 12.5.sp, color = Brand.muted)
@@ -206,7 +202,7 @@ private fun KeyProvisionCard(s: StudioKeyState, a: StudioKeyActions) {
             stringResource(if (s.owner) R.string.setup_owner_note else R.string.setup_shared_note), on = false)
         // In the order the steps really run. After a failure nothing is ticked: which step failed is not known.
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Brand.surface2).padding(horizontal = 14.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).background(Brand.surface2).padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             listOf(
@@ -260,11 +256,11 @@ private fun KeyLinkCard(s: StudioKeyState, a: StudioKeyActions) {
     StudioCard {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             when (s.link) {
-                StudioKeyLink.CONNECTED -> StudioIconDot(Icons.Filled.BluetoothConnected, tint = Brand.good, onTint = Brand.onGood)
+                StudioKeyLink.CONNECTED -> StudioIconDot(Icons.Filled.BluetoothConnected, tint = Brand.good)
                 StudioKeyLink.CONNECTING -> Box(Modifier.size(40.dp).clip(CircleShape).background(Brand.surface2), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(Modifier.size(18.dp), color = Brand.accent, strokeWidth = 2.dp)
                 }
-                StudioKeyLink.ERROR -> StudioIconDot(Icons.Filled.Warning, tint = Brand.crit, onTint = Brand.onCrit)
+                StudioKeyLink.ERROR -> StudioIconDot(Icons.Filled.Warning, tint = Brand.crit)
                 StudioKeyLink.OFF -> StudioIconDot(Icons.Filled.Bluetooth)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -283,26 +279,20 @@ private fun KeyLinkCard(s: StudioKeyState, a: StudioKeyActions) {
             Modifier.fillMaxWidth(), if (idle) StudioButtonStyle.Primary else StudioButtonStyle.Tonal,
             icon = if (idle) Icons.Filled.Bluetooth else null, onClick = a.onToggleLink,
         )
-        // Debug probe: only offered while a session is up, as in the Classic look.
-        if (s.sessionReady) StudioButton(
-            stringResource(if (s.probing) R.string.setup_probing else R.string.setup_probe_rpa),
-            Modifier.fillMaxWidth(), StudioButtonStyle.Outline, busy = s.probing, onClick = a.onProbe,
-        )
+
     }
 }
 
 // ------------------------------------------------------------------------------------ passive entry
 
-/** The master switch and the calibration it depends on. */
 @Composable
 private fun KeyPassiveCard(s: StudioKeyState, a: StudioKeyActions) {
     StudioCard {
         StudioSwitchRow(
             stringResource(R.string.setup_passive_title), s.passiveOn, subtitle = stringResource(R.string.setup_passive_subtitle),
-            icon = Icons.Filled.Sensors, enabled = s.calibrated, onCheckedChange = a.onPassive,
+            icon = Icons.Filled.Sensors, onCheckedChange = a.onPassive,
         )
         StudioDivider()
-        // Calibrated: a green pill and the two measured levels. Not yet: the note says what is missing.
         StudioCardTitle(stringResource(R.string.setup_studio_calibration)) {
             if (s.calibrated) StudioPill(stringResource(R.string.setup_studio_calibrated), Brand.good)
         }
@@ -316,7 +306,7 @@ private fun KeyPassiveCard(s: StudioKeyState, a: StudioKeyActions) {
                 StudioButton(stringResource(R.string.setup_reset), Modifier.weight(1f).fillMaxHeight(), StudioButtonStyle.Danger, onClick = a.onResetCalibration)
             }
         } else {
-            StudioNote(stringResource(R.string.setup_calib_needed), color = Brand.energy)
+            StudioNote(stringResource(R.string.setup_calibration_recommended), color = Brand.muted)
             StudioButton(stringResource(R.string.setup_calibrate_btn), Modifier.fillMaxWidth(), onClick = a.onCalibrate)
         }
         Text(stringResource(R.string.setup_proximity_footnote), fontSize = 12.sp, color = Brand.muted)

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="wear_getting_key">Hangin telefonist võtit…</string>
-    <string name="wear_open_on_phone">Ava telefonis OpenZeekr</string>
+    <string name="wear_open_on_phone">Ava telefonis ZeekrMate</string>
     <string name="wear_retry">Proovi uuesti</string>
     <string name="wear_key_phone_not_connected">Telefon pole ühendatud. Ava telefonis kellarakendus</string>
     <string name="wear_key_asking">Küsin telefonilt võtit…</string>

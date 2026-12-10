@@ -8,7 +8,11 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import com.openzeekr.app.DepsHolder
 import com.openzeekr.app.net.model.InboxMessage
+import com.openzeekr.app.net.model.messageQuery
+import com.openzeekr.app.net.model.switchEvent
+import com.openzeekr.app.net.model.forDisplay
 import com.openzeekr.core.R
 
 /**
@@ -56,8 +60,15 @@ object CarNotifier {
     /** Post one car message. No-ops (via runCatching) if POST_NOTIFICATIONS isn't granted. */
     fun notify(ctx: Context, msg: InboxMessage) {
         ensureChannels(ctx)
-        val title = msg.title?.takeIf { it.isNotBlank() } ?: "Zeekr"
-        val text = msg.body?.takeIf { it.isNotBlank() }.orEmpty()
+        val display = (ctx.applicationContext as? DepsHolder)?.deps?.control?.displayMessage(msg) ?: msg.forDisplay()
+        if (display.title in setOf("A vehicle setting is on", "A vehicle setting is off")) {
+            val event = msg.switchEvent + switchEvent(messageQuery(msg.redirectUrl))
+            Logx.d("messages", "Unidentified switch: codes=${event.reportCodes}, namedHints=${event.names}, " +
+                "hasMode=${event.modes.isNotEmpty()}, hasVin=${event.vins.isNotEmpty()}, " +
+                "hasOperationId=${event.operationIds.isNotEmpty()}")
+        }
+        val title = display.title?.takeIf { it.isNotBlank() } ?: "Zeekr"
+        val text = display.body?.takeIf { it.isNotBlank() }
         val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
             ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             // Carry the push/message deep link (redirectUrl) so a tap can route to it; harmless
@@ -70,10 +81,10 @@ object CarNotifier {
             )
         }
         val n = NotificationCompat.Builder(ctx, CarNotificationCategory.forMessage(msg).channelId)
-            .setSmallIcon(R.drawable.ic_logo)
+            .setSmallIcon(R.drawable.ic_zeekrmate_notification)
             .setContentTitle(title)
             .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .apply { if (text != null) setStyle(NotificationCompat.BigTextStyle().bigText(text)) }
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
@@ -107,7 +118,7 @@ object CarNotifier {
             )
         }
         val n = NotificationCompat.Builder(ctx, category.channelId)
-            .setSmallIcon(R.drawable.ic_logo)
+            .setSmallIcon(R.drawable.ic_zeekrmate_notification)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))

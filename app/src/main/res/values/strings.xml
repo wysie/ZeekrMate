@@ -1,6 +1,28 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <string name="app_name">OpenZeekr</string>
+    <string name="app_name">ZeekrMate</string>
     <string name="send_to_car_label">Send to Zeekr</string>
+
+    <string name="design_rotate" tools:ignore="MissingTranslation">Drag to rotate</string>
+    <string name="design_cabin_temperature" tools:ignore="MissingTranslation">%1$s inside</string>
+    <string name="design_edit_charge_schedule" tools:ignore="MissingTranslation">Edit charging schedule</string>
+    <string name="design_charge_window" tools:ignore="MissingTranslation">%1$s – %2$s</string>
+    <string name="design_enable_departure" tools:ignore="MissingTranslation">Enable %1$s</string>
+    <string name="design_preferences" tools:ignore="MissingTranslation">Preferences</string>
+    <string name="design_account" tools:ignore="MissingTranslation">Account</string>
+    <string name="design_vehicle_lock" tools:ignore="MissingTranslation">Vehicle lock</string>
+    <string name="design_protection" tools:ignore="MissingTranslation">Protection</string>
+    <string name="design_directions" tools:ignore="MissingTranslation">Directions</string>
+    <string name="design_find_car" tools:ignore="MissingTranslation">Find car</string>
+    <string name="roof_shades_mixed" tools:ignore="MissingTranslation">One open, one closed</string>
+    <string name="find_car_unavailable" tools:ignore="MissingTranslation">No Find car options available for this vehicle.</string>
+    <string name="find_car_horn" tools:ignore="MissingTranslation">Sound horn</string>
+    <string name="find_car_flash_lights" tools:ignore="MissingTranslation">Flash lights</string>
+    <string name="find_car_honk_and_flash" tools:ignore="MissingTranslation">Honk and flash</string>
+    <string name="design_schedule_vehicle_storage" tools:ignore="MissingTranslation">Schedules are saved in your car. If a change fails to save, wake the car and try again.</string>
+    <string name="design_delete_departure" tools:ignore="MissingTranslation">Delete %1$s?</string>
+    <string name="design_delete_departure_body" tools:ignore="MissingTranslation">This removes the departure schedule from the car for everyone who uses it.</string>
+
+    <string name="design_map_unavailable" tools:ignore="MissingTranslation">Map tiles unavailable</string>
 
     <!-- AppRoot / navigation scaffold -->
     <string name="nav_tab_vehicle">Vehicle</string>
@@ -11,6 +33,13 @@
     <string name="nav_tab_updates">Updates</string>
     <string name="nav_tab_android_auto" translatable="false">Android Auto</string>
     <string name="nav_tab_settings">Settings</string>
+    <string name="nav_back">Back</string>
+    <string name="settings_slide_to_unlock">Slide to unlock</string>
+    <string name="settings_slide_to_unlock_hint">Turn off to unlock with one tap in Vehicle and the widget.</string>
+    <string name="inbox_older">Load older messages</string>
+    <string name="settings_vehicle_tools">Vehicle tools</string>
+    <string name="settings_vehicle_updates">Vehicle updates</string>
+    <string name="sec_digital_key_sub">Set up and manage your phone key</string>
     <string name="nav_scroll_left_cd">Scroll tabs left</string>
     <string name="nav_scroll_right_cd">Scroll tabs right</string>
     <string name="nav_signed_out_elsewhere">Signed out - your account was opened on another device (e.g. the Zeekr app). Sign in again to reconnect.</string>
@@ -29,6 +58,8 @@
     <string name="nav_name_your_car_hint">Tap the pencil to name your car</string>
     <string name="nav_messages_cd">Messages</string>
     <string name="nav_unread_cap">99+</string>
+    <string name="nav_rename_failed" tools:ignore="MissingTranslation">Couldn’t save the new name. %1$s</string>
+    <string name="nav_retry_rename" tools:ignore="MissingTranslation">Retry</string>
     <string name="nav_name_car_title">Name your car</string>
     <string name="nav_car_name_label">Car name</string>
     <string name="nav_save">Save</string>
@@ -51,8 +82,20 @@
     <string name="nav_support">Support ❤️</string>
     <string name="nav_maybe_later">Maybe later</string>
     <string name="nav_update_available_title">Update available</string>
-    <string name="nav_update_available_body">OpenZeekr %1$s is available. You have %2$s.</string>
+    <string name="nav_update_available_body">ZeekrMate %1$s is available. You have %2$s.</string>
     <string name="nav_download">Download</string>
+    <string name="app_update_no_apk" tools:ignore="MissingTranslation">This release has no verified phone APK available to download.</string>
+    <string name="app_update_empty_notes" tools:ignore="MissingTranslation">No release notes were provided.</string>
+    <string name="app_update_queued" tools:ignore="MissingTranslation">Waiting to download…</string>
+    <string name="app_update_progress" tools:ignore="MissingTranslation">Downloading · %1$d%%</string>
+    <string name="app_update_verifying" tools:ignore="MissingTranslation">Verifying update…</string>
+    <string name="app_update_failed" tools:ignore="MissingTranslation">Download interrupted. Check your connection and free space, then try again.</string>
+    <string name="app_update_mismatch" tools:ignore="MissingTranslation">This APK could not be verified as an update for this installation.</string>
+    <string name="app_update_install" tools:ignore="MissingTranslation">Install update</string>
+    <string name="app_update_permission" tools:ignore="MissingTranslation">Allow installs from ZeekrMate in Android settings, then tap Install update again.</string>
+    <string name="app_update_install_failed" tools:ignore="MissingTranslation">Android could not open the installer.</string>
+    <string name="app_update_download_size" tools:ignore="MissingTranslation">Download · %1$s</string>
+    <string name="app_update_close" tools:ignore="MissingTranslation">Close</string>
     <string name="nav_later">Later</string>
 
     <!-- OTA / software updates screen -->
@@ -152,10 +195,10 @@
     <string name="settings_ble_logging">BLE logging</string>
     <string name="settings_ble_logging_desc">Logs digital-key / proximity BLE traffic (key material).</string>
     <string name="settings_hero_lab">Hero lab (graphics test)</string>
-    <string name="settings_pinging_vehicle">Pinging vehicle…</string>
-    <string name="settings_ping_ok">Ping OK - the car replied (command link alive).</string>
-    <string name="settings_ping_no_reply">Ping: no reply - not connected, or the link is wedged (connect on the Key tab and retry).</string>
-    <string name="settings_ping_vehicle_btn">Ping vehicle (debug)</string>
+    <string name="settings_listening_for_vehicle">Listening for the car…</string>
+    <string name="settings_vehicle_activity_received">Digital key connected. The car sent an authenticated update.</string>
+    <string name="settings_vehicle_activity_unconfirmed">No recent update from the car. The key connection is unconfirmed.</string>
+    <string name="settings_check_key_connection">Check key connection</string>
     <string name="settings_fetching_ccc">Fetching CCC pairing code…</string>
     <string name="settings_ccc_result">CCC pairing code: %1$s\n(BT,NFC wallet URL copied - open on an iPhone)\n\nBT,NFC: %2$s\n\nUWB probe: %3$s</string>
     <string name="settings_ccc_failed">CCC pairing code failed: %1$s</string>
@@ -176,9 +219,18 @@
     <string name="settings_update_download">%1$s  ↓ download</string>
     <string name="settings_checking_updates">Checking for updates…</string>
     <string name="settings_update_found">Update %1$s is available - see the About section.</string>
+    <string name="settings_update_no_release">ZeekrMate has no published release yet.</string>
+    <string name="settings_update_unavailable">Couldn’t check GitHub for updates. Try again later.</string>
     <string name="settings_update_latest">You are on the latest version.</string>
     <string name="settings_check_updates_btn">Check for updates</string>
-    <string name="settings_about_blurb">OpenZeekr is an independent clean-room research app for your own Zeekr. Not affiliated with Zeekr, Geely or ECARX. MIT licensed.</string>
+    <string name="zeekrmate_about">ZeekrMate is a fork of OpenZeekr. Wysie develops and maintains this version.\n\nIndependent of Zeekr, Geely and ECARX. MIT licensed.</string>
+    <string name="zeekrmate_github">ZeekrMate on GitHub</string>
+    <string name="openzeekr_original_credits">Original OpenZeekr credits</string>
+    <string name="openzeekr_creator">Emil Borconi-Szedressy created OpenZeekr.</string>
+    <string name="openzeekr_github">OpenZeekr on GitHub</string>
+    <string name="zeekrmate_donation_info">If you’d like to support the original project, donations go directly to Emil, the creator of OpenZeekr.</string>
+    <string name="zeekrmate_donate">Donate to Emil</string>
+    <string name="settings_about_blurb">ZeekrMate is an independent fork of OpenZeekr for your own Zeekr. Not affiliated with Zeekr, Geely or ECARX. MIT licensed.</string>
     <string name="settings_credits">Thanks to the community that mapped the cloud first: Wysie, Fryyyyy, mescon.</string>
     <string name="settings_couldnt_open_link">Couldn\'t open the link</string>
     <string name="settings_donate">"  Donate: revolut.me/emilimpd"</string>
@@ -226,11 +278,11 @@
     <string name="settings_log_share">Share</string>
     <string name="settings_log_too_long">This log is too long to copy - use \"Share\" to send it as a file.</string>
     <string name="settings_log_copied_long">Copied, but this log is long - the clipboard/paste may cut it off and make it unreadable. Prefer \"Share (encrypted)\" to send it as a file.</string>
-    <string name="settings_log_copied">Copied - encrypted; only the developers can read it.</string>
+    <string name="settings_log_copied">Encrypted log copied. Wysie can decrypt it.</string>
     <string name="settings_log_copy_failed">Copy failed - nothing copied.</string>
     <string name="settings_log_copy">Copy</string>
     <string name="settings_log_clear">Clear</string>
-    <string name="settings_log_share_hint">\"Share (encrypted)\" sends the log as a file only the developers can read - the best way to report a bug.</string>
+    <string name="settings_log_share_hint">To report a bug to Wysie, share the encrypted log as a file.</string>
     <string name="settings_log_empty">No log yet.</string>
     <string name="settings_account_separator">"  ·  "</string>
     <string name="settings_log_category_ble">BLE</string>
@@ -249,12 +301,30 @@
     <!-- VehicleScreen -->
     <!-- Studio look: Vehicle home -->
     <string name="vehicle_join_dot" translatable="false">" · "</string>
+    <string name="settings_vehicle_paint">Paint colour</string>
+    <string name="settings_vehicle_grille">Grille finish</string>
+    <string name="vehicle_paint">Paint · %1$s</string>
+    <string name="vehicle_grille">Grille · %1$s</string>
+    <string name="vehicle_grille_body_colour">Body colour</string>
+    <string name="vehicle_grille_chrome">Chrome</string>
+    <string name="vehicle_paint_auto">Automatic</string>
+    <string name="vehicle_paint_selected">Selected</string>
+    <string name="vehicle_paint_custom">Custom</string>
+    <string name="vehicle_paint_custom_title">Custom paint</string>
+    <string name="vehicle_paint_hue">Hue</string>
+    <string name="vehicle_paint_saturation">Saturation</string>
+    <string name="vehicle_paint_brightness">Brightness</string>
+    <string name="vehicle_paint_hex">Hex colour</string>
+    <string name="vehicle_paint_hex_error">Enter six hex digits, like #566D63.</string>
     <string name="vehicle_percent_sign" translatable="false" formatted="false">%</string>
     <string name="aa_bullet" translatable="false">•</string>
     <string name="settings_dev_badge" translatable="false">DEV</string>
     <string name="vehicle_deg" translatable="false">%1$s°</string>
     <string name="vehicle_state_parked">Parked</string>
     <string name="vehicle_state_on">On</string>
+    <string name="vehicle_climate_unknown">Unknown</string>
+    <string name="vehicle_climate_on_requested">On requested</string>
+    <string name="vehicle_climate_off_requested">Off requested</string>
     <string name="vehicle_climate_sub">Cabin %1$s · outside %2$s</string>
     <string name="vehicle_charge_limit_short">Limit %1$d%%</string>
     <string name="vehicle_charge_sub_port_open">Limit %1$d%% · port open</string>
@@ -289,6 +359,15 @@
     <string name="vehicle_label_vent">Vent</string>
     <string name="vehicle_label_windows">Windows</string>
     <string name="vehicle_status_venting">Venting</string>
+    <string name="vehicle_status_unknown">Unknown</string>
+    <string name="vehicle_lock_state_unknown">Lock state unknown</string>
+    <string name="vehicle_status_reported_at">Vehicle updated %1$s</string>
+    <string name="vehicle_status_checked_at">Last checked %1$s</string>
+    <string name="vehicle_status_no_report">Waiting for vehicle status</string>
+    <string name="vehicle_status_refresh_failed">Refresh failed · %1$s</string>
+    <string name="vehicle_charge_limit_reported">Limit %1$s</string>
+    <string name="vehicle_charge_limit_pending">Confirming %1$d%%…</string>
+    <string name="vehicle_charge_limit_confirmed">Charge limit confirmed</string>
     <string name="vehicle_status_locked">Locked</string>
     <string name="vehicle_status_unlocked">Unlocked</string>
     <string name="vehicle_status_plugged_in">Plugged in</string>
@@ -305,7 +384,71 @@
     <string name="vehicle_trunk">Trunk</string>
     <string name="vehicle_action_locate">Locate</string>
     <string name="vehicle_action_charge">Charge</string>
+    <string name="result_trunk_open" tools:ignore="MissingTranslation">Trunk opened</string>
+    <string name="result_trunk_lock" tools:ignore="MissingTranslation">Trunk closed</string>
+    <string name="result_trunk_unlock" tools:ignore="MissingTranslation">Trunk unlocked</string>
+    <string name="result_front_trunk" tools:ignore="MissingTranslation">Frunk released</string>
+    <string name="result_window_open" tools:ignore="MissingTranslation">Windows opened</string>
+    <string name="result_window_close" tools:ignore="MissingTranslation">Windows closed</string>
+    <string name="result_window_vent" tools:ignore="MissingTranslation">Windows vented</string>
+    <string name="result_sunroof_open" tools:ignore="MissingTranslation">Sunroof opened</string>
+    <string name="result_sunroof_close" tools:ignore="MissingTranslation">Sunroof closed</string>
+    <string name="result_cabin_on" tools:ignore="MissingTranslation">Cabin ventilation turned on</string>
+    <string name="result_cabin_off" tools:ignore="MissingTranslation">Cabin ventilation turned off</string>
+    <string name="result_defrost_on" tools:ignore="MissingTranslation">Defrost turned on</string>
+    <string name="result_defrost_off" tools:ignore="MissingTranslation">Defrost turned off</string>
+    <string name="result_steer_wheel_on" tools:ignore="MissingTranslation">Steering wheel heating turned on</string>
+    <string name="result_steer_wheel_off" tools:ignore="MissingTranslation">Steering wheel heating turned off</string>
+    <string name="result_battery_preheat_on" tools:ignore="MissingTranslation">Battery preheating turned on</string>
+    <string name="result_battery_preheat_off" tools:ignore="MissingTranslation">Battery preheating turned off</string>
+    <string name="result_charging_on" tools:ignore="MissingTranslation">Charging started</string>
+    <string name="result_charging_off" tools:ignore="MissingTranslation">Charging stopped</string>
+    <string name="result_set_charge_current" tools:ignore="MissingTranslation">Charging current updated</string>
+    <string name="result_seat_heat_on" tools:ignore="MissingTranslation">Seat heating turned on</string>
+    <string name="result_seat_heat_off" tools:ignore="MissingTranslation">Seat heating turned off</string>
+    <string name="result_glovebox_lock" tools:ignore="MissingTranslation">Glovebox locked</string>
+    <string name="result_glovebox_unlock" tools:ignore="MissingTranslation">Glovebox unlocked</string>
+    <string name="result_visitor_on" tools:ignore="MissingTranslation">Visitor mode turned on</string>
+    <string name="result_visitor_off" tools:ignore="MissingTranslation">Visitor mode turned off</string>
+    <string name="result_flash_horn" tools:ignore="MissingTranslation">Lights flashed and horn sounded</string>
+    <string name="result_engine_start" tools:ignore="MissingTranslation">Vehicle started</string>
+    <string name="result_engine_stop" tools:ignore="MissingTranslation">Vehicle stopped</string>
+    <string name="result_no_status" tools:ignore="MissingTranslation">The car doesn’t report the result of this action.</string>
+    <string name="result_flash" tools:ignore="MissingTranslation">Lights flashed</string>
+    <string name="result_honk" tools:ignore="MissingTranslation">Horn sounded</string>
+    <string name="result_sunshade_open" tools:ignore="MissingTranslation">Roof shade opened</string>
+    <string name="result_sunshade_close" tools:ignore="MissingTranslation">Roof shade closed</string>
+    <string name="result_fragrance_on" tools:ignore="MissingTranslation">Fragrance turned on</string>
+    <string name="result_fragrance_off" tools:ignore="MissingTranslation">Fragrance turned off</string>
+    <string name="result_locker_on" tools:ignore="MissingTranslation">Private locker locked</string>
+    <string name="result_locker_off" tools:ignore="MissingTranslation">Private locker unlocked</string>
+    <string name="result_destination_queued" tools:ignore="MissingTranslation">Destination saved for the car’s next sync.</string>
+    <string name="result_cabin_settings" tools:ignore="MissingTranslation">Climate settings updated</string>
+    <string name="result_seat_settings" tools:ignore="MissingTranslation">Seat settings updated</string>
+    <string name="result_trip_saved" tools:ignore="MissingTranslation">Trip schedule saved</string>
+    <string name="result_trip_deleted" tools:ignore="MissingTranslation">Trip schedule deleted</string>
+    <string name="result_trip_enabled" tools:ignore="MissingTranslation">Trip schedule enabled</string>
+    <string name="result_trip_disabled" tools:ignore="MissingTranslation">Trip schedule disabled</string>
+    <string name="result_checking" tools:ignore="MissingTranslation">Checking with the car…</string>
+    <string name="result_fridge_settings" tools:ignore="MissingTranslation">Fridge settings updated</string>
+    <string name="result_sentry_on" tools:ignore="MissingTranslation">Sentry turned on</string>
+    <string name="result_sentry_off" tools:ignore="MissingTranslation">Sentry turned off</string>
+    <string name="result_fridge_on" tools:ignore="MissingTranslation">Fridge turned on</string>
+    <string name="result_fridge_off" tools:ignore="MissingTranslation">Fridge turned off</string>
+    <string name="result_fridge_no_readback" tools:ignore="MissingTranslation">This fridge doesn’t report its power state.</string>
+    <string name="result_climate_on" tools:ignore="MissingTranslation">Climate turned on</string>
+    <string name="result_climate_off" tools:ignore="MissingTranslation">Climate turned off</string>
+    <string name="result_port_open" tools:ignore="MissingTranslation">Charge port opened</string>
+    <string name="result_port_closed" tools:ignore="MissingTranslation">Charge port closed</string>
+    <string name="result_car_locked" tools:ignore="MissingTranslation">Car locked</string>
+    <string name="result_car_unlocked" tools:ignore="MissingTranslation">Car unlocked</string>
+    <string name="result_unconfirmed" tools:ignore="MissingTranslation">The car hasn’t confirmed the change yet.</string>
+    <string name="result_vehicle_changed" tools:ignore="MissingTranslation">The selected vehicle changed.</string>
     <string name="vehicle_cmd_progress">%1$s…</string>
+    <string name="vehicle_climate_requested" tools:ignore="MissingTranslation">Requested</string>
+    <string name="vehicle_cmd_sent" tools:ignore="MissingTranslation">%1$s request sent</string>
+    <string name="vehicle_cmd_unconfirmed" tools:ignore="MissingTranslation">%1$s requested. The car hasn’t confirmed the change yet.</string>
+    <string name="vehicle_request_timeout" tools:ignore="MissingTranslation">The request timed out. Check the car’s current state before trying again.</string>
     <string name="vehicle_cmd_ok">%1$s ✓</string>
     <string name="vehicle_cmd_fail">%1$s ✗ %2$s</string>
     <string name="vehicle_auth_banner_title" tools:ignore="MissingTranslation">Session rejected</string>
@@ -321,9 +464,19 @@
     <string name="vehicle_pos_front_r">Front R</string>
     <string name="vehicle_pos_rear_l">Rear L</string>
     <string name="vehicle_pos_rear_r">Rear R</string>
-    <string name="vehicle_pos_driver">Driver</string>
-    <string name="vehicle_pos_passenger">Passenger</string>
+    <string name="vehicle_pos_driver">Driver seat</string>
+    <string name="vehicle_pos_passenger">Passenger seat</string>
     <string name="vehicle_section_connectivity">Connectivity data</string>
+    <string name="vehicle_sim_balance" tools:ignore="MissingTranslation">SIM balance</string>
+    <string name="vehicle_sim_vehicle_usage" tools:ignore="MissingTranslation">Vehicle-reported data usage</string>
+    <string name="vehicle_sim_unavailable" tools:ignore="MissingTranslation">Combined SIM Store balance is unavailable.</string>
+    <string name="vehicle_sim_last_balance" tools:ignore="MissingTranslation">Couldn’t refresh. Showing the last SIM Store balance.</string>
+    <string name="vehicle_sim_refresh" tools:ignore="MissingTranslation">Refresh</string>
+    <string name="vehicle_sim_refreshing" tools:ignore="MissingTranslation">Refreshing…</string>
+    <string name="vehicle_sim_active_plans" tools:ignore="MissingTranslation">Active plans</string>
+    <string name="vehicle_sim_expires" tools:ignore="MissingTranslation">Expires</string>
+    <string name="vehicle_sim_unlimited" tools:ignore="MissingTranslation">Unlimited</string>
+    <string name="vehicle_sim_mb" tools:ignore="MissingTranslation">%1$s MB</string>
     <string name="vehicle_gb">%1$s GB</string>
     <string name="vehicle_stat_used">Used</string>
     <string name="vehicle_stat_total">Total</string>
@@ -364,9 +517,9 @@
     <string name="vehicle_sunroof">Sunroof</string>
     <string name="vehicle_cmd_sunroof_open">Sunroof open</string>
     <string name="vehicle_cmd_sunroof_close">Sunroof close</string>
-    <string name="vehicle_sunshade">Sun-shield</string>
-    <string name="vehicle_cmd_sunshade_open">Sunshade open</string>
-    <string name="vehicle_cmd_sunshade_close">Sunshade close</string>
+    <string name="vehicle_sunshade">Roof shade</string>
+    <string name="vehicle_cmd_sunshade_open">Open roof shade</string>
+    <string name="vehicle_cmd_sunshade_close">Close roof shade</string>
     <string name="vehicle_trunk_currently_open">Currently open</string>
     <string name="vehicle_trunk_currently_closed">Currently closed</string>
     <string name="vehicle_cmd_trunk_open">Trunk open</string>
@@ -382,8 +535,16 @@
     <string name="vehicle_refrigerator">Refrigerator</string>
     <string name="vehicle_fridge_holding">Holding target</string>
     <string name="vehicle_fridge_running">Running</string>
+    <string name="vehicle_fridge_confirming" tools:ignore="MissingTranslation">Waiting for the car to confirm…</string>
     <string name="vehicle_fridge_off">Off</string>
-    <string name="vehicle_fridge_set_temp">Set the temperature (−6 to 50 °C)</string>
+    <string name="vehicle_fridge_current_temp">Current temperature</string>
+    <string name="vehicle_fridge_target_temp">Target temperature</string>
+    <string name="vehicle_fridge_timer">Fridge timer</string>
+    <string name="vehicle_fridge_timer_setting">Timer · %1$s</string>
+    <string name="vehicle_fridge_timer_minutes">%1$d min</string>
+    <string name="vehicle_fridge_cooling">Cooling</string>
+    <string name="vehicle_fridge_heating">Heating</string>
+    <string name="vehicle_fridge_set_temp">Set the temperature (%1$d to %2$d °C)</string>
     <string name="vehicle_const_temp">Const. temp</string>
     <string name="vehicle_defrost">Defrost</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->
@@ -397,7 +558,7 @@
     <string name="onb_step_num_2">2</string>
     <string name="onb_step_num_3">3</string>
     <string name="onb_welcome_title">Welcome</string>
-    <string name="onb_welcome_body">This sets up OpenZeekr for your own Zeekr vehicle in three quick steps:</string>
+    <string name="onb_welcome_body">This sets up ZeekrMate for your own Zeekr vehicle in three quick steps:</string>
     <string name="onb_bullet_login_title">Log in</string>
     <string name="onb_bullet_login_body">Sign in with your Zeekr account to reach the cloud and your vehicle.</string>
     <string name="onb_bullet_key_title">Digital key (optional)</string>
@@ -426,7 +587,7 @@
     <string name="onb_login_vin_suffix">"  ·  VIN %1$s"</string>
     <string name="onb_login_tap_next">Tap Next to continue.</string>
     <string name="onb_login_share_log">Share diagnostic log</string>
-    <string name="onb_login_share_hint">Login failed? Tap to send us an encrypted diagnostic log (email it to the developer).</string>
+    <string name="onb_login_share_hint">Having trouble signing in? Share an encrypted diagnostic log with Wysie.</string>
     <string name="onb_key_title">Digital key</string>
     <string name="onb_key_desc">Provision this phone as its own Bluetooth key so it can lock and unlock the car up close - even offline. This is optional; you can skip and set it up later from the Key tab.</string>
     <string name="onb_key_ready">✓ Digital key ready</string>
@@ -469,7 +630,7 @@
     <string name="setup_connecting_try_again">Connecting to the car - try Calibrate again once linked</string>
     <string name="setup_reset">Reset</string>
     <string name="setup_calib_cleared">Calibration cleared - approach unlock turned off</string>
-    <string name="setup_calib_needed">Approach unlock needs a one-time calibration walk at your car (~2 min). Until then it stays off.</string>
+    <string name="setup_calibration_recommended">Calibration is recommended for more reliable approach unlock and walk-away lock.</string>
     <string name="setup_calibrate_btn">Calibrate at your car</string>
     <string name="setup_toggle_approach_title">Auto-unlock on approach</string>
     <string name="setup_toggle_approach_sub">Unlock as you walk up to the car</string>
@@ -513,7 +674,7 @@
     <string name="setup_carside_approach_sub">Car unlocks as you walk up</string>
     <string name="setup_carside_walkaway_title">Walk-away auto-lock (car-side)</string>
     <string name="setup_carside_walkaway_sub">Car locks itself as you leave</string>
-    <string name="setup_carside_zone_warning" tools:ignore="MissingTranslation">Once armed, the car runs this on its own and does not know where it is - OpenZeekr\'s exclusion zones cannot hold it back, so it can trigger even at home. Whether the car honours it depends on your market and firmware.</string>
+    <string name="setup_carside_zone_warning" tools:ignore="MissingTranslation">The car runs these independently, including inside app exclusion zones. Availability depends on your vehicle’s market and firmware.</string>
 
     <!-- ===== CarShareScreen (carshare_) ===== -->
     <string name="carshare_cd_back">Back</string>
@@ -548,13 +709,16 @@
 
     <!-- ===== LogShare (logshare_) ===== -->
     <string name="logshare_failed_nothing">Share failed - nothing shared.</string>
-    <string name="logshare_email_subject">OpenZeekr encrypted log %1$s</string>
-    <string name="logshare_email_body">OpenZeekr encrypted debug log attached (readable only by the developers).</string>
+    <string name="logshare_email_subject">ZeekrMate encrypted log %1$s</string>
+    <string name="logshare_email_body">Attached is an encrypted ZeekrMate diagnostic log for Wysie.</string>
     <string name="logshare_chooser_title">Send encrypted log</string>
     <string name="logshare_ready">Encrypted log ready to send - pick your email app.</string>
     <string name="logshare_failed_reason">Share failed: %1$s</string>
 
     <!-- ===== LocationMap (map_) ===== -->
+    <string name="location_near_fmt" tools:ignore="MissingTranslation">Near %1$s</string>
+    <string name="location_approximate" tools:ignore="MissingTranslation">Approximate location</string>
+    <string name="widget_location_last_known" tools:ignore="MissingTranslation">Last known · %1$s</string>
     <string name="map_cd_car_location">Car location</string>
     <string name="map_cd_zone_centre">Zone centre</string>
     <string name="map_my_zeekr">My Zeekr</string>
@@ -568,6 +732,8 @@
     <string name="inbox_marking">Marking…</string>
     <string name="inbox_mark_all_read">Mark all read</string>
     <string name="inbox_marking_all">Marking all as read…</string>
+    <string name="inbox_read_unconfirmed">Could not confirm that all messages are read. Reopen Messages to check.</string>
+    <string name="inbox_read_failed">Could not mark this message as read: %1$s</string>
     <string name="inbox_all_marked">All marked as read ✓</string>
     <string name="inbox_mark_all_failed">Couldn\'t mark all read ✗ %1$s</string>
     <string name="inbox_load_failed_title">Couldn\'t load messages</string>
@@ -598,7 +764,7 @@
     <string name="sentry_level_unknown">"?"</string>
     <string name="sentry_download_clip">"  Download clip"</string>
     <string name="sentry_upload_download">"  Upload + download"</string>
-    <string name="sentry_clip_description">OpenZeekr sentry clip</string>
+    <string name="sentry_clip_description">ZeekrMate sentry clip</string>
     <string name="sentry_no_events">No sentry events in range</string>
     <string name="sentry_load_to_begin">Load sentry events to begin</string>
     <string name="sentry_footage_note">Cloud footage via sentinel-monitoring-service. Live view needs the RTC provider SDK (not identified yet).</string>
@@ -671,6 +837,7 @@
     <string name="ctrl_door_passenger_rear">passenger-rear</string>
     <string name="ctrl_door_trunk">trunk</string>
     <string name="ctrl_doors_trunk">Doors/trunk</string>
+    <string name="ctrl_status_incomplete" tools:ignore="MissingTranslation">Status incomplete</string>
     <string name="ctrl_all_closed">All closed</string>
     <string name="ctrl_open_fmt">Open: %1$s</string>
     <string name="ctrl_updated_fmt">updated %1$s</string>
@@ -759,6 +926,10 @@
     <string name="sched_saving">Saving…</string>
     <string name="sched_save">Save</string>
     <string name="sched_charge_saved">Charging schedule saved ✓</string>
+    <string name="sched_charge_confirming">Waiting for car…</string>
+    <string name="sched_charge_checking">Checking…</string>
+    <string name="sched_charge_check_again">Check again</string>
+    <string name="sched_charge_unconfirmed">The car hasn’t confirmed this charging schedule yet.</string>
     <string name="sched_save_failed">Save failed ✗ %1$s</string>
     <string name="sched_departure_header">Departure schedule</string>
     <string name="sched_departure_desc">Have the cabin (and battery) preconditioned by your departure time on the days you pick.</string>
@@ -770,16 +941,39 @@
     <string name="sched_delete_failed">Delete failed ✗ %1$s</string>
     <string name="sched_add_departure">Add departure</string>
     <string name="sched_awake_note">Schedules are stored on the car (via ms-charge-manage), so the car must be AWAKE to save them. If it\'s been parked a while it may be asleep - wake it (unlock it, open the Zeekr app, or plug in to charge), then save. A save is only confirmed once the car acknowledges it.</string>
-    <string name="sched_departure_created">Departure created ✓</string>
+    <string name="sched_departure_waiting">Waiting for the car to report the new departure…</string>
+    <string name="sched_departure_still_pending">The new departure hasn’t appeared yet. You can check again here.</string>
+    <string name="sched_departure_created">Departure submitted</string>
+    <string name="sched_departure_change_submitted" tools:ignore="MissingTranslation">Departure change submitted. The list shows what the car has reported.</string>
     <string name="sched_create_failed">Create failed ✗ %1$s</string>
     <string name="sched_departure_default">Departure</string>
     <string name="sched_preheat_tag">preheat</string>
     <string name="sched_time_none">-</string>
     <string name="sched_delete_cd">Delete</string>
     <string name="sched_new_departure">New departure</string>
+    <string name="sched_edit_departure">Edit departure</string>
+    <string name="sched_departure_updated">Departure updated</string>
+    <string name="sched_target_temp">Target temperature · %1$.1f °C</string>
+    <string name="sched_seat_ventilation">Seat ventilation</string>
+    <string name="sched_seat_heating">Seat heating</string>
+    <string name="sched_summer_trip">Summer trip</string>
+    <string name="sched_winter_trip">Winter trip</string>
+    <string name="sched_custom_trip">Custom trip</string>
+    <string name="sched_disable_ventilation">Turn off seat ventilation to use seat heating.</string>
+    <string name="sched_disable_heating">Turn off seat heating to use seat ventilation.</string>
+    <string name="sched_seat_third_left">Third-row left</string>
+    <string name="sched_seat_third_right">Third-row right</string>
+    <string name="sched_seat_rear_left">Second-row left</string>
+    <string name="sched_seat_rear_right">Second-row right</string>
+    <string name="sched_seat_off">Off</string>
+    <string name="sched_battery_maintenance">Battery temperature maintenance</string>
+    <string name="sched_pick_comfort">Turn on at least one comfort option.</string>
     <string name="sched_name">Name</string>
     <string name="sched_departure_time">Departure time</string>
     <string name="sched_repeat_on">Repeat on (pick at least one day)</string>
+    <string name="sched_once">Once</string>
+    <string name="sched_cycle">Cycle</string>
+    <string name="sched_departure_limit">You can save up to five departures.</string>
     <string name="sched_cabin_preheat">Cabin preheat</string>
     <string name="sched_battery_preheat">Battery preheat</string>
     <string name="sched_create">Create</string>
@@ -798,10 +992,13 @@
     <string name="sec_action_err">%1$s ✗ %2$s</string>
     <string name="sec_header">Security &amp; access</string>
     <string name="sec_sentry_guard">Sentry guard</string>
+    <string name="sec_refresh_sentry" tools:ignore="MissingTranslation">Refresh the Sentry status and try again.</string>
+    <string name="sec_state_unavailable" tools:ignore="MissingTranslation">Status unavailable</string>
+    <string name="sec_equipment_status" tools:ignore="MissingTranslation">Security controls</string>
     <string name="sec_armed">Armed</string>
     <string name="sec_off">Off</string>
-    <string name="sec_sentry_on">Sentry on</string>
-    <string name="sec_sentry_off">Sentry off</string>
+    <string name="sec_sentry_on">Sentry On</string>
+    <string name="sec_sentry_off">Sentry Off</string>
     <string name="sec_glovebox_lock">Glovebox lock</string>
     <string name="sec_glovebox_locked_sub">Locked · tap to unlock</string>
     <string name="sec_glovebox_unlocked_sub">Unlocked · tap to lock</string>
@@ -818,7 +1015,6 @@
     <string name="sec_enter_pin">Enter PIN</string>
     <string name="sec_glovebox_label">Glovebox</string>
     <string name="sec_visitor_label">Visitor mode</string>
-    <string name="sec_send_to_car_note">Send-to-car isn\'t a button - OpenZeekr registers as a share target, so a pin dropped in Maps goes straight to the car\'s nav.</string>
     <string name="sec_getting_location">Getting your location…</string>
     <string name="sec_no_location_fix">Couldn\'t get a location fix - check location permission and that location is on.</string>
     <string name="sec_location_perm_needed">Location permission is needed to add an exclusion zone.</string>
@@ -832,9 +1028,9 @@
     <string name="sec_add_current_location">"  Add current location"</string>
     <string name="sec_add_on_map">"  Add on map"</string>
     <string name="sec_saved_zone">Saved \"%1$s\".</string>
-    <string name="sec_exclusion_zones_prox">Exclusion zones (no auto-lock/unlock here)</string>
-    <string name="sec_exclusion_zones_prox_note" tools:ignore="MissingTranslation">These only govern OpenZeekr\'s own approach-unlock and walk-away-lock. They do not affect any car-side passive entry you turned on - the car runs that itself, everywhere.</string>
-    <string name="sec_no_zones_prox">None yet. Add your home so the car isn\'t auto-locked or unlocked (and doesn\'t keep chirping) while parked there.</string>
+    <string name="sec_exclusion_zones_prox">App proximity exclusion zones</string>
+    <string name="sec_exclusion_zones_prox_note" tools:ignore="MissingTranslation">The app pauses auto-lock and auto-unlock when it knows the car is parked in a zone. Outside a zone or when the parking location is unknown, your passive-entry settings apply. The car’s built-in passive entry can still run.</string>
+    <string name="sec_no_zones_prox">Add a zone to pause the app’s auto-lock and auto-unlock while parked there.</string>
     <string name="sec_add_exclusion_zone">Add exclusion zone</string>
     <string name="sec_close">Close</string>
     <string name="sec_pan_map_hint">Pan the map so the pin is on the spot - the circle is the zone.</string>
@@ -847,21 +1043,32 @@
     <string name="sec_pin">PIN</string>
     <string name="sec_confirm">Confirm</string>
     <!-- i18n: recovered English values (appended) -->
-    <string name="parking_blind_probe">Blind probe (debug) - watch logcat</string>
-    <string name="parking_blind_probe_hint">Fires all park/move opcodes once, ignoring the car\'s gate. Only run with clear space around the car - if the car accepts an autonomous command it can move.</string>
     <string name="herolab_cd_back">Back</string>
     <string name="herolab_title">Hero Lab</string>
     <string name="herolab_mode_still">Still</string>
     <string name="herolab_mode_charging">Charging</string>
     <string name="herolab_mode_driving">Driving</string>
     <!-- i18n: recovered English values (appended) -->
-    <string name="setup_probing">Probing…</string>
-    <string name="setup_probe_rpa">Probe RPA start (0x0A)</string>
-    <string name="setup_probe_error">error: %1$s</string>
-    <string name="setup_car_reply">Car reply: %1$s</string>
 
     <!-- ===== Home-screen quick-action widget (widget_) ===== -->
-    <string name="widget_description" tools:ignore="MissingTranslation">OpenZeekr quick actions - lock, unlock, trunk, charge port and Sentry.</string>
+    <string name="widget_description" tools:ignore="MissingTranslation">Vehicle battery, range, last reported status and quick controls.</string>
+    <string name="widget_waiting_for_status" tools:ignore="MissingTranslation">Awaiting vehicle status</string>
+    <string name="widget_refresh" tools:ignore="MissingTranslation">Refresh vehicle status</string>
+    <string name="widget_refresh_failed" tools:ignore="MissingTranslation">Couldn’t refresh vehicle status</string>
+    <string name="widget_port_closed" tools:ignore="MissingTranslation">Port closed</string>
+    <string name="widget_refreshing" tools:ignore="MissingTranslation">Refreshing vehicle status…</string>
+    <string name="widget_lock_unknown" tools:ignore="MissingTranslation">Lock unknown</string>
+    <string name="widget_climate_state" tools:ignore="MissingTranslation">A/C %1$s</string>
+    <string name="widget_start_climate" tools:ignore="MissingTranslation">Start climate</string>
+    <string name="widget_stop_climate" tools:ignore="MissingTranslation">Stop climate</string>
+    <string name="widget_trunk_closed" tools:ignore="MissingTranslation">Trunk shut</string>
+    <string name="widget_trunk_open" tools:ignore="MissingTranslation">Trunk open</string>
+    <string name="widget_charge_open" tools:ignore="MissingTranslation">Port open</string>
+    <string name="widget_open_charge_port" tools:ignore="MissingTranslation">Open charge port</string>
+    <string name="widget_close_charge_port" tools:ignore="MissingTranslation">Close charge port</string>
+    <string name="widget_start_sentry" tools:ignore="MissingTranslation">Arm Sentry</string>
+    <string name="widget_stop_sentry" tools:ignore="MissingTranslation">Disarm Sentry</string>
+    <string name="widget_shortcut_description" tools:ignore="MissingTranslation">%1$s. %2$s.</string>
     <string name="widget_open_trunk" tools:ignore="MissingTranslation">Open trunk</string>
     <string name="widget_charge_port" tools:ignore="MissingTranslation">Charge port</string>
     <string name="widget_status_sign_in" tools:ignore="MissingTranslation">Open app to sign in</string>
@@ -873,14 +1080,14 @@
     <string name="widget_trunk_short" tools:ignore="MissingTranslation">Trunk</string>
     <string name="widget_charge_short" tools:ignore="MissingTranslation">Charge port</string>
     <string name="widget_sentry_short" tools:ignore="MissingTranslation">Sentry</string>
-    <string name="widget_sentry_on_short" tools:ignore="MissingTranslation">Sentry on</string>
-    <string name="widget_sentry_off_short" tools:ignore="MissingTranslation">Sentry off</string>
+    <string name="widget_sentry_on_short" tools:ignore="MissingTranslation">Sentry On</string>
+    <string name="widget_sentry_off_short" tools:ignore="MissingTranslation">Sentry Off</string>
 
     <!-- Android Auto tab (AndroidAutoScreen) -->
     <string name="aa_heading">Android Auto Enhancement</string>
     <string name="aa_enable_feature">Enable Android Auto Enhancement</string>
     <string name="aa_enable_feature_desc">Turn on EV routing and Waze police alerts in the car. Off by default.</string>
-    <string name="aa_cert_error_desc">OpenZeekr could not read the certificate it needs from Android Auto. Make sure Android Auto is installed and up to date, then re-extract.</string>
+    <string name="aa_cert_error_desc">ZeekrMate could not read the certificate it needs from Android Auto. Make sure Android Auto is installed and up to date, then re-extract.</string>
     <string name="aa_what_header">What it does</string>
     <string name="aa_what_ev_routing">Adds EV routing to Google Maps.</string>
     <string name="aa_what_police_alerts">Shows police alerts from Waze on the dashboard, replacing the secondary map.</string>
@@ -889,7 +1096,7 @@
     <string name="aa_setup_devmode_help">How to enable developer settings (Google guide)</string>
     <string name="aa_setup_step2">In Android Auto\'s developer settings, turn off Wireless Android Auto.</string>
     <string name="aa_setup_step3">From the Android Auto settings three-dot menu, select and start the Head unit server - it must stay running.</string>
-    <string name="aa_setup_step4">On the first connection, keep your phone awake and unlocked - Android shows a system dialog asking you to let OpenZeekr join the car\'s Wi-Fi, and you must approve it (it cannot be approved while the screen is locked).</string>
+    <string name="aa_setup_step4">On the first connection, keep your phone awake and unlocked - Android shows a system dialog asking you to let ZeekrMate join the car\'s Wi-Fi, and you must approve it (it cannot be approved while the screen is locked).</string>
     <string name="aa_subtitle">Wireless Android Auto manipulator: bootstraps the car over Bluetooth, bridges the projection, injects an EV energy model, and can draw Waze police on the instrument cluster.</string>
     <string name="aa_android_version_notice">This device runs Android %1$s. Wireless Android Auto bridging needs Android 13 or newer; the settings below still save, but the service can\'t start here.</string>
     <string name="aa_status_header">Status</string>
@@ -959,5 +1166,39 @@
     <string name="journey_duration_m">%1$dm</string>
     <string name="sched_join_dot" translatable="false">"  ·  "</string>
     <string name="settings_clip_ccc">CCC pairing</string>
-    <string name="settings_clip_config">OpenZeekr config</string>
+    <string name="settings_clip_config">ZeekrMate config</string>
+    <string name="design_energy_summary">Battery %1$s, range %2$s</string>
+    <string name="design_orbit">Rotate vehicle view</string>
+    <string name="design_orbit_left">Rotate left</string>
+    <string name="design_orbit_right">Rotate right</string>
+    <string name="design_orbit_up">Raise viewpoint</string>
+    <string name="design_orbit_down">Lower viewpoint</string>
+    <string name="shortcut_edit" tools:ignore="MissingTranslation">Quick actions</string>
+    <string name="shortcut_customize" tools:ignore="MissingTranslation">Customise controls</string>
+    <string name="shortcut_done" tools:ignore="MissingTranslation">Done</string>
+    <string name="shortcut_drag" tools:ignore="MissingTranslation">Drag to replace or reorder</string>
+    <string name="shortcut_drag_or_remove" tools:ignore="MissingTranslation">Drag to rearrange, or drag below the row to remove</string>
+    <string name="shortcut_drag_remove" tools:ignore="MissingTranslation">Drag below the row to remove</string>
+    <string name="shortcut_release_remove" tools:ignore="MissingTranslation">Release to remove</string>
+    <string name="shortcut_choose_slot" tools:ignore="MissingTranslation">Tap a slot in the top row</string>
+    <string name="shortcut_choose_control" tools:ignore="MissingTranslation">Tap a replacement or another slot</string>
+    <string name="shortcut_choose_add" tools:ignore="MissingTranslation">Tap a control to add</string>
+    <string name="shortcut_add" tools:ignore="MissingTranslation">Add</string>
+    <string name="shortcut_remove" tools:ignore="MissingTranslation">Remove %1$s</string>
+    <string name="shortcut_fridge_unavailable" tools:ignore="MissingTranslation">Couldn’t read the fridge settings. Open Fridge to check.</string>
+    <string name="share_review_grant">Invite %1$s to the vehicle ending in %2$s? This permanent invitation includes a digital key, remote controls, location and vehicle album access. You can revoke access later.</string>
+    <string name="battery_temp_unknown">Battery temperature maintenance · Unknown</string>
+    <string name="sched_discard_title">Discard your schedule changes?</string>
+    <string name="sched_short_notice">Departure is less than 15 minutes away</string>
+    <string name="sched_short_notice_body">The car may have less time to prepare the cabin.</string>
+    <string name="sched_discard">Discard</string>
+    <string name="sched_save_anyway">Save anyway</string>
+    <string name="sched_keep_editing">Keep editing</string>
+    <string name="journey_export_limit">Exported the first %1$d trips. Choose a shorter date range to export the rest.</string>
+    <string name="widget_location_aged">%1$s · %2$s</string>
+    <string name="location_privacy">The car has paused location sharing in privacy mode.</string>
+    <string name="location_locator_off">Vehicle location sharing is turned off in the car.</string>
+    <string name="location_phone_off">Location is turned off on this phone.</string>
+    <string name="location_service_failure">The location service could not refresh. Try again.</string>
+    <string name="location_services_off">Connected services are turned off in the car.</string>
 </resources>

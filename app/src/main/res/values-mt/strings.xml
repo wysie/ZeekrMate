@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">OpenZeekr</string>
+    <string name="app_name">ZeekrMate</string>
     <string name="send_to_car_label">Ibgħat lil Zeekr</string>
 
     <!-- AppRoot / navigation scaffold -->
@@ -49,7 +49,7 @@
     <string name="nav_support">Appoġġ ❤️</string>
     <string name="nav_maybe_later">Forsi aktar tard</string>
     <string name="nav_update_available_title">Aġġornament disponibbli</string>
-    <string name="nav_update_available_body">OpenZeekr %1$s huwa disponibbli. Inti għandek %2$s.</string>
+    <string name="nav_update_available_body">ZeekrMate %1$s huwa disponibbli. Inti għandek %2$s.</string>
     <string name="nav_download">Niżżel</string>
     <string name="nav_later">Aktar tard</string>
 
@@ -144,10 +144,10 @@
     <string name="settings_ble_logging">Logging BLE</string>
     <string name="settings_ble_logging_desc">Jirreġistra traffiku BLE taċ-ċavetta diġitali / prossimità (materjal taċ-ċavetta).</string>
     <string name="settings_hero_lab">Hero lab (test tal-grafika)</string>
-    <string name="settings_pinging_vehicle">Qed nagħmel ping lill-vettura…</string>
-    <string name="settings_ping_ok">Ping OK - il-karozza wieġbet (link tal-kmand ħaj).</string>
-    <string name="settings_ping_no_reply">Ping: l-ebda tweġiba - mhux konness, jew il-link imwaħħal (ikkonnettja fit-tab Ċavetta u erġa\' pprova).</string>
-    <string name="settings_ping_vehicle_btn">Ping lill-vettura (debug)</string>
+    <string name="settings_listening_for_vehicle">Qed nistennew aġġornament mill-karozza…</string>
+    <string name="settings_vehicle_activity_received">Il-konnessjoni taċ-ċavetta diġitali ġiet ikkonfermata.</string>
+    <string name="settings_vehicle_activity_unconfirmed">Ma wasal ebda aġġornament ġdid mill-karozza. Il-konnessjoni taċ-ċavetta għadha mhix ikkonfermata.</string>
+    <string name="settings_check_key_connection">Iċċekkja l-konnessjoni taċ-ċavetta</string>
     <string name="settings_fetching_ccc">Qed inġib il-kodiċi tal-ippjerjar CCC…</string>
     <string name="settings_ccc_result">Kodiċi tal-ippjerjar CCC: %1$s\n(URL tal-wallet BT,NFC ikkupjat - iftaħ fuq iPhone)\n\nBT,NFC: %2$s\n\nProbe UWB: %3$s</string>
     <string name="settings_ccc_failed">Il-kodiċi tal-ippjerjar CCC falla: %1$s</string>
@@ -272,8 +272,10 @@
     <string name="vehicle_pos_front_r">Quddiem Lem</string>
     <string name="vehicle_pos_rear_l">Wara Xell</string>
     <string name="vehicle_pos_rear_r">Wara Lem</string>
-    <string name="vehicle_pos_driver">Sewwieq</string>
-    <string name="vehicle_pos_passenger">Passiġġier</string>
+    <string name="sched_seat_rear_left">It-tieni ringiela fuq ix-xellug</string>
+    <string name="sched_seat_rear_right">It-tieni ringiela fuq il-lemin</string>
+    <string name="vehicle_pos_driver">Is-sedil tas-sewwieq</string>
+    <string name="vehicle_pos_passenger">Is-sedil tal-passiġġier</string>
     <string name="vehicle_section_connectivity">Dejta tal-konnettività</string>
     <string name="vehicle_gb">%1$s GB</string>
     <string name="vehicle_stat_used">Użat</string>
@@ -334,7 +336,7 @@
     <string name="vehicle_fridge_holding">Qed iżomm il-mira</string>
     <string name="vehicle_fridge_running">Qed jaħdem</string>
     <string name="vehicle_fridge_off">Mitfi</string>
-    <string name="vehicle_fridge_set_temp">Issettja t-temperatura (−6 sa 50 °C)</string>
+    <string name="vehicle_fridge_set_temp">Issettja t-temperatura (%1$d sa %2$d °C)</string>
     <string name="vehicle_const_temp">Temp. kostanti</string>
     <string name="vehicle_defrost">Defrost</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->
@@ -348,7 +350,7 @@
     <string name="onb_step_num_2">2</string>
     <string name="onb_step_num_3">3</string>
     <string name="onb_welcome_title">Merħba</string>
-    <string name="onb_welcome_body">Dan jissettja OpenZeekr għall-vettura Zeekr tiegħek stess fi tliet passi ħfief:</string>
+    <string name="onb_welcome_body">Dan jissettja ZeekrMate għall-vettura Zeekr tiegħek stess fi tliet passi ħfief:</string>
     <string name="onb_bullet_login_title">Illoggja</string>
     <string name="onb_bullet_login_body">Illoggja bil-kont Zeekr tiegħek biex tilħaq il-cloud u l-vettura tiegħek.</string>
     <string name="onb_bullet_key_title">Ċavetta diġitali (fakultattiva)</string>
@@ -420,7 +422,7 @@
     <string name="setup_connecting_try_again">Qed jikkonnettja mal-karozza - erġa\' pprova Kkalibra ladarba konness</string>
     <string name="setup_reset">Irrisettja</string>
     <string name="setup_calib_cleared">Kalibrazzjoni mħassra - il-ftuħ fuq l-avviċinament intefa</string>
-    <string name="setup_calib_needed">Il-ftuħ fuq l-avviċinament jeħtieġ mixja ta\' kalibrazzjoni ta\' darba ħdejn il-karozza tiegħek (~2 min). Sa dakinhar jibqa\' mitfi.</string>
+    <string name="setup_calibration_recommended">Nirrakkomandaw li tikkalibra ħdejn il-karozza biex tinfetaħ b’mod aktar affidabbli meta tersaq lejha u tissakkar meta titbiegħed.</string>
     <string name="setup_calibrate_btn">Kkalibra ħdejn il-karozza tiegħek</string>
     <string name="setup_toggle_approach_title">Ftuħ awtomatiku fuq l-avviċinament</string>
     <string name="setup_toggle_approach_sub">Iftaħ hekk kif timxi lejn il-karozza</string>
@@ -498,8 +500,8 @@
 
     <!-- ===== LogShare (logshare_) ===== -->
     <string name="logshare_failed_nothing">Il-qsim falla - xejn ma ġie maqsum.</string>
-    <string name="logshare_email_subject">Log kriptat OpenZeekr %1$s</string>
-    <string name="logshare_email_body">Log tad-debug kriptat ta\' OpenZeekr mehmuż (jinqara biss mill-iżviluppaturi).</string>
+    <string name="logshare_email_subject">Log kriptat ZeekrMate %1$s</string>
+    <string name="logshare_email_body">Log tad-debug kriptat ta\' ZeekrMate mehmuż (jinqara biss mill-iżviluppaturi).</string>
     <string name="logshare_chooser_title">Ibgħat log kriptat</string>
     <string name="logshare_ready">Log kriptat lest biex jintbagħat - agħżel l-app tal-email tiegħek.</string>
     <string name="logshare_failed_reason">Il-qsim falla: %1$s</string>
@@ -548,7 +550,7 @@
     <string name="sentry_level_unknown">"?"</string>
     <string name="sentry_download_clip">"  Niżżel il-clip"</string>
     <string name="sentry_upload_download">"  Upload + download"</string>
-    <string name="sentry_clip_description">Clip Sentry ta\' OpenZeekr</string>
+    <string name="sentry_clip_description">Clip Sentry ta\' ZeekrMate</string>
     <string name="sentry_no_events">L-ebda avveniment Sentry fil-firxa</string>
     <string name="sentry_load_to_begin">Tella\' l-avvenimenti Sentry biex tibda</string>
     <string name="sentry_footage_note">Filmati mill-cloud permezz ta\' sentinel-monitoring-service. Il-view live jeħtieġ l-SDK tal-fornitur RTC (għadu mhux identifikat).</string>
@@ -768,7 +770,6 @@
     <string name="sec_enter_pin">Daħħal il-PIN</string>
     <string name="sec_glovebox_label">Glovebox</string>
     <string name="sec_visitor_label">Modalità viżitatur</string>
-    <string name="sec_send_to_car_note">Send-to-car mhux buttuna - OpenZeekr jirreġistra bħala mira ta\' kondiviżjoni, allura pin imwaddab f\'Maps imur dritt lejn in-navigazzjoni tal-karozza.</string>
     <string name="sec_getting_location">Qed niġbor il-pożizzjoni tiegħek…</string>
     <string name="sec_no_location_fix">Ma stajtx niksib il-pożizzjoni - iċċekkja l-permess tal-pożizzjoni u li l-pożizzjoni hija mixgħula.</string>
     <string name="sec_location_perm_needed">Il-permess tal-pożizzjoni huwa meħtieġ biex iżżid żona ta\' esklużjoni.</string>
@@ -796,24 +797,18 @@
     <string name="sec_pin">PIN</string>
     <string name="sec_confirm">Ikkonferma</string>
     <!-- i18n: recovered English values (appended) -->
-    <string name="parking_blind_probe">Probe għami (debug) - ara l-logcat</string>
-    <string name="parking_blind_probe_hint">Jispara l-opcodes kollha tal-parkeġġ/moviment darba, billi jinjora l-gate tal-karozza. Ħaddem biss bi spazju ħieles madwar il-karozza - jekk il-karozza taċċetta kmand awtonomu tista\' tiċċaqlaq.</string>
     <string name="herolab_cd_back">Lura</string>
     <string name="herolab_title">Hero Lab</string>
     <string name="herolab_mode_still">Wieqaf</string>
     <string name="herolab_mode_charging">Qed jiċċarġja</string>
     <string name="herolab_mode_driving">Qed issuq</string>
     <!-- i18n: recovered English values (appended) -->
-    <string name="setup_probing">Qed niprova…</string>
-    <string name="setup_probe_rpa">Probe tal-bidu RPA (0x0A)</string>
-    <string name="setup_probe_error">żball: %1$s</string>
-    <string name="setup_car_reply">Tweġiba tal-karozza: %1$s</string>
 
     <!-- Android Auto tab (AndroidAutoScreen) -->
     <string name="aa_heading">Titjib ta\' Android Auto</string>
     <string name="aa_enable_feature">Attiva t-titjib ta\' Android Auto</string>
     <string name="aa_enable_feature_desc">Jattiva r-routing ghall-vetturi elettrici u l-avzi tal-pulizija minn Waze fil-karozza. Mitfi b\'mod awtomatiku.</string>
-    <string name="aa_cert_error_desc">OpenZeekr ma setax jaqra c-certifikat li jehtieg minn Android Auto. Kun zgur li Android Auto huwa installat u aggornat, imbaghad erga\' estrattu.</string>
+    <string name="aa_cert_error_desc">ZeekrMate ma setax jaqra c-certifikat li jehtieg minn Android Auto. Kun zgur li Android Auto huwa installat u aggornat, imbaghad erga\' estrattu.</string>
     <string name="aa_what_header">X\'jaghmel</string>
     <string name="aa_what_ev_routing">Izid ir-routing ghall-vetturi elettrici ma\' Google Maps.</string>
     <string name="aa_what_police_alerts">Juri l-avzi tal-pulizija minn Waze fuq id-dashboard, u jissostitwixxi l-mappa sekondarja.</string>
@@ -822,7 +817,7 @@
     <string name="aa_setup_devmode_help">Kif tattiva s-settings tal-izviluppatur (gwida ta\' Google)</string>
     <string name="aa_setup_step2">Fis-settings tal-izviluppatur ta\' Android Auto, itfi Wireless Android Auto.</string>
     <string name="aa_setup_step3">Mill-menu bi tliet tikek fis-settings ta\' Android Auto, aghzel u ibda l-Head unit server - irid jibqa\' ghaddej.</string>
-    <string name="aa_setup_step4">Mal-ewwel konnessjoni, zomm il-telefon imqajjem u mhux imsakkar - Android juri djalogu tas-sistema li jitolbok tippermetti lil OpenZeekr jinghaqad mal-Wi-Fi tal-karozza, u trid tapprovah (ma jistax jigi approvat waqt li l-iskrin ikun imsakkar).</string>
+    <string name="aa_setup_step4">Mal-ewwel konnessjoni, zomm il-telefon imqajjem u mhux imsakkar - Android juri djalogu tas-sistema li jitolbok tippermetti lil ZeekrMate jinghaqad mal-Wi-Fi tal-karozza, u trid tapprovah (ma jistax jigi approvat waqt li l-iskrin ikun imsakkar).</string>
     <string name="aa_subtitle">Manipulatur tal-Android Auto bla fili: jibda l-karozza permezz tal-Bluetooth, jgħaqqad il-projezzjoni, jinjetta mudell tal-enerġija ta\' vettura elettrika, u jista\' jpinġi l-pulizija ta\' Waze fuq il-pannell tal-istrumenti.</string>
     <string name="aa_android_version_notice">Dan l-apparat qed juża l-Android %1$s. Il-qlib tal-Android Auto bla fili jeħtieġ l-Android 13 jew aktar ġdid; is-settings hawn taħt xorta jiġu ssejvjati, imma s-servizz ma jistax jibda hawn.</string>
     <string name="aa_status_header">Status</string>
@@ -919,7 +914,7 @@
     <string name="journey_duration_hm">%1$d h %2$d min</string>
     <string name="journey_duration_m">%1$d min</string>
     <string name="settings_clip_ccc">Ippjerjar CCC</string>
-    <string name="settings_clip_config">Konfigurazzjoni ta\' OpenZeekr</string>
+    <string name="settings_clip_config">Konfigurazzjoni ta\' ZeekrMate</string>
     <string name="nav_scroll_left_cd">Skrollja t-tabs lejn ix-xellug</string>
     <string name="nav_scroll_right_cd">Skrollja t-tabs lejn il-lemin</string>
 </resources>

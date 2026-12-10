@@ -1,5 +1,6 @@
 package com.openzeekr.app
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -8,14 +9,45 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.openzeekr.app.ui.AppRoot
 import com.openzeekr.app.ui.theme.Brand
 import com.openzeekr.app.ui.theme.OpenZeekrTheme
 
+internal data class WidgetSheetRequest(val selection: String, val name: String)
+
 class MainActivity : ComponentActivity() {
+    private var findCarSelection by mutableStateOf<String?>(null)
+
+    private var widgetSheet by mutableStateOf<WidgetSheetRequest?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        receiveWidgetIntent(intent)
+    }
+
+    private fun receiveWidgetIntent(intent: Intent) {
+        findCarSelection = intent.getStringExtra(EXTRA_FIND_CAR_SELECTION)
+        intent.removeExtra(EXTRA_FIND_CAR_SELECTION)
+        val key = intent.getStringExtra(EXTRA_SHORTCUT_SELECTION)
+        val name = intent.getStringExtra(EXTRA_SHORTCUT_NAME)
+        widgetSheet = if (key != null && name != null) WidgetSheetRequest(key, name) else null
+        intent.removeExtra(EXTRA_SHORTCUT_NAME)
+        intent.removeExtra(EXTRA_SHORTCUT_SELECTION)
+        setIntent(intent)
+    }
+
+    companion object {
+        internal const val EXTRA_SHORTCUT_SELECTION = "com.openzeekr.app.SHORTCUT_SELECTION"
+        internal const val EXTRA_SHORTCUT_NAME = "com.openzeekr.app.SHORTCUT_NAME"
+        internal const val EXTRA_FIND_CAR_SELECTION = "com.openzeekr.app.FIND_CAR_SELECTION"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        receiveWidgetIntent(intent)
         val deps = (application as App).deps
         setContent {
             val cfg by deps.config.config.collectAsState()
@@ -35,7 +67,8 @@ class MainActivity : ComponentActivity() {
                     enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = nav)
                     onDispose {}
                 }
-                AppRoot(deps)
+                AppRoot(deps, findCarSelection, onFindCarRequestConsumed = { findCarSelection = null },
+                    widgetSheet = widgetSheet, consumeWidgetSheet = { widgetSheet = null })
             }
         }
     }

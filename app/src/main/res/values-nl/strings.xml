@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">OpenZeekr</string>
+    <string name="app_name">ZeekrMate</string>
     <string name="send_to_car_label">Naar Zeekr sturen</string>
 
     <!-- AppRoot / navigation scaffold -->
@@ -49,7 +49,7 @@
     <string name="nav_support">Steun ❤️</string>
     <string name="nav_maybe_later">Misschien later</string>
     <string name="nav_update_available_title">Update beschikbaar</string>
-    <string name="nav_update_available_body">OpenZeekr %1$s is beschikbaar. Je hebt %2$s.</string>
+    <string name="nav_update_available_body">ZeekrMate %1$s is beschikbaar. Je hebt %2$s.</string>
     <string name="nav_download">Downloaden</string>
     <string name="nav_later">Later</string>
 
@@ -144,10 +144,10 @@
     <string name="settings_ble_logging">BLE-logging</string>
     <string name="settings_ble_logging_desc">Logt BLE-verkeer voor digitale sleutel / nabijheid (sleutelmateriaal).</string>
     <string name="settings_hero_lab">Hero-lab (grafische test)</string>
-    <string name="settings_pinging_vehicle">Voertuig pingen…</string>
-    <string name="settings_ping_ok">Ping OK - de auto antwoordde (commandoverbinding actief).</string>
-    <string name="settings_ping_no_reply">Ping: geen antwoord - niet verbonden, of de verbinding is vastgelopen (verbind via het tabblad Sleutel en probeer opnieuw).</string>
-    <string name="settings_ping_vehicle_btn">Voertuig pingen (debug)</string>
+    <string name="settings_listening_for_vehicle">Wachten op een bericht van de auto…</string>
+    <string name="settings_vehicle_activity_received">De verbinding met de digitale sleutel is bevestigd.</string>
+    <string name="settings_vehicle_activity_unconfirmed">Geen nieuw bericht van de auto. De sleutelverbinding is nog niet bevestigd.</string>
+    <string name="settings_check_key_connection">Sleutelverbinding controleren</string>
     <string name="settings_fetching_ccc">CCC-koppelcode ophalen…</string>
     <string name="settings_ccc_result">CCC-koppelcode: %1$s\n(BT,NFC-wallet-URL gekopieerd - open op een iPhone)\n\nBT,NFC: %2$s\n\nUWB-probe: %3$s</string>
     <string name="settings_ccc_failed">CCC-koppelcode mislukt: %1$s</string>
@@ -272,8 +272,10 @@
     <string name="vehicle_pos_front_r">Voor R</string>
     <string name="vehicle_pos_rear_l">Achter L</string>
     <string name="vehicle_pos_rear_r">Achter R</string>
-    <string name="vehicle_pos_driver">Bestuurder</string>
-    <string name="vehicle_pos_passenger">Passagier</string>
+    <string name="sched_seat_rear_left">Tweede rij links</string>
+    <string name="sched_seat_rear_right">Tweede rij rechts</string>
+    <string name="vehicle_pos_driver">Bestuurdersstoel</string>
+    <string name="vehicle_pos_passenger">Passagiersstoel</string>
     <string name="vehicle_section_connectivity">Connectiviteitsdata</string>
     <string name="vehicle_gb">%1$s GB</string>
     <string name="vehicle_stat_used">Gebruikt</string>
@@ -334,7 +336,7 @@
     <string name="vehicle_fridge_holding">Doel aanhouden</string>
     <string name="vehicle_fridge_running">Actief</string>
     <string name="vehicle_fridge_off">Uit</string>
-    <string name="vehicle_fridge_set_temp">Temperatuur instellen (−6 tot 50 °C)</string>
+    <string name="vehicle_fridge_set_temp">Temperatuur instellen (%1$d tot %2$d °C)</string>
     <string name="vehicle_const_temp">Const. temp</string>
     <string name="vehicle_defrost">Ontdooien</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->
@@ -348,7 +350,7 @@
     <string name="onb_step_num_2">2</string>
     <string name="onb_step_num_3">3</string>
     <string name="onb_welcome_title">Welkom</string>
-    <string name="onb_welcome_body">Dit stelt OpenZeekr in voor je eigen Zeekr-voertuig in drie snelle stappen:</string>
+    <string name="onb_welcome_body">Dit stelt ZeekrMate in voor je eigen Zeekr-voertuig in drie snelle stappen:</string>
     <string name="onb_bullet_login_title">Inloggen</string>
     <string name="onb_bullet_login_body">Meld je aan met je Zeekr-account om de cloud en je voertuig te bereiken.</string>
     <string name="onb_bullet_key_title">Digitale sleutel (optioneel)</string>
@@ -420,7 +422,7 @@
     <string name="setup_connecting_try_again">Verbinding maken met de auto - probeer Kalibreren opnieuw zodra verbonden</string>
     <string name="setup_reset">Resetten</string>
     <string name="setup_calib_cleared">Kalibratie gewist - ontgrendelen bij nadering uitgeschakeld</string>
-    <string name="setup_calib_needed">Ontgrendelen bij nadering heeft een eenmalige kalibratiewandeling bij je auto nodig (~2 min). Tot dan blijft het uit.</string>
+    <string name="setup_calibration_recommended">We raden aan bij de auto te kalibreren, zodat deze betrouwbaarder ontgrendelt als je dichterbij komt en vergrendelt als je wegloopt.</string>
     <string name="setup_calibrate_btn">Kalibreren bij je auto</string>
     <string name="setup_toggle_approach_title">Automatisch ontgrendelen bij nadering</string>
     <string name="setup_toggle_approach_sub">Ontgrendel als je naar de auto loopt</string>
@@ -498,8 +500,8 @@
 
     <!-- ===== LogShare (logshare_) ===== -->
     <string name="logshare_failed_nothing">Delen mislukt - niets gedeeld.</string>
-    <string name="logshare_email_subject">OpenZeekr versleuteld log %1$s</string>
-    <string name="logshare_email_body">OpenZeekr versleuteld debug-log bijgevoegd (alleen leesbaar door de ontwikkelaars).</string>
+    <string name="logshare_email_subject">ZeekrMate versleuteld log %1$s</string>
+    <string name="logshare_email_body">ZeekrMate versleuteld debug-log bijgevoegd (alleen leesbaar door de ontwikkelaars).</string>
     <string name="logshare_chooser_title">Versleuteld log verzenden</string>
     <string name="logshare_ready">Versleuteld log klaar om te verzenden - kies je e-mailapp.</string>
     <string name="logshare_failed_reason">Delen mislukt: %1$s</string>
@@ -548,7 +550,7 @@
     <string name="sentry_level_unknown">"?"</string>
     <string name="sentry_download_clip">"  Clip downloaden"</string>
     <string name="sentry_upload_download">"  Uploaden + downloaden"</string>
-    <string name="sentry_clip_description">OpenZeekr Sentry-clip</string>
+    <string name="sentry_clip_description">ZeekrMate Sentry-clip</string>
     <string name="sentry_no_events">Geen Sentry-gebeurtenissen in dit bereik</string>
     <string name="sentry_load_to_begin">Laad Sentry-gebeurtenissen om te beginnen</string>
     <string name="sentry_footage_note">Cloudbeelden via sentinel-monitoring-service. Live-weergave vereist de RTC-provider-SDK (nog niet geïdentificeerd).</string>
@@ -768,7 +770,6 @@
     <string name="sec_enter_pin">Voer PIN in</string>
     <string name="sec_glovebox_label">Dashboardkastje</string>
     <string name="sec_visitor_label">Bezoekersmodus</string>
-    <string name="sec_send_to_car_note">Naar-auto-sturen is geen knop - OpenZeekr registreert zich als deeldoel, zodat een pin die in Maps wordt neergezet rechtstreeks naar de navigatie van de auto gaat.</string>
     <string name="sec_getting_location">Je locatie ophalen…</string>
     <string name="sec_no_location_fix">Kon geen locatiebepaling krijgen - controleer de locatietoestemming en of locatie aan staat.</string>
     <string name="sec_location_perm_needed">Locatietoestemming is nodig om een uitsluitingszone toe te voegen.</string>
@@ -796,24 +797,18 @@
     <string name="sec_pin">PIN</string>
     <string name="sec_confirm">Bevestigen</string>
     <!-- i18n: recovered English values (appended) -->
-    <string name="parking_blind_probe">Blinde probe (debug) - bekijk logcat</string>
-    <string name="parking_blind_probe_hint">Vuurt alle parkeer-/beweegopcodes eenmaal af en negeert de gate van de auto. Voer dit alleen uit met vrije ruimte rond de auto - als de auto een autonoom commando accepteert, kan hij bewegen.</string>
     <string name="herolab_cd_back">Terug</string>
     <string name="herolab_title">Hero Lab</string>
     <string name="herolab_mode_still">Stilstand</string>
     <string name="herolab_mode_charging">Laden</string>
     <string name="herolab_mode_driving">Rijden</string>
     <!-- i18n: recovered English values (appended) -->
-    <string name="setup_probing">Testen…</string>
-    <string name="setup_probe_rpa">RPA-start testen (0x0A)</string>
-    <string name="setup_probe_error">fout: %1$s</string>
-    <string name="setup_car_reply">Antwoord auto: %1$s</string>
 
     <!-- Android Auto tab (AndroidAutoScreen) -->
     <string name="aa_heading">Android Auto-verbetering</string>
     <string name="aa_enable_feature">Android Auto-verbetering inschakelen</string>
     <string name="aa_enable_feature_desc">Schakelt EV-routeplanning en politiemeldingen van Waze in de auto in. Standaard uit.</string>
-    <string name="aa_cert_error_desc">OpenZeekr kon het benodigde certificaat niet uit Android Auto lezen. Zorg dat Android Auto is geïnstalleerd en up-to-date, en pak het daarna opnieuw uit.</string>
+    <string name="aa_cert_error_desc">ZeekrMate kon het benodigde certificaat niet uit Android Auto lezen. Zorg dat Android Auto is geïnstalleerd en up-to-date, en pak het daarna opnieuw uit.</string>
     <string name="aa_what_header">Wat het doet</string>
     <string name="aa_what_ev_routing">Voegt EV-routeplanning toe aan Google Maps.</string>
     <string name="aa_what_police_alerts">Toont politiemeldingen van Waze op het dashboard en vervangt de secundaire kaart.</string>
@@ -822,7 +817,7 @@
     <string name="aa_setup_devmode_help">Ontwikkelaarsinstellingen inschakelen (Google-handleiding)</string>
     <string name="aa_setup_step2">Schakel Wireless Android Auto uit in de ontwikkelaarsinstellingen van Android Auto.</string>
     <string name="aa_setup_step3">Selecteer en start de Head unit server via het menu met drie puntjes in de Android Auto-instellingen - deze moet actief blijven.</string>
-    <string name="aa_setup_step4">Houd je telefoon bij de eerste verbinding wakker en ontgrendeld - Android toont een systeemdialoogvenster waarin je OpenZeekr toestemming moet geven om verbinding te maken met de Wi-Fi van de auto, en je moet dit goedkeuren (het kan niet worden goedgekeurd terwijl het scherm vergrendeld is).</string>
+    <string name="aa_setup_step4">Houd je telefoon bij de eerste verbinding wakker en ontgrendeld - Android toont een systeemdialoogvenster waarin je ZeekrMate toestemming moet geven om verbinding te maken met de Wi-Fi van de auto, en je moet dit goedkeuren (het kan niet worden goedgekeurd terwijl het scherm vergrendeld is).</string>
     <string name="aa_subtitle">Draadloze Android Auto-manipulator: start de auto via Bluetooth, overbrugt de projectie, injecteert een EV-energiemodel en kan Waze-politie op het instrumentenpaneel tekenen.</string>
     <string name="aa_android_version_notice">Dit apparaat draait Android %1$s. Draadloze Android Auto-overbrugging vereist Android 13 of nieuwer; de onderstaande instellingen worden nog steeds opgeslagen, maar de service kan hier niet starten.</string>
     <string name="aa_status_header">Status</string>
@@ -919,7 +914,7 @@
     <string name="journey_duration_hm">%1$d u %2$d min</string>
     <string name="journey_duration_m">%1$d min</string>
     <string name="settings_clip_ccc">CCC-koppeling</string>
-    <string name="settings_clip_config">OpenZeekr-configuratie</string>
+    <string name="settings_clip_config">ZeekrMate-configuratie</string>
     <string name="nav_scroll_left_cd">Tabbladen naar links scrollen</string>
     <string name="nav_scroll_right_cd">Tabbladen naar rechts scrollen</string>
 </resources>

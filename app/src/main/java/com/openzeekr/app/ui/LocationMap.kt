@@ -2,19 +2,24 @@ package com.openzeekr.app.ui
 
 import android.content.Context
 import android.content.Intent
+import android.location.Address
 import android.location.Geocoder
+import android.os.Build
 import android.net.Uri
 import android.text.format.DateUtils
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -29,12 +34,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.openzeekr.app.Deps
 import com.openzeekr.app.R
+import com.openzeekr.app.net.model.VehicleMapPosition
 import com.openzeekr.app.ui.theme.Brand
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -51,32 +65,82 @@ import org.maplibre.android.maps.MapView
  *    it to choose a spot, with a live radius circle. Used to add a Sentry exclusion zone anywhere.
  */
 private const val OPENFREEMAP_STYLE = "https://tiles.openfreemap.org/styles/liberty"
+private const val OPENFREEMAP_DARK_STYLE = "https://tiles.openfreemap.org/styles/dark"
 
 @Composable
-fun CarMap(lat: Double?, lng: Double?, modifier: Modifier = Modifier, interactive: Boolean = false) {
+fun CarMap(
+    lat: Double?,
+    lng: Double?,
+    modifier: Modifier = Modifier,
+    interactive: Boolean = false,
+    darkMap: Boolean = false,
+    showLoadStatus: Boolean = false,
+    previewHeight: Dp? = null,
+) {
+    val style = if (darkMap) OPENFREEMAP_DARK_STYLE else OPENFREEMAP_STYLE
     val ctx = LocalContext.current
     val mapView = remember {
         MapLibre.getInstance(ctx)
         MapView(ctx).apply { onCreate(null) }
     }
-    val styled = remember { booleanArrayOf(false) }
-    DisposableEffect(Unit) {
+    val styled = remember { arrayOfNulls<String>(1) }
+    var mapReady by remember(style) { mutableStateOf(false) }
+    var mapUnavailable by remember(style) { mutableStateOf(false) }
+    LaunchedEffect(style, mapReady, showLoadStatus) {
+        if (showLoadStatus && !mapReady) {
+            delay(6_000)
+            mapUnavailable = true
+        }
+    }
+    DisposableEffect(mapView, style) {
+        val loaded = MapView.OnDidFinishLoadingMapListener { mapReady = true; mapUnavailable = false }
+        val failed = MapView.OnDidFailLoadingMapListener { mapReady = false; mapUnavailable = true }
+        mapView.addOnDidFinishLoadingMapListener(loaded)
+        mapView.addOnDidFailLoadingMapListener(failed)
+        onDispose {
+            mapView.removeOnDidFinishLoadingMapListener(loaded)
+            mapView.removeOnDidFailLoadingMapListener(failed)
+        }
+    }
+    DisposableEffect(mapView) {
         mapView.onStart(); mapView.onResume()
         onDispose { mapView.onPause(); mapView.onStop(); mapView.onDestroy() }
     }
-    Box(modifier) {
+    val preview = if (previewHeight == null) Modifier else {
+        Modifier.height(if (mapReady) previewHeight else 72.dp)
+    }
+    Box(modifier.then(preview)) {
         AndroidView(factory = { mapView }, modifier = Modifier.matchParentSize()) { mv ->
             mv.getMapAsync { map ->
                 // The car map is a DISPLAY: gestures OFF so a touch can't pan the pin off the car.
                 map.uiSettings.setAllGesturesEnabled(interactive)
-                if (!styled[0]) { map.setStyle(OPENFREEMAP_STYLE); styled[0] = true }
+                if (styled[0] != style) {
+                    map.setStyle(style)
+                    styled[0] = style
+                }
                 // Recentre on every position update - the pin stays at centre, so it tracks the car.
                 if (lat != null && lng != null) {
                     map.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lng), 15.5))
                 }
             }
         }
-        if (lat != null && lng != null) {
+        if (showLoadStatus && !mapReady) {
+            Box(Modifier.matchParentSize().background(Brand.surface2)) {
+                if (lat != null && lng != null) {
+                    if (mapUnavailable) Text(
+                        stringResource(R.string.design_map_unavailable), color = Brand.muted,
+                        modifier = Modifier.align(if (previewHeight != null) Alignment.Center else Alignment.BottomCenter)
+                            .padding(12.dp),
+                    ) else if (previewHeight != null) {
+                        androidx.compose.material3.CircularProgressIndicator(
+                            modifier = Modifier.align(Alignment.Center).size(22.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    }
+                }
+            }
+        }
+        if (lat != null && lng != null && (previewHeight == null || mapReady)) {
             // Pin: tip sits at the map centre (offset up by half its height).
             Icon(
                 Icons.Filled.LocationOn, contentDescription = stringResource(R.string.map_cd_car_location),
@@ -159,21 +223,42 @@ fun navigateToCar(context: Context, lat: Double, lng: Double, label: String = co
 }
 
 /** Where the car last reported itself: [pos] is latitude to longitude, [updatedAt] the snapshot's epoch ms. */
-internal class CarLocation(val pos: Pair<Double, Double>?, val updatedAt: Long?)
+internal val com.openzeekr.app.net.model.VehicleLocationIssue.label: Int get() = when (this) {
+    com.openzeekr.app.net.model.VehicleLocationIssue.PRIVACY -> R.string.location_privacy
+    com.openzeekr.app.net.model.VehicleLocationIssue.SERVICES_OFF -> R.string.location_services_off
+    com.openzeekr.app.net.model.VehicleLocationIssue.LOCATOR_OFF -> R.string.location_locator_off
+    com.openzeekr.app.net.model.VehicleLocationIssue.PHONE_LOCATION_OFF -> R.string.location_phone_off
+    com.openzeekr.app.net.model.VehicleLocationIssue.SERVICE -> R.string.location_service_failure
+}
 
-/**
- * The car's position from the live status poll, for both looks. It follows the car as it moves (no tab switch
- * needed) and asks for a fresh status once when the screen opens.
- */
+internal class CarLocation(val position: VehicleMapPosition?, val updatedAt: Long?, val issue: com.openzeekr.app.net.model.VehicleLocationIssue?) {
+    val pos get() = position?.coordinates
+}
+
+/** Show the last reported position and request a new report when the map opens. */
 @Composable
 internal fun rememberCarLocation(deps: Deps): CarLocation {
-    // Observe the live status so the map follows the car as it moves (no tab switch needed).
-    val status by deps.vehicleState.state.collectAsState()
-    LaunchedEffect(Unit) { runCatching { deps.vehicleState.refresh() } }   // seed promptly on open
-    val p = status?.basicVehicleStatus?.position
-    val la = p?.latitude
-    val lo = p?.longitude
-    return CarLocation(if (la != null && lo != null) la to lo else null, status?.updateTime)
+    val cfg by deps.config.config.collectAsState()
+    val snapshot by deps.vehicleState.snapshot.collectAsState()
+    val reading = snapshot?.takeIf { it.vin == cfg.vin }
+    val status = reading?.status
+    val ctx = LocalContext.current
+    val selection = com.openzeekr.app.widget.WidgetSelection.from(cfg)
+    val revision by com.openzeekr.app.widget.WidgetVehicle.revision.collectAsState()
+    val restriction = remember(selection, revision) { selection?.let { com.openzeekr.app.widget.WidgetVehicle.locationRestriction(ctx, it) } }
+    val issue = restriction ?: com.openzeekr.app.net.model.VehicleLocationIssue.fromService(reading?.error)
+    LaunchedEffect(selection) {
+        if (selection != null) {
+            val state = (deps.control.controlState(selection.vin) as? com.openzeekr.app.remote.CallResult.Ok)?.value
+            if (state != null && selection == com.openzeekr.app.widget.WidgetSelection.from(deps.config.current())) {
+                com.openzeekr.app.widget.WidgetVehicle.rememberControlState(ctx, selection, state)
+                com.openzeekr.app.widget.QuickActionWidget.refreshAll(ctx)
+            }
+        }
+    }
+    LaunchedEffect(cfg.vin) { deps.vehicleState.foregroundRefresh.request(com.openzeekr.app.remote.VehicleReading.STATUS) }
+    val position = if (issue?.suppressCachedPosition == true) null else VehicleMapPosition.fromReport(status?.basicVehicleStatus?.position)
+    return CarLocation(position, status?.updateTime, issue)
 }
 
 /** Reverse-geocode cache (rounded lat,lon -> address line), kept for the life of the process. */
@@ -184,32 +269,61 @@ private val carAddressCache = ConcurrentHashMap<String, String>()
  * geocoder, or when it finds nothing. Used by the Studio Location page, which falls back to the coordinates.
  */
 @Composable
-internal fun rememberCarAddress(pos: Pair<Double, Double>?): String? {
+internal fun rememberCarAddress(pos: Pair<Double, Double>?): String? =
+    rememberCarAddress(LocalContext.current, pos)
+
+internal fun carAddressKey(pos: Pair<Double, Double>, locale: Locale): String =
+    "${locale.toLanguageTag()}|${"%.4f,%.4f".format(Locale.US, pos.first, pos.second)}"
+
+/** The widget supplies its own context and avoids new lookups while the car is moving. */
+@Composable
+internal fun rememberCarAddress(
+    context: Context,
+    pos: Pair<Double, Double>?,
+    allowLookup: Boolean = true,
+): String? {
     if (pos == null) return null
-    val ctx = LocalContext.current
-    val key = "%.4f,%.4f".format(Locale.US, pos.first, pos.second)
+    val locale = Locale.getDefault()
+    val key = carAddressKey(pos, locale)
     var label by remember(key) { mutableStateOf(carAddressCache[key]) }
-    LaunchedEffect(key) {
-        if (label != null || !Geocoder.isPresent()) return@LaunchedEffect
-        val resolved = withContext(Dispatchers.IO) {
-            runCatching {
-                @Suppress("DEPRECATION")
-                Geocoder(ctx, Locale.getDefault()).getFromLocation(pos.first, pos.second, 1)?.firstOrNull()?.let { a ->
-                    // The first address line is already written the local way (street and number order, city).
-                    // Drop a trailing country: the owner knows which country the car is in.
-                    val line = a.getAddressLine(0)?.trim()
-                    val country = a.countryName
-                    val short = if (line != null && country != null) line.removeSuffix(country).trimEnd(' ', ',') else line
-                    short?.takeIf { it.isNotBlank() } ?: a.thoroughfare ?: a.locality
-                }
-            }.getOrNull()
-        }
-        if (resolved != null) {
-            carAddressCache[key] = resolved
-            label = resolved
-        }
+    LaunchedEffect(key, allowLookup) {
+        if (label == null && allowLookup) label = resolveCarAddress(context, pos, locale)
     }
     return label
+}
+
+private val addressLookup = Mutex()
+
+internal suspend fun resolveCarAddress(context: Context, pos: Pair<Double, Double>, locale: Locale): String? {
+    val key = carAddressKey(pos, locale)
+    carAddressCache[key]?.let { return it }
+    if (!Geocoder.isPresent()) return null
+    return addressLookup.withLock {
+        carAddressCache[key]?.let { return@withLock it }
+        val geocoder = Geocoder(context, locale)
+        val address: Address? = try {
+            if (Build.VERSION.SDK_INT >= 33) withTimeoutOrNull(3_000L) {
+                suspendCancellableCoroutine { continuation ->
+                    geocoder.getFromLocation(pos.first, pos.second, 1, object : Geocoder.GeocodeListener {
+                        override fun onGeocode(addresses: MutableList<Address>) = continuation.resume(addresses.firstOrNull())
+                        override fun onError(errorMessage: String?) = continuation.resume(null)
+                    })
+                }
+            } else withContext(Dispatchers.IO) {
+                @Suppress("DEPRECATION")
+                geocoder.getFromLocation(pos.first, pos.second, 1)?.firstOrNull()
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        if (address == null) return@withLock null
+        val line = address.getAddressLine(0)?.trim()
+        val local = address.countryName?.let { line?.removeSuffix(it)?.trimEnd(' ', ',') } ?: line
+        val label = local?.takeIf { it.isNotBlank() } ?: address.thoroughfare ?: address.locality
+        label?.takeIf { it.isNotBlank() }?.also { carAddressCache[key] = it }
+    }
 }
 
 /** When the car's status was taken, the way the phone writes times: the time alone today, date and time otherwise. */
@@ -219,14 +333,17 @@ internal fun formatLocationTime(context: Context, epochMs: Long): String {
     return DateUtils.formatDateTime(context, epochMs, flags)
 }
 
-/** "Where's my car" - the map centred on the car, auto-updating from the live status poll. */
+/** "Where's my car" - the map centred on the last reported vehicle position. */
 @Composable
 fun CarLocationSection(deps: Deps, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
-    val pos = rememberCarLocation(deps).pos
+    val location = rememberCarLocation(deps)
+    val pos = location.pos
     CockpitCard(modifier) {
         SectionHeader(stringResource(R.string.map_wheres_my_car))
-        Box(Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(14.dp))) {
+        location.issue?.let { Text(stringResource(it.label)) }
+        if (location.position?.approximate == true) Text(stringResource(R.string.location_approximate))
+        Box(Modifier.fillMaxWidth().height(190.dp).clip(MaterialTheme.shapes.small)) {
             CarMap(pos?.first, pos?.second, Modifier.matchParentSize())
         }
         if (pos != null) PrimaryButton(stringResource(R.string.map_navigate_to_car), Modifier.fillMaxWidth(), tint = Brand.good) { navigateToCar(ctx, pos.first, pos.second) }

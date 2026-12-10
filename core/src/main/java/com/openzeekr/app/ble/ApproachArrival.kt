@@ -1,0 +1,124 @@
+package com.openzeekr.app.ble
+
+/** Keep sampling briefly if an arrival coincides with the previous action. Only a fresh near
+ * sample can start an unlock. A timer or a Bluetooth connection alone cannot do so. */
+internal class ApproachArrival {
+    private val returnSignal = SignalDwell(durationMs = RETURN_DWELL_MS, maxGapMs = RETURN_GAP_MS)
+    private val departureSignal = SignalDwell(durationMs = 5_000, maxGapMs = 4_500)
+    private var lastDistantAt: Long? = null
+    private var unlockedVin: String? = null
+    private var unlockSentAt = 0L
+    private var lastLockAt = 0L
+    val unlockedByApproach get() = unlockedVin != null
+    var waitingForDeparture = false
+        private set
+    private var confirmingReturn = false
+    private var acted = false
+    private var retryUntil = 0L
+
+    fun reset() {
+        onDeparture()
+        confirmingReturn = false
+        unlockSentAt = 0L
+        lastLockAt = 0L
+    }
+
+    fun onDeparture() {
+        unlockedVin = null
+        waitingForDeparture = false
+        acted = false
+        clearRange()
+        cancelRetry()
+        confirmingReturn = true
+    }
+
+    fun onUnlockConfirmed(vin: String, sentAt: Long) {
+        unlockedVin = vin
+        unlockSentAt = sentAt
+        clearRange()
+    }
+
+    /** A door-state transition belongs to this approach only if the car reported it after our
+     * unlock. An explicitly confirmed manual lock also takes precedence before the first approach. */
+    fun onVehicleLocked(vin: String, lockedAt: Long, now: Long, manual: Boolean): Boolean {
+        if (lockedAt <= lastLockAt || lockedAt <= unlockSentAt) return false
+        if (unlockedVin != vin && !(manual && unlockedVin == null)) return false
+        val alreadyAway = lastDistantAt?.let { now - it in 0L..RETURN_GAP_MS } == true
+        onDeparture()
+        lastLockAt = lockedAt
+        waitingForDeparture = !alreadyAway
+        return true
+    }
+
+    fun clearRange() {
+        departureSignal.reset()
+        lastDistantAt = null
+    }
+
+    /** Once locked at the door, the same sustained departure that would lock the car rearms
+     * approach instead. If the lock was confirmed while already far, only the return is needed. */
+    fun observeRange(now: Long, near: Boolean, far: Boolean): Boolean {
+        val departed = departureSignal.sample(now, far)
+        if (near) lastDistantAt = null
+        if (far && departureSignal.heldFor(now) >= RETURN_DWELL_MS) lastDistantAt = now
+        if (departed && waitingForDeparture) onDeparture()
+        return departed
+    }
+
+    fun cancelRetry() {
+        retryUntil = 0L
+        returnSignal.reset()
+    }
+
+    fun awaitingSample(now: Long) = now < retryUntil
+
+    fun sample(now: Long, near: Boolean, far: Boolean, eligible: Boolean, blocked: Boolean): Boolean {
+        if (far) {
+            acted = false
+            cancelRetry()
+        }
+        if (!near) returnSignal.reset()
+        if (waitingForDeparture || !eligible || acted) {
+            cancelRetry()
+            return false
+        }
+        // A sample between thresholds is neither an arrival nor a departure.
+        // Preserve the existing sampling deadline until a fresh near or far reading.
+        if (!near) return false
+        val stable = !confirmingReturn || returnSignal.sample(now, matches = true)
+        if (blocked || !stable) {
+            if (retryUntil == 0L) retryUntil = now + 15_000L
+            return false
+        }
+        acted = true
+        retryUntil = 0L
+        return true
+    }
+
+    private companion object {
+        const val RETURN_DWELL_MS = 1_000L
+        const val RETURN_GAP_MS = 1_500L
+    }
+}
+
+/** Elapsed time counts only between consecutive matching observations. */
+internal class SignalDwell(private val durationMs: Long, private val maxGapMs: Long) {
+    private var first = 0L
+    private var previous: Long? = null
+
+    fun reset() {
+        previous = null
+    }
+
+    fun heldFor(now: Long): Long = if (previous == now) now - first else 0L
+
+    fun sample(now: Long, matches: Boolean): Boolean {
+        if (!matches) {
+            reset()
+            return false
+        }
+        if (previous?.let { now - it in 0L..maxGapMs } != true) first = now
+        previous = now
+        return now - first >= durationMs
+    }
+}

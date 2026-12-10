@@ -33,7 +33,7 @@ public final class CertProvider {
 
     private static final String TAG = "CertProvider";
 
-    private static final String CACHE_FILE = "aa_extracted_cert.p12";
+    private static final String CACHE_FILE = "aa_installed_cert_v2.p12";
     private static final String PREFS = "aa_cert_cache";
     private static final String KEY_VERSION = "gearhead_version";
     private static final String KEY_EXPIRY  = "expiry_millis";
@@ -71,12 +71,15 @@ public final class CertProvider {
     public static synchronized KeyStore getKeyStore(Context context) throws CertUnavailableException {
         Context ctx = context.getApplicationContext();
 
-        if (inMemory != null) {
-            // Re-publish status: the UI may have started after the cert was loaded.
-            AppStatus.setCert(AppStatus.CertSource.REAL_EXTRACTED, lastDetail);
-            return inMemory;
+        // Android verifies installed splits and signing lineage. Refuse look-alike packages.
+        if (android.os.Build.VERSION.SDK_INT < 28 || !ctx.getPackageManager().hasSigningCertificate(
+                AACertExtractor.GEARHEAD_PKG,
+                android.util.Base64.decode("/bAMQ9vei1HLMSqoHTtfoXcTrblLKPWY13+OuJ2s7t8=", android.util.Base64.DEFAULT),
+                android.content.pm.PackageManager.CERT_INPUT_SHA256)) {
+            String msg = "Install or update Android Auto through Google Play.";
+            AppStatus.setCert(AppStatus.CertSource.EXTRACTION_FAILED, msg);
+            throw new CertUnavailableException(msg);
         }
-
         SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         File cache = new File(ctx.getFilesDir(), CACHE_FILE);
 
@@ -89,6 +92,10 @@ public final class CertProvider {
         }
 
         if (isCacheUsable(prefs, cache, currentVersion)) {
+            if (inMemory != null) {
+                AppStatus.setCert(AppStatus.CertSource.REAL_EXTRACTED, lastDetail);
+                return inMemory;
+            }
             try {
                 KeyStore ks = loadPkcs12(new FileInputStream(cache));
                 long v = prefs.getLong(KEY_VERSION, -1);
@@ -102,6 +109,7 @@ public final class CertProvider {
             }
         }
 
+        inMemory = null;
         // Extract fresh from the installed gearhead APK.
         try {
             Log.i(TAG, "Extracting AA cert from installed Android Auto (gearhead v" + currentVersion + ")");
@@ -149,93 +157,13 @@ public final class CertProvider {
     private static boolean isCacheUsable(SharedPreferences prefs, File cache, long currentVersion) {
         if (!cache.exists() || cache.length() == 0) return false;
 
-        // NOTE: intentionally NOT keyed to the installed gearhead version. The cert may
-        // have been extracted from a freshly DOWNLOADED newer APK (the installed AA is
-        // often frozen at an old build), so validity is purely about expiry.
+        if (prefs.getLong(KEY_VERSION, -1) != currentVersion) return false;
         long expiry = prefs.getLong(KEY_EXPIRY, 0);
         if (System.currentTimeMillis() > expiry - EXPIRY_GRACE_MILLIS) {
             Log.d(TAG, "cached cert expired/expiring, refresh");
             return false;
         }
         return true;
-    }
-
-    // --- Latest-APK refresh (APKMirror) ------------------------------------------------
-    // The installed AA is usually frozen at <=17.2 so its cert expires; periodically pull
-    // the LATEST build and extract a fresh cert from it. Runs off the projection path.
-
-    private static final String KEY_LAST_REFRESH = "last_latest_refresh_attempt";
-    /** Only bother downloading the ~150MB APK when the cached cert is within this of expiry. */
-    private static final long REFRESH_AHEAD_MILLIS = 30L * 24 * 60 * 60 * 1000; // 30 days
-    /** Don't retry the (heavy, scrape-fragile) download more than this often. */
-    private static final long REFRESH_THROTTLE_MILLIS = 24L * 60 * 60 * 1000;   // 1 day
-
-    /**
-     * If the cached cert is missing or nearing expiry, download the latest gearhead APK
-     * from APKMirror and extract a fresh cert from it, replacing the cache when the new
-     * cert outlives the current one. Best-effort: any failure leaves the installed-APK
-     * path untouched. Call from a BACKGROUND thread (does network + big download).
-     */
-    public static void refreshFromLatestApkIfDue(Context context) {
-        Context ctx = context.getApplicationContext();
-        SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        File cache = new File(ctx.getFilesDir(), CACHE_FILE);
-        long now = System.currentTimeMillis();
-
-        long expiry = prefs.getLong(KEY_EXPIRY, 0);
-        boolean haveCache = cache.exists() && cache.length() > 0;
-        boolean due = !haveCache || now > expiry - REFRESH_AHEAD_MILLIS;
-        if (!due) {
-            Log.d(TAG, "latest-APK cert refresh not due (cached cert healthy)");
-            return;
-        }
-        long lastAttempt = prefs.getLong(KEY_LAST_REFRESH, 0);
-        if (now - lastAttempt < REFRESH_THROTTLE_MILLIS) {
-            Log.d(TAG, "latest-APK cert refresh throttled");
-            return;
-        }
-        prefs.edit().putLong(KEY_LAST_REFRESH, now).apply();
-
-        try {
-            Log.i(TAG, "Refreshing AA cert from latest APKMirror build…");
-            java.util.List<String> apks = new GearheadApkDownloader().fetchLatestApkPaths(ctx);
-            long vc = -1;
-            for (String p : apks) {
-                long v = AACertExtractor.getArchiveVersionCode(ctx, p);
-                if (v > vc) vc = v;
-            }
-            AACertExtractor.Result r = AACertExtractor.extractFromApks(ctx, apks, vc);
-
-            if (r.expirationEpochMillis > expiry) {
-                synchronized (CertProvider.class) {
-                    try (FileOutputStream fos = new FileOutputStream(cache)) {
-                        r.keyStore.store(fos, AACertExtractor.PASSWORD);
-                    }
-                    prefs.edit()
-                            .putLong(KEY_VERSION, r.gearheadVersionCode)
-                            .putLong(KEY_EXPIRY, r.expirationEpochMillis)
-                            .apply();
-                    inMemory = null; // force reload with the fresher cert next time
-                    lastDetail = describe(r.keyStore, r.gearheadVersionCode);
-                }
-                AppStatus.setCert(AppStatus.CertSource.REAL_EXTRACTED, lastDetail);
-                Log.i(TAG, "AA cert refreshed from latest APK (v" + r.gearheadVersionCode
-                        + "), expires " + new java.util.Date(r.expirationEpochMillis));
-            } else {
-                Log.d(TAG, "latest APK cert not newer than cached; keeping current");
-            }
-        } catch (Exception e) {
-            Log.w(TAG, "latest-APK cert refresh failed (keeping installed/cache): " + e);
-        } finally {
-            try {
-                File dl = new File(ctx.getCacheDir(), "aa_apk_dl");
-                File[] kids = dl.listFiles();
-                if (kids != null) for (File k : kids) //noinspection ResultOfMethodCallIgnored
-                    k.delete();
-                //noinspection ResultOfMethodCallIgnored
-                dl.delete();
-            } catch (Exception ignored) {}
-        }
     }
 
     private static KeyStore loadPkcs12(InputStream in) throws Exception {

@@ -55,6 +55,8 @@ class HeaderInterceptor(private val store: ConfigStore) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         if (chain.request().isOverseasApp()) return chain.proceed(chain.request())
         val cfg = store.current()
+        val vehicle = chain.request().tag(VehicleRequest::class.java)
+        if (vehicle != null && vehicle.vin != cfg.vin) throw java.io.IOException("Selected vehicle changed")
         val b = chain.request().newBuilder()
 
         // LOGGED_IN_HEADERS base (don't override anything a caller already set).
@@ -145,6 +147,8 @@ class OverseasAppAuthInterceptor(private val store: ConfigStore) : Interceptor {
         val req = chain.request()
         if (!req.isOverseasApp()) return chain.proceed(req)
         val cfg = store.current()
+        val vehicle = req.tag(VehicleRequest::class.java)
+        if (vehicle != null && vehicle.vin != cfg.vin) throw java.io.IOException("Selected vehicle changed")
         // The overseas-app HMAC AK/SK are OPTIONAL (Frida-dumped; blank for most users). Signing with a
         // blank secret makes OverseasSign -> SecretKeySpec throw "Empty key" and crashes the OkHttp
         // dispatcher thread. Without these keys the overseas-app features (inbox, azure vehicle-config)

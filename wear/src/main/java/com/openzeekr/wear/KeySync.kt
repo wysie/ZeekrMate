@@ -22,12 +22,7 @@ class KeySyncService : WearableListenerService() {
         when (event.path) {
             WearKeyProtocol.PATH_KEY -> importKey(event)
             WearKeyProtocol.PATH_PURGE -> {
-                Log.i(TAG, "watch purging cached key (phone removed / signed out)")
-                DkIdentity.get(this).wipeAll()
-                runCatching { com.openzeekr.app.ble.DkBleManager.get(this).disconnect() }
-                runCatching { com.openzeekr.app.ble.DkBleManager.get(this).clearCertPins() }
-                WearKeyState.status.value = getString(R.string.wear_key_removed)
-                WearKeyState.refresh(this)
+                if (event.data.isEmpty()) purgeKey() else purgeIfMatching(event.data.toString(Charsets.UTF_8))
             }
             WearKeyProtocol.PATH_STATUS -> {
                 val m = runCatching { Json.decodeFromString<Map<String, String>>(String(event.data, Charsets.UTF_8)) }.getOrNull()
@@ -38,6 +33,29 @@ class KeySyncService : WearableListenerService() {
             WearKeyProtocol.PATH_CONTROL_ACK -> PhoneLink.onControlAck(String(event.data, Charsets.UTF_8))
             WearKeyProtocol.PATH_CAR -> WearCarStore.onImage(applicationContext, event.data)
         }
+    }
+
+    override fun onDataChanged(events: com.google.android.gms.wearable.DataEventBuffer) {
+        for (event in events) {
+            if (event.type != com.google.android.gms.wearable.DataEvent.TYPE_CHANGED) continue
+            val path = event.dataItem.uri.path ?: continue
+            if (!path.startsWith(WearKeyProtocol.REVOKED_KEY_PREFIX)) continue
+            purgeIfMatching(path)
+        }
+    }
+
+    private fun purgeIfMatching(path: String) {
+        val key = DkIdentity.get(this).credential() ?: return
+        if (path == WearKeyProtocol.revocationPath(key.dkId)) purgeKey()
+    }
+
+    private fun purgeKey() {
+        DkIdentity.get(this).wipeAll()
+        val ble = com.openzeekr.app.ble.DkBleManager.get(this)
+        ble.clearCredential()
+        ble.clearCertPins()
+        WearKeyState.status.value = getString(R.string.wear_key_removed)
+        WearKeyState.refresh(this)
     }
 
     private fun importKey(event: MessageEvent) {

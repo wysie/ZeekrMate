@@ -21,14 +21,14 @@ android {
         // messages/data between phone and watch apps that share the same applicationId
         // (and signing key). The Kotlin packages stay under `namespace` (com.openzeekr.wear),
         // which is independent of the installed package id.
-        applicationId = "com.openzeekr.app"
+        applicationId = "io.github.zeekrmate"
         // Wear OS 3+ (the DK BLE stack + Wear Compose both need modern APIs).
         minSdk = 30
         targetSdk = 34
         // The phone + watch AABs go into ONE Play release (shared applicationId), so each artifact
         // needs a DISTINCT versionCode. Convention here: watch = phone + 1 (bump both each release).
-        versionCode = 23
-        versionName = "0.3.0"
+        versionCode = 67
+        versionName = "0.4.19"
     }
 
     signingConfigs {

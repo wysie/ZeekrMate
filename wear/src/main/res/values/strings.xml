@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name" translatable="false">OpenZeekr</string>
+    <string name="app_name" translatable="false">ZeekrMate</string>
 
     <!-- Formats that are the same in every language. -->
     <string name="wear_percent_sign" translatable="false" formatted="false">%</string>
@@ -16,7 +16,7 @@
 
     <!-- Waiting for the digital key from the phone -->
     <string name="wear_getting_key">Getting key from phone…</string>
-    <string name="wear_open_on_phone">Open OpenZeekr on your phone</string>
+    <string name="wear_open_on_phone">Open ZeekrMate on your phone</string>
     <string name="wear_retry">Retry</string>
     <string name="wear_key_phone_not_connected">Phone not connected. Open your watch app on the phone</string>
     <string name="wear_key_asking">Asking phone for the key…</string>
@@ -92,4 +92,8 @@
     <string name="wear_err_no_phone">no phone</string>
     <string name="wear_err_no_response">no response</string>
     <string name="wear_err_failed">failed</string>
+    <string name="wear_lock_unknown">Lock status unknown</string>
+    <string name="wear_explicit_lock">Lock car</string>
+    <string name="wear_explicit_unlock">Unlock car</string>
+    <string name="wear_port_unknown">Charge port status unknown</string>
 </resources>

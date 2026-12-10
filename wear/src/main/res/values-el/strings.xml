@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="wear_getting_key">Λήψη κλειδιού από το τηλέφωνο…</string>
-    <string name="wear_open_on_phone">Ανοίξτε το OpenZeekr στο τηλέφωνό σας</string>
+    <string name="wear_open_on_phone">Ανοίξτε το ZeekrMate στο τηλέφωνό σας</string>
     <string name="wear_retry">Επανάληψη</string>
     <string name="wear_key_phone_not_connected">Το τηλέφωνο δεν είναι συνδεδεμένο. Ανοίξτε την εφαρμογή του ρολογιού στο τηλέφωνο</string>
     <string name="wear_key_asking">Αίτηση κλειδιού από το τηλέφωνο…</string>

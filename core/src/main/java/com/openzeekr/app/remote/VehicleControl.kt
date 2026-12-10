@@ -1,11 +1,14 @@
 package com.openzeekr.app.remote
 
 import com.openzeekr.app.ble.ControlResult
-import com.openzeekr.app.ble.DkBleManager
 import com.openzeekr.app.ble.DkProtocol
+import com.openzeekr.app.ble.DkSession
+import com.openzeekr.app.net.VehicleRequest
 import com.openzeekr.app.net.model.RemoteControlResponse
 import com.openzeekr.app.net.model.ServiceParameter
 import com.openzeekr.app.util.Logx
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /**
  * BLE-first, cloud-fallback command dispatcher.
@@ -20,8 +23,9 @@ import com.openzeekr.app.util.Logx
  * reverse-engineering and not all verified at the car yet — hence the cloud fallback on failure.
  */
 class VehicleControl(
-    private val ble: DkBleManager,
-    private val cloud: RemoteControlRepository,
+    private val ble: DkSession,
+    private val sendCloud: suspend (Command, List<ServiceParameter>, VehicleRequest) -> CallResult<RemoteControlResponse>,
+    private val selectedVin: () -> String,
 ) {
     /** DK 0x0110 control byte for a command, or null if it must go via the cloud. */
     private fun bleByte(cmd: Command): Byte? = when (cmd) {
@@ -43,24 +47,30 @@ class VehicleControl(
 
     /** True if [cmd] can be actuated over BLE right now (mapped byte + live session). */
     fun bleAvailable(cmd: Command): Boolean =
-        bleByte(cmd) != null && ble.state.value == DkBleManager.State.SESSION_READY
+        bleByte(cmd) != null && bleConnectedTo(selectedVin())
+
+    fun bleConnectedTo(vin: String): Boolean = vin.isNotBlank() && ble.isEstablished && ble.establishedVin == vin
 
     suspend fun send(
         cmd: Command,
         extraParams: List<ServiceParameter> = emptyList(),
+        vin: String = selectedVin(),
     ): CallResult<RemoteControlResponse> {
+        if (vin.isBlank() || vin != selectedVin()) return CallResult.Err("Selected vehicle changed")
         val b = bleByte(cmd)
         // BLE path: only when a byte is mapped AND the key session is up. extraParams (temperature,
         // SOC, …) have no BLE representation, so a command carrying them always goes cloud.
-        if (b != null && extraParams.isEmpty() && ble.state.value == DkBleManager.State.SESSION_READY) {
-            val r = runCatching { ble.session.control(b, BLE_ACK_TIMEOUT_MS) }
+        if (b != null && extraParams.isEmpty() && bleConnectedTo(vin)) {
+            val r = runCatching { ble.control(b, BLE_ACK_TIMEOUT_MS, expectedVin = vin) }
                 .getOrDefault(ControlResult.WRITE_FAILED)
+            currentCoroutineContext().ensureActive()
             Logx.d("ctl", "${cmd.name}: BLE control 0x%02x -> $r".format(b))
             if (r == ControlResult.CONFIRMED)
                 return CallResult.Ok(RemoteControlResponse(serviceId = cmd.serviceId, status = "ok (key)"))
             Logx.d("ctl", "${cmd.name}: BLE $r — falling back to cloud")
         }
-        return cloud.send(cmd, extraParams)
+        if (vin != selectedVin()) return CallResult.Err("Selected vehicle changed")
+        return sendCloud(cmd, extraParams, VehicleRequest(vin))
     }
 
     companion object {

@@ -18,11 +18,11 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.openzeekr.app"
+        applicationId = "io.github.zeekrmate"
         minSdk = 26
         targetSdk = 34
-        versionCode = 24
-        versionName = "0.3.1"
+        versionCode = 66
+        versionName = "0.4.19"
         // App-global secrets are baked in :core (SecretsConfig + BuildConfig live there).
     }
 
@@ -113,4 +113,5 @@ dependencies {
     // Home-screen quick-action widgets (Lock/Unlock/Sentry/Trunk/Charge port). Jetpack Glance renders
     // the widget with a Compose-like API and runs each button tap through an ActionCallback.
     implementation("androidx.glance:glance-appwidget:1.1.1")
+    implementation("androidx.work:work-runtime-ktx:2.7.1")
 }

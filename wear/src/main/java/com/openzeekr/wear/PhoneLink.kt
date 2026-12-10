@@ -66,8 +66,7 @@ object PhoneLink {
     }
 
     /** Relay a cloud control to the phone. [arg] carries an extra value (e.g. the climate target
-     *  temperature). Returns null on success, or a short error string (incl. "no phone" when
-     *  nothing is paired — cloud controls need the phone). */
+     *  temperature). Returns the result message. A legacy phone may confirm with no text. */
     suspend fun control(ctx: Context, c: WearControl, arg: String? = null): String? {
         val node = phoneNodeId(ctx) ?: return ctx.getString(R.string.wear_err_no_phone)
         val d = CompletableDeferred<String>()
@@ -77,8 +76,8 @@ object PhoneLink {
         val ack = withTimeoutOrNull(CONTROL_TIMEOUT_MS) { d.await() }.also { controlWaiter = null }
             ?: return ctx.getString(R.string.wear_err_no_response)
         // ack = "<CONTROL>|ok" or "<CONTROL>|err|<reason>"
-        val parts = ack.split("|")
-        return if (parts.getOrNull(1) == "ok") null else (parts.getOrNull(2) ?: ctx.getString(R.string.wear_err_failed))
+        val parts = ack.split("|", limit = 3)
+        return parts.getOrNull(2) ?: if (parts.getOrNull(1) == "ok") null else ctx.getString(R.string.wear_err_failed)
     }
 
     /** Ask the phone for the picture of the car (fire-and-forget; the answer lands in [WearCarStore]).
@@ -129,5 +128,5 @@ object PhoneLink {
 
     private const val STATUS_TIMEOUT_MS = 3_000L
     private const val PAUSE_TIMEOUT_MS = 6_000L
-    private const val CONTROL_TIMEOUT_MS = 12_000L
+    private const val CONTROL_TIMEOUT_MS = 30_000L
 }

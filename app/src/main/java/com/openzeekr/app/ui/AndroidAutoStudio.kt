@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -35,6 +34,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -120,7 +120,7 @@ internal fun StudioAndroidAuto(s: StudioAaState, a: StudioAaActions, modifier: M
         if (!s.supported) StudioNote(stringResource(R.string.aa_android_version_notice, s.androidRelease), color = Brand.crit, icon = Icons.Filled.Warning)
 
         // The main switch, and what it turns on.
-        StudioCard(radius = 28.dp, padding = PaddingValues(20.dp)) {
+        StudioCard(padding = PaddingValues(20.dp)) {
             StudioSwitchRow(stringResource(R.string.aa_enable_feature), s.enabled, subtitle = stringResource(R.string.aa_enable_feature_desc),
                 enabled = s.supported, onCheckedChange = a.onEnabled)
             StudioDivider()
@@ -244,7 +244,7 @@ private fun LinkRow(title: String, onClick: () -> Unit) {
 @Composable
 internal fun StudioAaProfileOption(name: String, selected: Boolean, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(MaterialTheme.shapes.small)
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

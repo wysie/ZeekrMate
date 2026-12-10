@@ -1,5 +1,6 @@
 package com.openzeekr.app.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,7 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.openzeekr.core.R
+import com.openzeekr.app.R
 import com.openzeekr.app.ui.theme.Brand
 
 /**
@@ -91,33 +92,23 @@ fun brandSwitchColors(checkedTrack: Color = Brand.accent): SwitchColors = Switch
     disabledUncheckedTrackColor = Brand.surface2,
 )
 
-/** The app badge with the OpenZeekr mark — used in the top bar. Dark-green card + green mark,
- *  matching the launcher icon. */
 @Composable
 fun BrandBadge(size: Int = 30) {
-    Box(
-        modifier = Modifier
-            .size(size.dp)
-            .clip(RoundedCornerShape((size / 3.2f).dp))
-            .background(Color(0xFF1F2825)), // the mark's dark-green card — matches the launcher icon
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_logo),
-            contentDescription = null,
-            tint = Color.Unspecified,
-            modifier = Modifier.size(size.dp), // ic_logo carries its own padding
-        )
-    }
+    Image(
+        painter = painterResource(R.mipmap.zeekrmate_package_icon),
+        contentDescription = null,
+        modifier = Modifier.size(size.dp),
+    )
 }
 
 /** Corner radius of a content card in the active look. */
-val cardRadius get() = if (Brand.isStudio) 22.dp else 18.dp
+val cardRadius get() = if (Brand.isStudio) 6.dp else 18.dp
 
 /** The fill, shape and (where the look has one) outline of a content card. */
 fun Modifier.cardSurface(radius: androidx.compose.ui.unit.Dp = cardRadius): Modifier {
     val shape = RoundedCornerShape(radius)
-    return clip(shape).background(Brand.surface).border(1.dp, Brand.cardBorder, shape)
+    val panel = clip(shape).background(Brand.surface)
+    return if (Brand.isStudio) panel else panel.border(1.dp, Brand.cardBorder, shape)
 }
 
 /** Rounded surface panel — the "card". */
@@ -141,7 +132,7 @@ fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean 
         // Studio: a solid fill. The accent keeps its own on-colour; any other tint gets the surface colour on top.
         val on = if (tint == Brand.accent) Brand.onAccent else Brand.surface
         Box(
-            modifier.clip(RoundedCornerShape(16.dp))
+            modifier.clip(MaterialTheme.shapes.small)
                 .background(if (enabled) tint else Brand.surface3)
                 .let { if (enabled) it.clickable(onClick = onClick) else it }
                 .padding(vertical = 14.dp, horizontal = 12.dp),
@@ -166,7 +157,7 @@ fun SelectChip(label: String, selected: Boolean, modifier: Modifier = Modifier, 
     if (Brand.isStudio) {
         // Studio: the chosen option is the strongest fill on the card, the others sit back.
         Box(
-            modifier.clip(RoundedCornerShape(12.dp))
+            modifier.clip(MaterialTheme.shapes.small)
                 .background(if (selected) Brand.strong else Brand.surface2)
                 .clickable(onClick = onClick)
                 .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -193,7 +184,7 @@ fun SelectChip(label: String, selected: Boolean, modifier: Modifier = Modifier, 
 /** Secondary / outline action, cockpit-styled with a visible disabled state. */
 @Composable
 fun GhostButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, tint: Color = Brand.accent, onClick: () -> Unit) {
-    val ghostRadius = if (Brand.isStudio) 16.dp else 14.dp
+    val ghostRadius = if (Brand.isStudio) 4.dp else 14.dp
     Box(
         modifier.clip(RoundedCornerShape(ghostRadius)).background(Brand.surface2)
             .border(1.dp, if (enabled) Brand.line else Brand.line.copy(alpha = 0.5f), RoundedCornerShape(ghostRadius))

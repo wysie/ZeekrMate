@@ -2,8 +2,16 @@ package com.openzeekr.app
 
 import android.app.Activity
 import android.app.Application
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import com.openzeekr.app.net.AccountLogin
+import com.openzeekr.app.remote.VehicleReading
+import com.openzeekr.app.remote.VehicleReportHints
+import com.openzeekr.app.widget.WidgetSelection
 import com.openzeekr.app.util.CarNotifier
 import com.openzeekr.app.util.Logx
 import kotlinx.coroutines.Job
@@ -26,6 +34,7 @@ class App : Application(), DepsHolder {
         // in Android settings even before the first message arrives.
         CarNotifier.ensureChannels(this)
         deps = Deps(this)
+        com.openzeekr.app.widget.WidgetVehicle.observe(this, deps)
         registerActivityLifecycleCallbacks(ForegroundTracker())
         // Arm the opt-in lock-screen force-unlock: registers the runtime ACTION_SCREEN_ON receiver (it
         // can't be manifest-declared) that, when the feature is enabled and the phone is still locked,
@@ -52,7 +61,7 @@ class App : Application(), DepsHolder {
      * send one right before firing (see RemoteControlRepository).
      */
     private fun startHeartbeat() {
-        deps.vehicleState.start()   // live status polling follows the foreground too
+        deps.vehicleState.start()   // Subscribe to vehicle updates while visible.
         if (heartbeatJob?.isActive == true) return
         heartbeatJob = deps.appScope.launch {
             // Exponential backoff for AUTH rejections (HTTP 401 / 079020 "Invalid token"). A tester log
@@ -61,11 +70,21 @@ class App : Application(), DepsHolder {
             // on each consecutive auth failure up to a cap, raise a user banner (see Deps.authAlert), and
             // reset the moment anything succeeds. A plain network/offline failure does NOT escalate (the
             // car's offline features keep working; we just retry at the normal cadence).
+            val hints = VehicleReportHints()
             var backoffMs = HEARTBEAT_INTERVAL_MS
             while (isActive) {
-                if (deps.config.current().accessToken.isNotBlank()) {
+                val config = deps.config.current()
+                if (config.accessToken.isNotBlank()) {
+                    val selection = WidgetSelection.from(config)
                     val r = runCatching { AccountLogin(deps.config).heartbeat() }
                     if (r.isSuccess) {
+                        val current = deps.config.current()
+                        if (selection != null && selection == WidgetSelection.from(current) && config.baseUrl == current.baseUrl) {
+                            val snapshot = deps.vehicleState.snapshot.value?.takeIf { it.vin == selection.vin }
+                            if (hints.hasNewReport("${current.baseUrl}/${selection.key}", r.getOrNull(), snapshot?.status?.updateTime)) {
+                                deps.vehicleState.foregroundRefresh.request(VehicleReading.STATUS)
+                            }
+                        }
                         backoffMs = HEARTBEAT_INTERVAL_MS
                         deps.authAlert.onAuthOk()
                     } else {
@@ -99,17 +118,71 @@ class App : Application(), DepsHolder {
     /** Counts started activities to derive a reliable foreground/background flag. */
     private inner class ForegroundTracker : ActivityLifecycleCallbacks {
         private var started = 0
+        private var mainPaused = false
+        private val connectivity = getSystemService(ConnectivityManager::class.java)
+        private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+        private fun observeNetwork() {
+            val manager = connectivity ?: return
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                private var online = manager.activeNetwork?.takeIf { network ->
+                    manager.getNetworkCapabilities(network)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+                }
+
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    if (networkCallback !== this) return
+                    val validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    if (validated && network != online) refreshOnReturn()
+                    online = network.takeIf { validated }
+                }
+
+                override fun onLost(network: Network) {
+                    if (network == online) online = null
+                }
+            }
+            networkCallback = callback
+            try {
+                manager.registerDefaultNetworkCallback(callback, Handler(Looper.getMainLooper()))
+            } catch (e: RuntimeException) {
+                networkCallback = null
+                Logx.w("app", "Network monitor unavailable: ${e.javaClass.simpleName}")
+            }
+        }
+
+        private fun refreshOnReturn() {
+            if (deps.config.current().accessToken.isBlank()) return
+            deps.vehicleState.foregroundRefresh.requestAll()
+            deps.capabilities.ensureLoaded()
+        }
+
         override fun onActivityStarted(activity: Activity) {
             started++
-            if (started == 1) { AppForeground.isForeground = true; startHeartbeat() }
+            if (started == 1) {
+                AppForeground.isForeground = true
+                startHeartbeat()
+                observeNetwork()
+            }
         }
         override fun onActivityStopped(activity: Activity) {
             started = (started - 1).coerceAtLeast(0)
-            if (started == 0) { AppForeground.isForeground = false; stopHeartbeat() }
+            if (started == 0) {
+                mainPaused = false
+                networkCallback?.let { connectivity?.unregisterNetworkCallback(it) }
+                networkCallback = null
+                AppForeground.isForeground = false
+                stopHeartbeat()
+            }
         }
         override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
-        override fun onActivityResumed(activity: Activity) {}
-        override fun onActivityPaused(activity: Activity) {}
+        override fun onActivityResumed(activity: Activity) {
+            if (activity is MainActivity && mainPaused) {
+                mainPaused = false
+                refreshOnReturn()
+            }
+        }
+        override fun onActivityPaused(activity: Activity) {
+            if (activity is MainActivity) mainPaused = true
+        }
         override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
         override fun onActivityDestroyed(activity: Activity) {}
     }

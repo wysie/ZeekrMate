@@ -1,0 +1,163 @@
+package com.openzeekr.app.remote
+
+import com.openzeekr.app.ble.shouldSkipProximityAction
+import com.openzeekr.app.config.GeoZone
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ParkedProximityZoneTest {
+    private val home = GeoZone(name = "Home", lat = 1.29, lng = 103.85, radiusMeters = 60.0)
+    private val park = ParkedProximityZone().apply { select("driver/009", listOf(home)) }
+
+    @Test
+    fun earlyPauseAppliesOnlyToTheCurrentParkedCarAndZone() {
+        assertFalse(park.inside.value)
+        park.recordVehicle(1_000, moving = false, inside = true)
+        assertTrue(park.inside.value)
+        park.recordNearbyPhone(1_200, inside = false)
+        assertTrue(park.inside.value)
+        park.recordVehicle(2_000, moving = true, inside = null)
+        assertFalse(park.inside.value)
+        park.recordNearbyPhone(1_500, inside = true)
+        assertFalse(park.inside.value)
+        park.recordVehicle(3_000, moving = false, inside = true)
+        assertTrue(park.inside.value)
+        park.recordVehicle(4_000, moving = false, inside = false)
+        assertFalse(park.inside.value)
+        park.recordVehicle(5_000, moving = false, inside = true)
+        park.select("driver/other", listOf(home))
+        assertFalse(park.inside.value)
+        park.recordVehicle(6_000, moving = false, inside = true)
+        park.select("driver/other", emptyList())
+        assertFalse(park.inside.value)
+    }
+
+    @Test
+    fun walkingPastTheBoundaryDoesNotChangeWhereTheCarIsParked() {
+        park.recordNearbyPhone(at = 1_000, inside = true)
+        park.recordNearbyPhone(at = 12_000, inside = false)
+        val parkedInside = park.state(now = 12_000)
+        assertEquals(true, parkedInside)
+        assertTrue(shouldSkipProximityAction(parkedInside))
+    }
+
+    @Test
+    fun returningToTheCarAwayFromHomeDoesNotReuseAnOldInsideReading() {
+        park.recordVehicle(at = 1_000, moving = false, inside = true)
+        park.recordNearbyPhone(at = 3_601_000, inside = false)
+        assertEquals(false, park.state(now = 3_602_000))
+        assertFalse(shouldSkipProximityAction(park.state(now = 3_602_000)))
+    }
+
+    @Test
+    fun aClearlyDistantNewPhoneFixCanAlsoCorrectARecentInsideReading() {
+        park.recordVehicle(at = 20_000, moving = false, inside = true)
+        park.recordNearbyPhone(at = 15_000, inside = false, clearlyAway = true)
+        assertEquals(true, park.state(now = 21_000))
+        park.recordNearbyPhone(at = 25_000, inside = false, clearlyAway = true)
+        assertEquals(false, park.state(now = 26_000))
+    }
+
+    @Test
+    fun silentBluetoothLinkAndCloudRetriesLeaveConfirmedHomeExcluded() {
+        val fixAt = 1_000L
+        park.recordNearbyPhone(at = fixAt, inside = true)
+        for (ageSeconds in listOf(74L, 127L, 693L)) {
+            val now = fixAt + ageSeconds * 1_000L
+            park.recordNearbyPhone(at = now, inside = null)
+            park.recordVehicle(at = now, moving = false, inside = null)
+            assertTrue("walk-away or approach at ${ageSeconds}s", shouldSkipProximityAction(park.state(now)))
+        }
+    }
+
+    @Test
+    fun cloudBackstopCanRefreshAnOlderHomeFixBeforeItsFinalDecision() {
+        park.recordNearbyPhone(at = 1_000, inside = true)
+        assertEquals(true, park.state(now = 75_000, recentOnly = true))
+        assertNull(park.state(now = 128_000, recentOnly = true))
+        park.recordVehicle(at = 128_000, moving = false, inside = null)
+        assertTrue(shouldSkipProximityAction(park.state(now = 128_000)))
+
+        park.recordVehicle(at = 130_000, moving = false, inside = false)
+        assertFalse(shouldSkipProximityAction(park.state(now = 130_100)))
+    }
+
+    @Test
+    fun drivingBetweenBluetoothEncountersEndsTheHomeExclusionEvenWithoutCoordinates() {
+        park.recordNearbyPhone(at = 1_000, inside = true)
+        park.recordVehicle(at = 200_000, moving = true, inside = null)
+        park.recordVehicle(at = 210_000, moving = false, inside = null)
+        park.recordNearbyPhone(at = 1_000, inside = true)
+        assertNull(park.state(now = 211_000))
+        assertFalse(shouldSkipProximityAction(park.state(now = 211_000)))
+    }
+
+    @Test
+    fun odometerAdvanceEndsParkingWhenTheAppMissedTheDrive() {
+        park.recordVehicle(at = 1_000, moving = false, inside = true, odometer = 7200)
+        park.recordNearbyPhone(at = 9_000, inside = true)
+        park.recordVehicle(at = 10_000, moving = false, inside = null, odometer = 7200)
+        assertEquals(true, park.state(now = 120_000))
+        park.recordVehicle(at = 200_000, moving = false, inside = null, odometer = 7201)
+        park.recordNearbyPhone(at = 190_000, inside = true)
+        assertNull(park.state(now = 201_000))
+        park.recordVehicle(at = 200_000, moving = false, inside = false, odometer = 7201)
+        assertEquals(false, park.state(now = 201_000))
+    }
+
+    @Test
+    fun distanceRecordedBeforeArrivalDoesNotCancelTheNewHomeFix() {
+        park.recordVehicle(at = 1_000, moving = false, inside = false, odometer = 7200)
+        park.recordNearbyPhone(at = 200_000, inside = true)
+        park.recordVehicle(at = 210_000, moving = false, inside = null, odometer = 7210)
+        assertEquals(true, park.state(now = 900_000))
+    }
+
+    @Test
+    fun newInsideFixKeepsHomeExcluded() {
+        park.recordVehicle(at = 1_000, moving = false, inside = true)
+        park.recordNearbyPhone(at = 60_000, inside = true)
+        assertTrue(shouldSkipProximityAction(park.state(now = 120_000)))
+    }
+
+    @Test
+    fun newerVehicleEvidenceCanMoveTheCarOutOfTheZone() {
+        park.recordNearbyPhone(at = 20_000, inside = true)
+        park.recordVehicle(at = 10_000, moving = false, inside = false)
+        assertEquals(true, park.state(now = 25_000))
+
+        park.recordVehicle(at = 30_000, moving = true, inside = null)
+        park.recordNearbyPhone(at = 29_000, inside = true)
+        assertNull(park.state(now = 31_000))
+        park.recordNearbyPhone(at = 32_000, inside = true)
+        assertNull(park.state(now = 35_000))
+
+        park.recordVehicle(at = 40_000, moving = false, inside = false)
+        assertEquals(false, park.state(now = 42_000))
+    }
+
+    @Test
+    fun unknownAndOutsideParkingLocationsBothAllowProximityActions() {
+        assertNull(park.state(now = 1_000))
+        park.recordNearbyPhone(at = 2_000, inside = false)
+        val outside = park.state(now = 7_000)
+        assertEquals(false, outside)
+        assertFalse(shouldSkipProximityAction(outside))
+
+        val unknown = park.state(now = 100_000)
+        assertNull(unknown)
+        assertFalse(shouldSkipProximityAction(unknown))
+    }
+
+    @Test
+    fun changingVehicleOrDeletingZonesDropsPreviousParkingEvidence() {
+        park.recordVehicle(at = 1_000, moving = false, inside = true)
+        park.select("driver/7X", listOf(home))
+        assertNull(park.state(now = 2_000))
+        park.select("driver/7X", emptyList())
+        assertEquals(false, park.state(now = 3_000))
+    }
+}

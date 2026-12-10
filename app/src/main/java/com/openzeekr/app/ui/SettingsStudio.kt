@@ -1,7 +1,6 @@
 package com.openzeekr.app.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,7 +11,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ContentCopy
@@ -20,12 +18,18 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,7 +41,6 @@ import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -99,7 +102,7 @@ internal class StudioSettingsActions(
     val onVersionTap: () -> Unit,
     val onOpenUpdate: () -> Unit,
     val onCheckUpdates: () -> Unit,
-    val onDonate: () -> Unit,
+    val onOpenLink: (String) -> Unit,
 )
 
 /**
@@ -113,6 +116,7 @@ internal fun StudioSettingsPage(
     s: StudioSettingsState,
     a: StudioSettingsActions,
     appearance: @Composable () -> Unit,
+    vehicleTools: @Composable () -> Unit,
     region: @Composable () -> Unit,
     secrets: (@Composable () -> Unit)?,
     logViewer: @Composable () -> Unit,
@@ -120,16 +124,30 @@ internal fun StudioSettingsPage(
     fun statusFor(area: SettingsStatusArea): String? = s.status.takeIf { s.statusArea == area && it.isNotBlank() }
 
     StudioPage(modifier) {
-        StudioPageHeader(stringResource(R.string.nav_tab_settings), s.accountTitle)
+        StudioPageHeader(stringResource(R.string.nav_tab_settings))
 
+        StudioCardTitle(stringResource(R.string.design_preferences))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            StudioCardTitle(stringResource(R.string.settings_appearance))
+            appearance()
+            var unitsExpanded by rememberSaveable { mutableStateOf(false) }
+            ExpandRow(stringResource(R.string.settings_units), unitsExpanded, onToggle = { unitsExpanded = !unitsExpanded })
+            if (unitsExpanded) s.units.forEach { u ->
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(u.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Brand.muted)
+                    StudioSegmented(u.options.map { it.second }, u.selectedIndex) { i -> u.onSelect(u.options[i].first) }
+                }
+            }
+        }
+
+        vehicleTools()
+
+        StudioCardTitle(stringResource(R.string.design_account))
         // ---- account ----
         StudioCard {
             if (s.loggedIn) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(
-                        Modifier.size(44.dp).clip(CircleShape).background(Brand.tint(Brand.accent)).border(1.dp, Brand.accent, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
+                    Box(Modifier.size(42.dp).clip(CircleShape).background(Brand.surface2), contentAlignment = Alignment.Center) {
                         if (s.initial != null) Text("${s.initial}", fontFamily = Brand.display, fontSize = 19.sp, fontWeight = FontWeight.Bold,
                             color = Brand.accent, maxLines = 1)
                         else Icon(Icons.Filled.Person, null, tint = Brand.accent, modifier = Modifier.size(24.dp))
@@ -143,7 +161,9 @@ internal fun StudioSettingsPage(
                 statusFor(SettingsStatusArea.Account)?.let { StatusNote(it) }
                 StudioButton(stringResource(R.string.settings_check_for_shared_cars), Modifier.fillMaxWidth(), StudioButtonStyle.Tonal,
                     onClick = a.onCheckSharedCars)
-                StudioButton(stringResource(R.string.settings_sign_out), Modifier.fillMaxWidth(), StudioButtonStyle.Danger, onClick = a.onSignOut)
+                TextButton(onClick = a.onSignOut, colors = ButtonDefaults.textButtonColors(contentColor = Brand.crit)) {
+                    Text(stringResource(R.string.settings_sign_out))
+                }
             } else {
                 StudioCardTitle(stringResource(R.string.settings_sign_in), s.accountLine)
                 LoginField(s.email, a.onEmail, LoginFieldKind.Email, Modifier.fillMaxWidth())
@@ -153,38 +173,25 @@ internal fun StudioSettingsPage(
             }
         }
 
-        // ---- appearance ----
-        StudioCard {
-            StudioCardTitle(stringResource(R.string.settings_appearance), stringResource(R.string.settings_appearance_hint))
-            appearance()
-        }
-
-        // ---- units ----
-        StudioCard {
-            StudioCardTitle(stringResource(R.string.settings_units))
-            s.units.forEach { u ->
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(u.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Brand.muted)
-                    StudioSegmented(u.options.map { it.second }, u.selectedIndex) { i -> u.onSelect(u.options[i].first) }
-                }
-            }
-        }
-
         region()
         secrets?.invoke()
 
-        // ---- logs and diagnostics ----
-        StudioCard {
-            StudioCardTitle(stringResource(R.string.settings_studio_diagnostics))
-            StudioSwitchRow(stringResource(R.string.settings_http_logging), s.logHttp,
-                subtitle = stringResource(R.string.settings_http_logging_desc), onCheckedChange = a.onHttpLogging)
-            StudioSwitchRow(stringResource(R.string.settings_ble_logging), s.logBle,
-                subtitle = stringResource(R.string.settings_ble_logging_desc), onCheckedChange = a.onBleLogging)
-            if (s.logHttp || s.logBle) logViewer()
-            StudioDivider()
-            StudioButton(stringResource(R.string.settings_ping_vehicle_btn), Modifier.fillMaxWidth(), StudioButtonStyle.Tonal, onClick = a.onPing)
-            StudioButton(stringResource(R.string.settings_ccc_btn), Modifier.fillMaxWidth(), StudioButtonStyle.Tonal, onClick = a.onCcc)
-            statusFor(SettingsStatusArea.Diagnostics)?.let { StatusNote(it) }
+        // Diagnostics are available without crowding the everyday preferences.
+        var diagnosticsExpanded by rememberSaveable { mutableStateOf(s.logHttp || s.logBle) }
+        Column {
+            ExpandRow(stringResource(R.string.settings_studio_diagnostics), diagnosticsExpanded,
+                onToggle = { diagnosticsExpanded = !diagnosticsExpanded })
+
+            if (diagnosticsExpanded) {
+                StudioSwitchRow(stringResource(R.string.settings_http_logging), s.logHttp,
+                    subtitle = stringResource(R.string.settings_http_logging_desc), onCheckedChange = a.onHttpLogging)
+                StudioSwitchRow(stringResource(R.string.settings_ble_logging), s.logBle,
+                    subtitle = stringResource(R.string.settings_ble_logging_desc), onCheckedChange = a.onBleLogging)
+                if (s.logHttp || s.logBle) logViewer()
+                StudioRow(stringResource(R.string.settings_check_key_connection), onClick = a.onPing)
+                StudioRow(stringResource(R.string.settings_ccc_btn), onClick = a.onCcc)
+                statusFor(SettingsStatusArea.Diagnostics)?.let { StatusNote(it) }
+            }
         }
 
         // ---- about ----
@@ -197,25 +204,14 @@ internal fun StudioSettingsPage(
             ) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Brand.faint, modifier = Modifier.size(22.dp)) }
             StudioButton(stringResource(R.string.settings_check_updates_btn), Modifier.fillMaxWidth(), StudioButtonStyle.Tonal, onClick = a.onCheckUpdates)
             statusFor(SettingsStatusArea.About)?.let { StatusNote(it) }
-            Text(stringResource(R.string.settings_about_blurb), fontSize = 13.sp, color = Brand.muted)
-            Text(stringResource(R.string.settings_credits), fontSize = 12.5.sp, color = Brand.muted)
-            StudioDivider()
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = a.onDonate),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(Icons.Filled.Favorite, null, tint = Brand.crit, modifier = Modifier.size(18.dp))
-                // The Classic layout pads this label with leading spaces; here the row's spacing does that.
-                Text(stringResource(R.string.settings_donate).trim(), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.accent,
-                    modifier = Modifier.weight(1f))
-            }
+            ProjectCredits(a.onOpenLink)
         }
 
         // ---- version: ten taps turn developer mode on ----
         // The third line is always laid out, empty or not, and the developer card comes AFTER this block: nothing
         // may appear or move under a finger that is still tapping.
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = a.onVersionTap).heightIn(min = 56.dp)
+            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable(onClick = a.onVersionTap).heightIn(min = 56.dp)
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
         ) {
@@ -234,7 +230,6 @@ internal fun StudioSettingsPage(
             // Shown only while the mode is on, so the switch is always on: switching it off is the way out.
             StudioSwitchRow(stringResource(R.string.settings_developer_mode), true,
                 subtitle = stringResource(R.string.settings_dev_mode_on_tap), onCheckedChange = { a.onDevModeOff() })
-            StudioDivider()
             StudioNavRow(stringResource(R.string.settings_hero_lab), onClick = a.onHeroLab)
         }
     }
@@ -269,7 +264,6 @@ internal fun StudioRegionCard(
         }
         if (!verified) StudioNote(stringResource(R.string.settings_region_unverified_warn), color = Brand.energy)
         if (descriptionAlwaysShown) Text(description, fontSize = 12.5.sp, color = Brand.muted)
-        StudioDivider()
         ExpandRow(stringResource(R.string.settings_advanced_hosts), showAdvanced, onToggleAdvanced)
         if (showAdvanced) {
             if (!descriptionAlwaysShown) Text(description, fontSize = 12.5.sp, color = Brand.muted)
@@ -307,7 +301,6 @@ internal fun StudioImportExportCard(
         StudioCardTitle(stringResource(R.string.settings_import_export))
         StudioTextField(importText, onImportText, stringResource(R.string.settings_import_hint), Modifier.heightIn(min = 112.dp), singleLine = false)
         StudioButton(stringResource(R.string.settings_import_btn), Modifier.fillMaxWidth(), StudioButtonStyle.Tonal, onClick = onImport)
-        StudioDivider()
         // The account password and the session tokens stay out of the export unless this is on.
         StudioSwitchRow(stringResource(R.string.settings_export_include_credentials), includeCredentials, onCheckedChange = onIncludeCredentials)
         StudioButton(stringResource(R.string.settings_export_btn), Modifier.fillMaxWidth(), StudioButtonStyle.Outline, onClick = onExport)
@@ -321,7 +314,7 @@ internal fun StudioImportExportCard(
 @Composable
 internal fun StudioLogPanel(count: Int, lines: List<String>, message: String, onShare: () -> Unit, onCopy: () -> Unit, onClear: () -> Unit) {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Brand.surface2).padding(12.dp),
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).background(Brand.surface2).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(stringResource(R.string.settings_logs_count, count), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
@@ -333,10 +326,7 @@ internal fun StudioLogPanel(count: Int, lines: List<String>, message: String, on
         // The result of the last share or copy, or else how to send a log.
         Text(message.ifBlank { stringResource(R.string.settings_log_share_hint) }, fontSize = 12.sp, color = Brand.muted,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        if (lines.isEmpty()) Text(stringResource(R.string.settings_log_empty), fontSize = 12.5.sp, color = Brand.muted)
-        else Column {
-            lines.forEach { Text(it, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = Brand.muted) }
-        }
+        LogTextArea(lines)
     }
 }
 
@@ -344,7 +334,7 @@ internal fun StudioLogPanel(count: Int, lines: List<String>, message: String, on
 @Composable
 private fun LogAction(icon: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
     Column(
-        modifier.heightIn(min = 56.dp).clip(RoundedCornerShape(14.dp)).background(Brand.surface)
+        modifier.heightIn(min = 56.dp).clip(MaterialTheme.shapes.small).background(Brand.surface)
             .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 6.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
     ) {
@@ -365,7 +355,7 @@ private fun StatusNote(text: String) {
 @Composable
 private fun ExpandRow(title: String, expanded: Boolean, onToggle: () -> Unit, hint: String? = null, heading: Boolean = false) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(MaterialTheme.shapes.small)
             .clickable(role = Role.Button, onClick = onToggle)
             // Lets a screen reader say "expanded" / "collapsed" in its own words.
             .semantics { if (expanded) collapse { onToggle(); true } else expand { onToggle(); true } },
