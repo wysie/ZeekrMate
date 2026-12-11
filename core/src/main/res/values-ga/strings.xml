@@ -22,4 +22,5 @@
     <string name="proximity_notif_title">Eochair dhigiteach ZeekrMate gníomhach</string>
     <string name="proximity_notif_text">Ag coinneáil d\'eochair nasctha le haghaidh glasála/díghlasála</string>
     <string name="proximity_channel_name">Eochair dhigiteach</string>
+    <string name="walk_away_sentry_on">Cuireadh Sentry ar siúl tar éis don charr glasáil agus tú ag imeacht</string>
 </resources>

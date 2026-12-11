@@ -98,7 +98,7 @@ class ProximityService : Service() {
                 // PREEMPT a stuck screen-off active scan and connect straight to the cached device -
                 // otherwise connect() bails with "already SCANNING" and this match is dropped.
                 if (deps.parkedInKeyExclusion.value) {
-                    deps.recheckHomeOnEncounter()
+                    deps.recheckParkingOnEncounter()
                 } else if (deps.config.current().canConnectFromPresence(WearLinkArbiter.linkSuspended.value)) {
                     Logx.d("svc", "presence: car in range — engaging")
                     runCatching { deps.ble.engageFromPresence(mac) }
@@ -117,6 +117,12 @@ class ProximityService : Service() {
         if (loops?.isActive != true) {
             deps.ble.passiveListening = true   // gates the demand-scan handoff (see DkBleManager)
             loops = scope.launch {
+                launch {
+                    // Also covers the foreground scan and known-device reconnection paths.
+                    deps.ble.state.collect { state ->
+                        if (state == DkBleManager.State.CONNECTING) deps.recheckParkingOnEncounter()
+                    }
+                }
                 launch { keepConnected(deps) }
                 launch { runApproach(deps) }
                 launch {
@@ -124,7 +130,7 @@ class ProximityService : Service() {
                         inside && cfg.isAutoProximityEnabled && motion == MotionMonitor.Motion.MOVING
                     }.distinctUntilChanged().collect { walkingAtHome ->
                         if (walkingAtHome && (deps.ble.carInRange || !deps.config.current().presenceOffloadEnabled))
-                            deps.recheckHomeOnEncounter()
+                            deps.recheckParkingOnEncounter()
                     }
                 }
                 launch { presenceByWalking(deps) }
@@ -234,7 +240,7 @@ class ProximityService : Service() {
             }
             if (deps.parkedInKeyExclusion.value) {
                 // An initial read also covers a restarted service with the car already in range.
-                deps.recheckHomeOnEncounter()
+                deps.recheckParkingOnEncounter()
                 // Offload may listen for a return, but must never present a key at home.
                 ensurePresenceArmed(deps)
                 combine(deps.parkedInKeyExclusion, WearLinkArbiter.linkSuspended, deps.config.config) { inside, borrowed, cfg ->

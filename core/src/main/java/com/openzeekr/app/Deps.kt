@@ -17,6 +17,7 @@ import com.openzeekr.app.config.SecretsConfig
 import com.openzeekr.app.net.ApiClient
 import com.openzeekr.app.remote.AuthRepository
 import com.openzeekr.app.remote.CapabilityHolder
+import com.openzeekr.app.remote.EncounterParkingRead
 import com.openzeekr.app.remote.InboxRepository
 import com.openzeekr.app.remote.JourneyRepository
 import com.openzeekr.app.remote.NavRepository
@@ -42,6 +43,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -155,6 +157,7 @@ class Deps(context: Context) {
     }
     private val homePrefs = appCtx.getSharedPreferences("parked_key_exclusion", Context.MODE_PRIVATE)
     private val parkedProximityZone = ParkedProximityZone(
+        onHomeCleared = { reason -> com.openzeekr.app.util.Logx.d("prox", "Home exclusion cleared: $reason") },
         loadHome = { owner, zones ->
             val key = homePreferenceKey(owner, zones)
             homePrefs.getLong(key, 0L).takeIf { it > 0L }?.let { at ->
@@ -170,17 +173,23 @@ class Deps(context: Context) {
         },
     )
     val parkedInKeyExclusion = parkedProximityZone.inside
-    private var lastZoneRead: Pair<String, Long>? = null
+    private val encounterZoneRead = EncounterParkingRead(appScope)
 
     // A receive-only presence match can tell us to check the car, without presenting the key.
-    fun recheckHomeOnEncounter() {
+    fun recheckParkingOnEncounter(): Job? {
         val cfg = config.current()
-        if (!parkedInKeyExclusion.value || cfg.vin.isBlank()) return
-        val owner = "${cfg.userId}/${cfg.vin}"
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (lastZoneRead?.let { it.first == owner && now - it.second < 90_000L } == true) return
-        lastZoneRead = owner to now
-        appScope.launch { vehicleState.refresh(cfg.vin) }
+        if (!cfg.isAutoProximityEnabled || cfg.accessToken.isBlank() || cfg.vin.isBlank() || cfg.proximityExclusionZones.isEmpty()) return null
+        val owner = homePreferenceKey("${cfg.userId}/${cfg.vin}", cfg.proximityExclusionZones)
+        return encounterZoneRead.start(owner) {
+            val report = control.status(cfg.vin) as? CallResult.Ok ?: return@start
+            val current = config.current()
+            if (current.userId == cfg.userId && current.vin == cfg.vin && current.accessToken.isNotBlank() &&
+                current.proximityExclusionZones == cfg.proximityExclusionZones && current.isAutoProximityEnabled
+            ) {
+                vehicleState.recordReport(cfg.vin, report.value)
+                recordParkingReport(current, vehicleState.snapshot.value)
+            }
+        }
     }
 
     private fun homePreferenceKey(owner: String, zones: List<com.openzeekr.app.config.GeoZone>): String =
@@ -225,6 +234,7 @@ class Deps(context: Context) {
         parkedZone = { check ->
             val cfg = config.current()
             val zones = cfg.proximityExclusionZones
+            val earlyRead = if (check == ParkingZoneCheck.NEAR_ENTRY || check == ParkingZoneCheck.APPROACH) recheckParkingOnEncounter() else null
             recordParkingReport(cfg, vehicleState.snapshot.value)
             if (zones.isNotEmpty() && (check == ParkingZoneCheck.NEAR_SAMPLE || check == ParkingZoneCheck.NEAR_ENTRY)) {
                 val fix = sentryAutoArm.nearbyPhoneZoneFix(zones, requestFresh = check == ParkingZoneCheck.NEAR_ENTRY)
@@ -235,8 +245,10 @@ class Deps(context: Context) {
                     parkedProximityZone.recordNearbyPhone(fix.at, fix.inside, fix.clearlyAway)
                 }
             }
+            // Let the vehicle lookup overlap authentication and the nearby-phone check.
+            if (!parkedInKeyExclusion.value) earlyRead?.join()
             val decisionAt = System.currentTimeMillis()
-            if (check == ParkingZoneCheck.DECISION && zones.isNotEmpty()) {
+            if (zones.isNotEmpty() && (check == ParkingZoneCheck.APPROACH || check == ParkingZoneCheck.DECISION)) {
                 com.openzeekr.app.util.Logx.d("prox", "exclusion zone: ${parkedProximityZone.describe(decisionAt)}")
             }
             parkedProximityZone.state(decisionAt, recentOnly = check == ParkingZoneCheck.BEFORE_CLOUD_READ)
@@ -255,6 +267,9 @@ class Deps(context: Context) {
         appScope.launch {
             combine(config.config, vehicleState.snapshot, ::Pair).collect { (cfg, snapshot) ->
                 recordParkingReport(cfg, snapshot)
+                if (snapshot?.vin == cfg.vin && snapshot.error == null && snapshot.locked == true) {
+                    snapshot.status?.updateTime?.let { proximity.onReportedLock(cfg.vin, it) }
+                }
             }
         }
     }

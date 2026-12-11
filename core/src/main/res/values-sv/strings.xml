@@ -22,4 +22,5 @@
     <string name="proximity_notif_title">ZeekrMate digital nyckel aktiv</string>
     <string name="proximity_notif_text">Håller din nyckel ansluten för låsning/upplåsning</string>
     <string name="proximity_channel_name">Digital nyckel</string>
+    <string name="walk_away_sentry_on">Sentry aktiverades efter att bilen låstes när du gick iväg</string>
 </resources>

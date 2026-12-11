@@ -22,4 +22,5 @@
     <string name="proximity_notif_title">Το ψηφιακό κλειδί ZeekrMate είναι ενεργό</string>
     <string name="proximity_notif_text">Διατηρεί το κλειδί σας συνδεδεμένο για κλείδωμα/ξεκλείδωμα</string>
     <string name="proximity_channel_name">Ψηφιακό κλειδί</string>
+    <string name="walk_away_sentry_on">Το Sentry ενεργοποιήθηκε μετά το κλείδωμα κατά την απομάκρυνση</string>
 </resources>

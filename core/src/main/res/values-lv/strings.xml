@@ -22,4 +22,5 @@
     <string name="proximity_notif_title">ZeekrMate digitālā atslēga ir aktīva</string>
     <string name="proximity_notif_text">Uztur atslēgu savienotu slēgšanai/atslēgšanai</string>
     <string name="proximity_channel_name">Digitālā atslēga</string>
+    <string name="walk_away_sentry_on">Sentry ieslēdzās pēc automašīnas aizslēgšanās, jums attālinoties</string>
 </resources>

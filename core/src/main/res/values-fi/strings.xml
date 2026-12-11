@@ -22,4 +22,5 @@
     <string name="proximity_notif_title">ZeekrMate digitaalinen avain aktiivinen</string>
     <string name="proximity_notif_text">Pitää avaimesi yhdistettynä lukitusta/avausta varten</string>
     <string name="proximity_channel_name">Digitaalinen avain</string>
+    <string name="walk_away_sentry_on">Sentry käynnistyi auton lukkiuduttua poistuessasi</string>
 </resources>

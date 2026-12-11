@@ -22,4 +22,5 @@
     <string name="proximity_notif_title">Klucz cyfrowy ZeekrMate aktywny</string>
     <string name="proximity_notif_text">Utrzymuje klucz połączony do zamykania/otwierania</string>
     <string name="proximity_channel_name">Klucz cyfrowy</string>
+    <string name="walk_away_sentry_on">Tryb Sentry włączył się po zaryglowaniu auta przy oddalaniu</string>
 </resources>

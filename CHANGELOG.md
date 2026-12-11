@@ -3,6 +3,12 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.22
+
+- **Home exclusion** now starts checking the parked location as soon as Bluetooth detects the car. Approach unlock can use that reading before sending the command. If the location is still unknown, your usual proximity settings apply.
+- **Walk-away lock** now treats a Bluetooth lock and the following disconnect as one departure. A vehicle report received after the lock can confirm it even if the report predates the disconnect. A late confirmation clears the lock warning.
+- **Sentry notifications** now say “Sentry turned on after walk-away lock” once the car confirms Sentry is on. Switch events that do not identify a setting remain available in Messages.
+
 ## ZeekrMate 0.4.21
 
 ### Home exclusion zones

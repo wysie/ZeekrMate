@@ -43,6 +43,10 @@ fun messageQuery(url: String?): Map<String, String> =
         field.substring(0, index) to runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
     }.toMap()
 
+/** Apply after formatting, so a matched receipt or an informative warning still reaches the owner. */
+internal fun InboxMessage.isUnnamedSwitchNotice() =
+    body.isNullOrBlank() && (title == "A vehicle setting is on" || title == "A vehicle setting is off")
+
 fun InboxMessage.forDisplay(receiptName: (SwitchEvent) -> String? = { null }): InboxMessage {
     val heading = title.orEmpty().trim()
     val detail = body.orEmpty().trim()

@@ -1,6 +1,10 @@
 package com.openzeekr.app.remote
 
 import com.openzeekr.app.config.GeoZone
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -8,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 internal class ParkedProximityZone(
     private val loadHome: (String, List<GeoZone>) -> SavedHome? = { _, _ -> null },
     private val saveHome: (String, List<GeoZone>, SavedHome?) -> Unit = { _, _, _ -> },
+    private val onHomeCleared: (String) -> Unit = {},
 ) {
     data class SavedHome(val at: Long, val odometer: Int?)
     private data class Evidence(val inside: Boolean, val at: Long, val source: String, val since: Long)
@@ -30,6 +35,7 @@ internal class ParkedProximityZone(
     fun select(vehicleKey: String, zones: List<GeoZone>) {
         if (this.vehicleKey == vehicleKey && this.zones == zones) return
         if (this.vehicleKey == vehicleKey && this.zones.isNotEmpty()) saveHome(vehicleKey, this.zones, null)
+        if (parking?.inside == true) onHomeCleared(if (this.vehicleKey == vehicleKey) "exclusion zones changed" else "selected vehicle or account changed")
         this.vehicleKey = vehicleKey
         this.zones = zones
         val saved = if (zones.isEmpty()) null else loadHome(vehicleKey, zones)
@@ -57,7 +63,10 @@ internal class ParkedProximityZone(
         if (moving || travelled) {
             lastTravelAt = at
             if (parked != null && parked.at <= at) {
-                if (parked.inside) saveHome(vehicleKey, zones, null)
+                if (parked.inside) {
+                    onHomeCleared(if (moving) "vehicle reported movement" else "vehicle odometer increased")
+                    saveHome(vehicleKey, zones, null)
+                }
                 parking = null
             }
         }
@@ -87,7 +96,10 @@ internal class ParkedProximityZone(
         if (inside && (previous?.inside != true || at != previous.at)) {
             saveHome(vehicleKey, zones, SavedHome(at, odometerKm?.takeIf { (odometerAt ?: Long.MIN_VALUE) >= since }))
         }
-        if (!inside && previous?.inside == true) saveHome(vehicleKey, zones, null)
+        if (!inside && previous?.inside == true) {
+            onHomeCleared("$source reported parking outside the zone")
+            saveHome(vehicleKey, zones, null)
+        }
         parking = Evidence(inside, at, source, since)
     }
 
@@ -112,5 +124,33 @@ internal class ParkedProximityZone(
 
     private companion object {
         const val EVIDENCE_MAX_AGE_MS = 90_000L
+    }
+}
+
+/** Presence, connection and the final approach check share one bounded vehicle-location read. */
+internal class EncounterParkingRead(
+    private val scope: CoroutineScope,
+    private val now: () -> Long = { android.os.SystemClock.elapsedRealtime() },
+    private val timeoutMs: Long = 3_000L,
+) {
+    private var owner: String? = null
+    private var startedAt = 0L
+    private var pending: Job? = null
+
+    fun start(key: String, read: suspend () -> Unit): Job {
+        val at = now()
+        if (key == owner && at - startedAt < 90_000L) pending?.let { return it }
+        pending?.cancel()
+        owner = key
+        startedAt = at
+        return scope.launch {
+            // A blocking transport may take time to cancel. End the approach wait at its deadline.
+            val request = scope.launch { read() }
+            try {
+                withTimeoutOrNull(timeoutMs) { request.join() }
+            } finally {
+                request.cancel()
+            }
+        }.also { pending = it }
     }
 }

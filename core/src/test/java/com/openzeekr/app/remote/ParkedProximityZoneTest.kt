@@ -7,10 +7,66 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 
 class ParkedProximityZoneTest {
     private val home = GeoZone(name = "Home", lat = 1.29, lng = 103.85, radiusMeters = 60.0)
     private val park = ParkedProximityZone().apply { select("driver/009", listOf(home)) }
+
+    @Test fun firstPresenceAndApproachUseTheSamePendingHomeRead() = runBlocking {
+        val car = CompletableDeferred<Boolean>()
+        val lookup = EncounterParkingRead(this, now = { 10L })
+        var reads = 0
+        val first = lookup.start("owner/car/home") {
+            reads++
+            park.recordVehicle(1_000, moving = false, inside = car.await())
+        }
+        yield() // Radio authentication is still in progress.
+        val approach = lookup.start("owner/car/home") { error("duplicate vehicle query") }
+        assertTrue(first === approach)
+        car.complete(true)
+        approach.join()
+        assertEquals(1, reads)
+        assertTrue(shouldSkipProximityAction(park.state(1_100)))
+    }
+
+    @Test fun unavailableEncounterReadTimesOutAndDoesNotBlockUnknownParking() = runBlocking {
+        val lookup = EncounterParkingRead(this, now = { 0L }, timeoutMs = 20)
+        lookup.start("owner/car/home") { awaitCancellation() }.join()
+        assertFalse(shouldSkipProximityAction(park.state(1_000)))
+    }
+
+    @Test fun aSlowTransportCannotKeepTheUnknownParkingDecisionWaiting() = runBlocking {
+        val lookup = EncounterParkingRead(this, now = { 0L }, timeoutMs = 20)
+        val transportFinished = CompletableDeferred<Unit>()
+        try {
+            withTimeout(1_000L) {
+                lookup.start("owner/car/home") {
+                    withContext(NonCancellable) { transportFinished.await() }
+                }.join()
+            }
+            assertFalse(shouldSkipProximityAction(park.state(1_000)))
+        } finally {
+            transportFinished.complete(Unit)
+        }
+    }
+
+    @Test fun homeExitRecordsTheEvidenceThatChangedTheDecision() {
+        val reasons = mutableListOf<String>()
+        val zone = ParkedProximityZone(onHomeCleared = reasons::add)
+        zone.select("driver/009", listOf(home))
+        zone.recordVehicle(1_000, moving = false, inside = true, odometer = 100)
+        zone.recordVehicle(2_000, moving = false, inside = null, odometer = 101)
+        zone.recordVehicle(3_000, moving = false, inside = true)
+        zone.recordNearbyPhone(4_000, inside = false, clearlyAway = true)
+        assertEquals(listOf("vehicle odometer increased", "nearby phone reported parking outside the zone"), reasons)
+    }
 
     @Test
     fun restartRestoresHomeOnlyForTheSameCarAndZonesAndRecognisesSubsequentTravel() {

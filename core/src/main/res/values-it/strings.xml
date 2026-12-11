@@ -22,4 +22,5 @@
     <string name="proximity_notif_title">Chiave digitale ZeekrMate attiva</string>
     <string name="proximity_notif_text">Mantiene la tua chiave connessa per bloccare/sbloccare</string>
     <string name="proximity_channel_name">Chiave digitale</string>
+    <string name="walk_away_sentry_on">Sentry si è attivato dopo il blocco all’allontanamento</string>
 </resources>

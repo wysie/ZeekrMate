@@ -22,4 +22,5 @@
     <string name="proximity_notif_title">Digitalni ključ ZeekrMate aktiven</string>
     <string name="proximity_notif_text">Ohranja vaš ključ povezan za zaklepanje/odklepanje</string>
     <string name="proximity_channel_name">Digitalni ključ</string>
+    <string name="walk_away_sentry_on">Sentry se je vklopil po zaklepanju ob oddaljitvi</string>
 </resources>

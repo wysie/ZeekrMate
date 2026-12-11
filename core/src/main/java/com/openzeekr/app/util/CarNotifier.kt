@@ -15,6 +15,7 @@ import com.openzeekr.app.DepsHolder
 import com.openzeekr.app.net.model.InboxMessage
 import com.openzeekr.app.net.model.messageQuery
 import com.openzeekr.app.net.model.switchEvent
+import com.openzeekr.app.net.model.isUnnamedSwitchNotice
 import com.openzeekr.app.net.model.forDisplay
 import com.openzeekr.core.R
 
@@ -64,11 +65,12 @@ object CarNotifier {
     fun notify(ctx: Context, msg: InboxMessage) {
         ensureChannels(ctx)
         val display = (ctx.applicationContext as? DepsHolder)?.deps?.control?.displayMessage(msg) ?: msg.forDisplay()
-        if (display.title in setOf("A vehicle setting is on", "A vehicle setting is off")) {
+        if (display.isUnnamedSwitchNotice()) {
             val event = msg.switchEvent + switchEvent(messageQuery(msg.redirectUrl))
             Logx.d("messages", "Unidentified switch: codes=${event.reportCodes}, namedHints=${event.names}, " +
                 "hasMode=${event.modes.isNotEmpty()}, hasVin=${event.vins.isNotEmpty()}, " +
                 "hasOperationId=${event.operationIds.isNotEmpty()}")
+            return  // Still visible in Messages.
         }
         val title = display.title?.takeIf { it.isNotBlank() } ?: "Zeekr"
         val text = display.body?.takeIf { it.isNotBlank() }
@@ -109,7 +111,7 @@ object CarNotifier {
         ctx: Context,
         category: CarNotificationCategory,
         title: String,
-        text: String,
+        text: String?,
         notifId: Int,
         ongoing: Boolean = false,
     ) {
@@ -126,7 +128,7 @@ object CarNotifier {
             .setSmallIcon(R.drawable.ic_zeekrmate_notification)
             .setContentTitle(title)
             .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .apply { if (text != null) setStyle(NotificationCompat.BigTextStyle().bigText(text)) }
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setOnlyAlertOnce(true)
@@ -146,6 +148,7 @@ object CarNotifier {
 
     /** Stable notification id for the walk-away lock-verification alert (so updates replace it). */
     const val LOCK_ALERT_ID = 0x10C7
+    const val WALK_AWAY_SENTRY_ID = 0x10C8
 
     private fun InboxMessage.notifId(): Int = (id ?: "$title:$timeMs").hashCode()
 }

@@ -22,4 +22,5 @@
     <string name="proximity_notif_title">ZeekrMate digitális kulcs aktív</string>
     <string name="proximity_notif_text">Csatlakoztatva tartja a kulcsodat zárás/nyitás céljából</string>
     <string name="proximity_channel_name">Digitális kulcs</string>
+    <string name="walk_away_sentry_on">A Sentry bekapcsolt, miután az autó távozáskor bezárt</string>
 </resources>

@@ -60,13 +60,12 @@ class BleScanReceiver : BroadcastReceiver() {
             }
             else -> {
                 // FIRST_MATCH (or ALL_MATCHES fallback): the car just came into range.
+                val newEncounter = !ble.carInRange
                 ble.onPresenceFound()
                 // Keep the range hint for the phone to use when the watch returns the link.
                 if (!config.canConnectFromPresence(WearLinkArbiter.linkSuspended.value)) return
-                if (deps.parkedInKeyExclusion.value) {
-                    deps.recheckHomeOnEncounter()
-                    return
-                }
+                if (newEncounter || deps.parkedInKeyExclusion.value) deps.recheckParkingOnEncounter()
+                if (deps.parkedInKeyExclusion.value) return
                 when (ble.state.value) {
                     DkBleManager.State.CONNECTING, DkBleManager.State.CONNECTED, DkBleManager.State.SESSION_READY -> {
                         // The scan now stays armed during a session, so it can report the car while we're

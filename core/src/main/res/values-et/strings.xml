@@ -22,4 +22,5 @@
     <string name="proximity_notif_title">ZeekrMate digivõti aktiivne</string>
     <string name="proximity_notif_text">Hoiab su võtit lukustamiseks/avamiseks ühendatuna</string>
     <string name="proximity_channel_name">Digivõti</string>
+    <string name="walk_away_sentry_on">Sentry lülitus sisse pärast auto lukustumist eemaldumisel</string>
 </resources>

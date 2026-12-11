@@ -22,4 +22,5 @@
     <string name="proximity_notif_title">Ċavetta diġitali ZeekrMate attiva</string>
     <string name="proximity_notif_text">Qed iżomm iċ-ċavetta tiegħek konnessa għas-sakkar/ftuħ</string>
     <string name="proximity_channel_name">Ċavetta diġitali</string>
+    <string name="walk_away_sentry_on">Sentry nxtegħel wara li l-karozza ssakkret meta tbegħedt</string>
 </resources>

@@ -22,4 +22,5 @@
     <string name="proximity_notif_title">Цифровият ключ на ZeekrMate е активен</string>
     <string name="proximity_notif_text">Поддържа ключа ви свързан за заключване/отключване</string>
     <string name="proximity_channel_name">Цифров ключ</string>
+    <string name="walk_away_sentry_on">Sentry се включи след заключване при отдалечаване</string>
 </resources>

@@ -22,4 +22,5 @@
     <string name="proximity_notif_title">Clé numérique ZeekrMate active</string>
     <string name="proximity_notif_text">Maintient votre clé connectée pour verrouiller/déverrouiller</string>
     <string name="proximity_channel_name">Clé numérique</string>
+    <string name="walk_away_sentry_on">Sentry activé après le verrouillage à l’éloignement</string>
 </resources>

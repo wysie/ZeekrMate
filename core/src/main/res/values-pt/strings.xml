@@ -22,4 +22,5 @@
     <string name="proximity_notif_title">Chave digital ZeekrMate ativa</string>
     <string name="proximity_notif_text">A manter a sua chave ligada para trancar/destrancar</string>
     <string name="proximity_channel_name">Chave digital</string>
+    <string name="walk_away_sentry_on">O Sentry foi ativado após a trancagem ao afastar-se</string>
 </resources>

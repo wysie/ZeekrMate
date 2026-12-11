@@ -22,4 +22,5 @@
     <string name="proximity_notif_title">Cheia digitală ZeekrMate este activă</string>
     <string name="proximity_notif_text">Menține cheia conectată pentru blocare/deblocare</string>
     <string name="proximity_channel_name">Cheie digitală</string>
+    <string name="walk_away_sentry_on">Sentry s-a activat după încuierea mașinii la îndepărtare</string>
 </resources>

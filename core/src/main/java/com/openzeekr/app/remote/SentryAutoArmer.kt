@@ -13,6 +13,10 @@ import com.google.android.gms.tasks.CancellationTokenSource
 import com.google.android.gms.location.Priority
 import com.openzeekr.app.config.ConfigStore
 import com.openzeekr.app.config.GeoZone
+import com.openzeekr.app.net.model.SecurityControl
+import com.openzeekr.app.util.CarNotificationCategory
+import com.openzeekr.app.util.CarNotifier
+import com.openzeekr.core.R
 import com.openzeekr.app.util.Logx
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -44,8 +48,7 @@ class SentryAutoArmer(
 
     /**
      * Called when the car has (just) locked. No-op unless auto-Sentry is enabled; otherwise arms Sentry
-     * unless the phone is inside an exclusion zone. [trigger] is only for logging (e.g. "walk-away",
-     * "manual lock"). Safe to call fire-and-forget.
+     * unless the phone is inside an exclusion zone. A confirmed walk-away activation also notifies the owner.
      */
     suspend fun armIfLockedOutsideZones(trigger: String, expectedVin: String? = null) {
         val cfg = store.current()
@@ -53,6 +56,9 @@ class SentryAutoArmer(
         if (expectedVin != null && cfg.vin != expectedVin) return
         if (cfg.vin.isBlank()) { Logx.d("sentry", "auto-arm ($trigger): no VIN - skip"); return }
 
+        fun stillSelected() = store.current().let {
+            it.accessToken.isNotBlank() && it.userId == cfg.userId && it.vin == cfg.vin && it.autoSentryOnLock
+        }
         val loc = currentLocation()
         if (loc == null) {
             // Fail-CLOSED: can't geofence -> can't prove we're outside an exclusion zone, so do NOT arm.
@@ -66,7 +72,7 @@ class SentryAutoArmer(
             return
         }
         Logx.d("sentry", "auto-arm ($trigger): outside all ${cfg.sentryExclusionZones.size} exclusion zone(s) - arming Sentry")
-        if (store.current().vin == cfg.vin && store.current().autoSentryOnLock) fire(trigger, cfg.vin)
+        if (stillSelected()) fire(trigger, cfg.vin, ::stillSelected)
     }
 
     /** The first exclusion zone whose circle contains [loc], or null if none. */
@@ -87,11 +93,21 @@ class SentryAutoArmer(
             out[0] <= z.radiusMeters
         }
 
-    private suspend fun fire(trigger: String, vin: String) {
+    private suspend fun fire(trigger: String, vin: String, stillSelected: () -> Boolean) {
         when (val r = control.send(Command.SENTINEL_ON, vehicle = com.openzeekr.app.net.VehicleRequest(vin))) {
             is CallResult.Ok -> {
-                Logx.d("sentry", "auto-arm ($trigger): Sentry ON ok")
+                Logx.d("sentry", "auto-arm ($trigger): Sentry activation accepted")
+                if (!stillSelected()) return
                 onArmAccepted(vin)
+                if (trigger == "walk-away" && stillSelected()) {
+                    val confirmed = control.awaitControlState(vin, SecurityControl.SENTRY, true)
+                    if (!stillSelected()) return
+                    Logx.d("sentry", "walk-away Sentry confirmation: $confirmed")
+                    if (!confirmed) return
+                    CarNotifier.notifyAlert(appCtx, CarNotificationCategory.SECURITY,
+                        appCtx.getString(R.string.walk_away_sentry_on), null,
+                        CarNotifier.WALK_AWAY_SENTRY_ID)
+                }
             }
             is CallResult.Err -> Logx.w("sentry", "auto-arm ($trigger): Sentry ON failed - ${r.message}")
         }

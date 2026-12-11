@@ -22,4 +22,5 @@
     <string name="proximity_notif_title">ZeekrMate digital key active</string>
     <string name="proximity_notif_text">Keeping your key connected for lock/unlock</string>
     <string name="proximity_channel_name">Digital key</string>
+    <string name="walk_away_sentry_on">Sentry turned on after walk-away lock</string>
 </resources>

@@ -16,6 +16,18 @@ class VehicleMessageTextTest {
         assertNull(display.body)
     }
 
+    @Test fun unnamedModeSwitchesStayInMessagesButNamedResultsAndWarningsCanNotify() {
+        for (direction in listOf("on", "off")) {
+            val display = message(body = "The switch is $direction.").copy(
+                switchEvent = switchEvent(mapOf("titleCode" to "RSM_1_1")),
+            ).forDisplay()
+            assertEquals("A vehicle setting is $direction", display.title)
+            assertEquals(true, display.isUnnamedSwitchNotice())
+        }
+        assertEquals(false, message(title = "Sentry mode").forDisplay().isUnnamedSwitchNotice())
+        assertEquals(false, message(body = "The switch is on, but operation failed.").forDisplay().isUnnamedSwitchNotice())
+    }
+
     @Test fun namedSwitchInTextAndNamedSwitchInPushMetadataGiveTheSameResult() {
         val expected = message().copy(title = "Sentry is off", body = null)
         assertEquals(expected, message(body = "Sentry Mode: The switch is OFF.").forDisplay())

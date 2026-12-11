@@ -22,4 +22,5 @@
     <string name="proximity_notif_title">Digitálny kľúč ZeekrMate aktívny</string>
     <string name="proximity_notif_text">Udržuje váš kľúč pripojený na zamykanie/odomykanie</string>
     <string name="proximity_channel_name">Digitálny kľúč</string>
+    <string name="walk_away_sentry_on">Režim Sentry sa zapol po zamknutí pri odchode</string>
 </resources>

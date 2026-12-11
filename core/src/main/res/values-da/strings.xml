@@ -22,4 +22,5 @@
     <string name="proximity_notif_title">ZeekrMate digital nøgle aktiv</string>
     <string name="proximity_notif_text">Holder din nøgle forbundet til låsning/oplåsning</string>
     <string name="proximity_channel_name">Digital nøgle</string>
+    <string name="walk_away_sentry_on">Sentry blev aktiveret efter låsning ved afgang</string>
 </resources>

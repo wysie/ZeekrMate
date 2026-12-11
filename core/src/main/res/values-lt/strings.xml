@@ -22,4 +22,5 @@
     <string name="proximity_notif_title">ZeekrMate skaitmeninis raktas aktyvus</string>
     <string name="proximity_notif_text">Palaikomas rakto ryšys užrakinimui/atrakinimui</string>
     <string name="proximity_channel_name">Skaitmeninis raktas</string>
+    <string name="walk_away_sentry_on">„Sentry“ įsijungė automobiliui užsirakinus jums nutolus</string>
 </resources>

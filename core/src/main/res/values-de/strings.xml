@@ -22,4 +22,5 @@
     <string name="proximity_notif_title">ZeekrMate Digitalschlüssel aktiv</string>
     <string name="proximity_notif_text">Hält deinen Schlüssel zum Ver-/Entriegeln verbunden</string>
     <string name="proximity_channel_name">Digitalschlüssel</string>
+    <string name="walk_away_sentry_on">Sentry wurde nach dem Verriegeln beim Weggehen aktiviert</string>
 </resources>

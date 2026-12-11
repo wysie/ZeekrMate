@@ -78,7 +78,7 @@ class ProximityController(
     private val onApproachUnlock: (vin: String, sentAt: Long) -> Unit = { _, _ -> },
 ) {
 
-    enum class ParkingZoneCheck { DECISION, BEFORE_CLOUD_READ, NEAR_SAMPLE, NEAR_ENTRY }
+    enum class ParkingZoneCheck { APPROACH, DECISION, BEFORE_CLOUD_READ, NEAR_SAMPLE, NEAR_ENTRY }
 
     /** The car's real lock/door state from a cloud status readback (not the BLE command ACK). */
     data class LockState(val locked: Boolean, val openParts: List<String>) {
@@ -135,6 +135,15 @@ class ProximityController(
     // Post-lock verification + watch-and-relock loop (walk-away): confirms the lock actually took via a
     // cloud readback and, if a door was open, re-locks once it closes (bounded window). Single-flight.
     private val lockFollowUp = WalkAwayFollowUp()
+    private var unconfirmedAlert: Pair<String, Long>? = null
+
+    internal fun onReportedLock(vin: String, at: Long) {
+        val warning = unconfirmedAlert ?: return
+        if (vin == warning.first && at in warning.second..System.currentTimeMillis()) {
+            unconfirmedAlert = null
+            clearLockAlert()
+        }
+    }
     @Volatile private var relockJob: Job? = null
     // Walk-away-lock event: emitted whenever a walk-away lock fires. ProximityService (for no-wake-up
     // phones) uses it to open a BALANCED active window that keeps the CPU up so a return is tracked without
@@ -674,7 +683,7 @@ class ProximityController(
                         resetLink(); continue
                     }
                 }
-                if (!needToUnlock || skipForExclusionZone("approach-unlock")) break
+                if (!needToUnlock || skipForExclusionZone("approach-unlock", ParkingZoneCheck.APPROACH)) break
                 if (!needToUnlock || store.current().vin != targetVin || ble.session.establishedVin != targetVin) break
                 // The owner is back. An old open-door retry must never race this unlock.
                 lockFollowUp.cancel()
@@ -686,6 +695,7 @@ class ProximityController(
                 _state.value = _state.value.copy(lastAction = "unlock #$attempt · $r")
                 if (r == ControlResult.CONFIRMED) {
                     arrival.onUnlockConfirmed(targetVin, sentAt)
+                    unconfirmedAlert = null
                     clearLockAlert()
                     // Back at/into the car: this locked episode is over. Allow Sentry to arm again on the
                     // NEXT walk-away.
@@ -723,7 +733,8 @@ class ProximityController(
         // A pending unlock loop is now moot (we've decided you're leaving) - stop it fighting us.
         needToUnlock = false; unlockJob?.cancel(); unlockJob = null
         val departure = lockFollowUp.forDeparture(monitorJob ?: return)
-        lockJob = scope.launch {
+        val connected = if (openReturnWindow) lockFollowUp.beginConnectedLock(vin) else null
+        lockJob = scope.launch(departure) {
             if (skipForExclusionZone(reason)) return@launch
             if (openReturnWindow) _walkAwayLocked.tryEmit(Unit)
             lastTriggerMs = android.os.SystemClock.elapsedRealtime()   // start the action cooldown
@@ -757,7 +768,10 @@ class ProximityController(
                 Logx.d("prox", "$reason: cloud lock -> ${if (cloud) "ok" else "FAILED"}")
                 if (cloud) {
                     _state.value = _state.value.copy(lastAction = "$reason · cloud-locked (verifying)")
-                    verifyLockThenArm(reason, vin, sentAt, departure)
+                    connected?.acceptedAt = sentAt
+                    connected?.cloudAccepted = true
+                    val verification = verifyLockThenArm(reason, vin, sentAt, departure, connected)
+                    connected?.verification = verification
                 } else {
                     _state.value = _state.value.copy(lastAction = "$reason · LOCK FAILED ✗")
                 }
@@ -765,7 +779,9 @@ class ProximityController(
                 // BLE said CONFIRMED, but that is only "command received/acted" - verify it actually locked
                 // (a door left open lets the lock confirm while the car stays open), then arm Sentry.
                 _state.value = _state.value.copy(lastAction = "$reason · locked (verifying)")
-                verifyLockThenArm(reason, vin, sentAt, departure)
+                connected?.acceptedAt = sentAt
+                val verification = verifyLockThenArm(reason, vin, sentAt, departure, connected)
+                connected?.verification = verification
             }
             lockJob = null
         }
@@ -777,12 +793,16 @@ class ProximityController(
         // De-dupe: arm Sentry at most once per locked episode. Without this, every link-drop /
         // cloud-safety-net "already locked" pass / re-lock at the same spot re-armed Sentry and spammed a
         // notification. Cleared only when the car is next unlocked (see [startUnlockLoop]).
+        if (unconfirmedAlert?.first == vin) {
+            unconfirmedAlert = null
+            clearLockAlert()
+        }
         if (sentryArmedThisLock) {
             Logx.d("prox", "$reason: Sentry already armed for this lock - not re-arming")
             return
         }
         sentryArmedThisLock = true
-        scope.launch {
+        scope.launch(lockFollowUp.forDeparture(monitorJob ?: return)) {
             if (!lockEnabled(vin)) return@launch
             runCatching { onWalkAwayLocked(vin) }
                 .onFailure { Logx.w("prox", "$reason: walk-away-locked hook failed: ${it.message}") }
@@ -794,8 +814,11 @@ class ProximityController(
         return config.proximityEnabled && config.autoLockOnWalkAway && walkAwayVinMatches(vin, config.vin)
     }
 
-    private fun verifyLockThenArm(reason: String, vin: String, sentAt: Long, departure: Job) {
-        scope.launch(departure) {
+    private fun verifyLockThenArm(
+        reason: String, vin: String, sentAt: Long, departure: Job,
+        connected: WalkAwayFollowUp.ConnectedLock? = null,
+    ): Job {
+        return scope.launch(departure) {
             var st = cloudLockState(vin, sentAt)
             for (delayMs in listOf(1_500L, 3_000L, 5_000L)) {
                 if (st != null || !lockEnabled(vin)) break
@@ -808,16 +831,18 @@ class ProximityController(
                 st == null -> {
                     Logx.w("prox", "$reason: lock accepted, no current vehicle report")
                     _state.value = _state.value.copy(lastAction = "$reason · lock unconfirmed")
-                    notifyLockAlert("Lock unconfirmed", "Check the car’s lock status.", false)
+                    showUnconfirmedLock(vin, sentAt)
                 }
                 st.locked -> {
+                    connected?.verifiedAt = System.currentTimeMillis()
                     Logx.d("prox", "$reason: lock verified LOCKED")
                     _state.value = _state.value.copy(lastAction = "$reason · locked ✓")
                     fireWalkAwayLocked(reason, vin)
                 }
                 else -> {
                     Logx.w("prox", "$reason: verify says NOT locked (open: ${st.openParts.joinToString().ifEmpty { "none" }}) -> watch-and-relock")
-                    startRelockWatch(reason, vin, st, sentAt, coroutineContext.job)
+                    connected?.watchingDoors = true
+                    startRelockWatch(reason, vin, st, sentAt, departure)
                 }
             }
         }
@@ -855,6 +880,7 @@ class ProximityController(
                     if (st == null) continue
                     if (st.locked) {
                         Logx.d("prox", "$reason: car now LOCKED (watch) - done")
+                        unconfirmedAlert = null
                         notifyLocked()
                         _state.value = _state.value.copy(lastAction = "$reason · locked ✓ (after retry)")
                         fireWalkAwayLocked(reason, vin)
@@ -864,7 +890,7 @@ class ProximityController(
                 }
                 Logx.w("prox", "$reason: still not locked after ${RELOCK_WATCH_MS / 60_000} min - giving up")
                 if (st == null) {
-                    notifyLockAlert("Lock unconfirmed", "Check the car’s lock status.", false)
+                    showUnconfirmedLock(vin, since)
                     _state.value = _state.value.copy(lastAction = "$reason · lock unconfirmed")
                     return@launch
                 }
@@ -899,6 +925,11 @@ class ProximityController(
         val skip = shouldSkipProximityAction(parkedZone(check))
         if (skip) Logx.d("prox", "$action: skipped because the car is parked in an exclusion zone")
         return skip
+    }
+
+    private fun showUnconfirmedLock(vin: String, since: Long) {
+        unconfirmedAlert = vin to since
+        notifyLockAlert("Lock unconfirmed", "Check the car’s lock status.", false)
     }
 
     private fun notifyNotLocked(st: LockState) {
@@ -943,6 +974,10 @@ class ProximityController(
             Logx.d("prox", "$reason: auto-lock-on-walk-away disabled - skipping cloud backstop"); return
         }
         val lostAt = linkLostAtMs
+        val connected = lockFollowUp.connectedLockFor(vin)
+        val sending = lockJob?.takeIf { it.isActive }
+        // A lock retry can itself drop the link. The sender already owns its cloud fallback.
+        if (connected == null && sending != null) return
         val departure = lockFollowUp.forDeparture(monitorJob ?: return)
         fun stillAway() = lockEnabled(vin) && linkLostAtMs == lostAt &&
             ble.state.value != DkBleManager.State.SESSION_READY
@@ -956,12 +991,30 @@ class ProximityController(
                 // With an older parking fix, let the existing departure read report any intervening
                 // travel. Missing coordinates still leave a confirmed Home parking session intact.
                 if (skipForExclusionZone("$reason cloud backstop", ParkingZoneCheck.BEFORE_CLOUD_READ)) return@launch
-                val locked = cloudLockState(vin, lostAt)?.locked
+                // For the same walk-away, accept a report from after the lock, including
+                // one timestamped before the link dropped. Give delayed telemetry time to arrive.
+                connected?.awaitVerification(sending)
+                if (!stillAway() || (connected != null && skipForExclusionZone("$reason verification"))) return@launch
+                if (connected?.watchingDoors == true) {
+                    lockFollowUp.finishConnectedLock(connected)
+                    return@launch
+                }
+                val since = connected?.acceptedAt ?: lostAt
+                val state = if (connected?.acceptedAt == null) cloudLockState(vin, since) else
+                    connectedLockReadback(
+                        stillAway = ::stillAway,
+                        read = { cloudLockState(vin, since) },
+                    )
+                val locked = state?.locked
                 if (!stillAway()) return@launch
                 if (skipForExclusionZone("$reason cloud backstop") || !stillAway()) return@launch
                 Logx.d("prox", "$reason: cloud lock check -> " +
                     (locked?.let { if (it) "LOCKED" else "unlocked" } ?: "unknown"))
                 arrival.onDeparture()
+                if (connected != null) {
+                    lockFollowUp.finishConnectedLock(connected)
+                    if (state == null && !connected.needsCloudFallbackAfterUnknown(lostAt)) return@launch
+                }
                 if (locked == true) {
                     // Decisive walk-away monitor line: the car was ALREADY locked by the time the link
                     // dropped, so the car-side auto-lock (or a prior lock) handled it and the cloud
@@ -969,6 +1022,11 @@ class ProximityController(
                     Logx.d("prox", "$reason: car already LOCKED on walk-away - car-side auto-lock (or a prior lock) got there first; no cloud lock needed")
                     _state.value = _state.value.copy(lastAction = "$reason · already locked ✓")
                     fireWalkAwayLocked(reason, vin)   // the car is locked on walk-away: arm Sentry if opted in
+                    return@launch
+                }
+                if (connected?.acceptedAt != null && state != null) {
+                    // A current unlocked report resumes door-aware retries on this departure.
+                    startRelockWatch(reason, vin, state, since, coroutineContext.job)
                     return@launch
                 }
                 val sentAt = System.currentTimeMillis()
