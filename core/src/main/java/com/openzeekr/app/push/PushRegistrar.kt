@@ -18,6 +18,10 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 /**
  * Registers this device's FCM token with the Zeekr message-centre so the car's pushes
@@ -160,7 +164,13 @@ class PushRegistrar(
 
         http.newCall(req).execute().use { resp ->
             val respBody = runCatching { resp.body?.string() }.getOrNull().orEmpty()
-            Logx.d(TAG, "$path -> ${resp.code} ${com.openzeekr.app.net.HttpLog.scrub(respBody).take(200)}")
+            val result = runCatching { Json.parseToJsonElement(respBody) as? JsonObject }.getOrNull()
+            val code = (result?.get("code") as? JsonPrimitive)?.contentOrNull
+                ?.take(24)?.filter { it.isLetterOrDigit() || it == '-' }
+            val endpointPresent = ((result?.get("data") as? JsonObject)?.get("endpoint") as? JsonPrimitive)
+                ?.contentOrNull?.isNotBlank() == true
+            val operation = if (path == SYNC_PATH) "sync" else "disable"
+            Logx.d(TAG, "Push response operation=$operation http=${resp.code} serviceCode=$code endpointPresent=$endpointPresent")
         }
     }
 

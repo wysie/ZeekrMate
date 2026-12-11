@@ -499,7 +499,7 @@ class ProximityService : Service() {
 
     /**
      * Poll the car's message centre and raise a system notification (own channel) for anything new.
-     * There is no server push, so this is the delivery mechanism. On the first run we only *seed* the
+     * This is a fallback to Firebase push. On the first run we only *seed* the
      * high-water mark (newest existing message) so we don't replay the whole history as alerts; after
      * that, every message newer than the mark and still unread is posted via [CarNotifier]. The mark
      * is persisted so a service restart doesn't re-notify. Guarded on being logged in/provisioned.
@@ -511,6 +511,7 @@ class ProximityService : Service() {
         while (scope.isActive) {
             runCatching {
                 if (deps.config.config.value.overseasReady) {
+                    Logx.d("fcm", "INBOX_POLL startedAtMs=${System.currentTimeMillis()}")
                     val res = deps.inbox.messagePage(polling = true)
                     if (res is com.openzeekr.app.remote.CallResult.Ok) {
                         val msgs = res.value.messages.filter { it.timeMs != null }
@@ -520,7 +521,10 @@ class ProximityService : Service() {
                         } else {
                             msgs.filter { (it.timeMs ?: 0L) > lastSeen && !it.read }
                                 .sortedBy { it.timeMs }
-                                .forEach { CarNotifier.notify(this@ProximityService, it) }
+                                .forEach {
+                                    Logx.d("fcm", "INBOX_POLL_CANDIDATE checkedAtMs=${System.currentTimeMillis()} eventAtMs=${it.timeMs}")
+                                    CarNotifier.notify(this@ProximityService, it, deliverySource = "Inbox poll")
+                                }
                         }
                         if (newest > lastSeen) {
                             lastSeen = newest

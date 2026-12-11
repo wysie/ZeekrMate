@@ -1,5 +1,7 @@
 package com.openzeekr.app.push
 
+import android.content.Intent
+import android.os.Bundle
 import com.openzeekr.app.AppForeground
 import com.openzeekr.app.DepsHolder
 import com.openzeekr.app.remote.remotePushReadings
@@ -37,6 +39,21 @@ import kotlinx.coroutines.Dispatchers
  * specifies an existing channel ID. Those messages cannot be classified by this callback.
  */
 class ZeekrFcmService : FirebaseMessagingService() {
+
+    // Test diagnostics also cover notification messages displayed directly by the SDK.
+    // Intake occurs before the SDK's duplicate filtering and display decisions.
+    override fun handleIntent(intent: Intent) {
+        if (intent.action == "com.google.android.c2dm.intent.RECEIVE" &&
+            intent.getStringExtra("message_type").let { it == null || it == "gcm" }) {
+            runCatching {
+                val message = RemoteMessage(intent.extras ?: Bundle())
+                Logx.d(TAG, "FCM_RECEIVED receivedAtMs=${System.currentTimeMillis()} " +
+                    "sentAtMs=${message.sentTime} hasNotification=${message.notification != null} " +
+                    "foreground=${AppForeground.isForeground}")
+            }
+        }
+        super.handleIntent(intent)
+    }
 
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
@@ -121,13 +138,14 @@ class ZeekrFcmService : FirebaseMessagingService() {
                     listOfNotNull(data[key], q[key]).filter { it.isNotBlank() }
                 },
             ),
+            deliverySource = "Push",
         )
     }
 
     /** FCM rotated our token — re-register it with the message centre (if we're logged in). */
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        Logx.d(TAG, "onNewToken ${Logx.preview(token)}")
+        Logx.d(TAG, "Firebase delivery token refreshed")
         // Process-lifetime scope (not the short-lived service): the register POST must outlive
         // this callback returning.
         PushRegistrar.fromContext(applicationContext, appScope).onNewToken(token)

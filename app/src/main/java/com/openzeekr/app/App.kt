@@ -35,6 +35,8 @@ class App : Application(), DepsHolder {
         // in Android settings even before the first message arrives.
         CarNotifier.ensureChannels(this)
         deps = Deps(this)
+        Logx.d("fcm", "PUSH_TEST project=${com.google.firebase.FirebaseApp.getInstance().options.projectId} " +
+            "package=$packageName pollIntervalSeconds=300")
         deps.appScope.launch(Dispatchers.IO) { AppUpdateWorker.pruneDownloads(this@App) }
         com.openzeekr.app.widget.WidgetVehicle.observe(this, deps)
         registerActivityLifecycleCallbacks(ForegroundTracker())

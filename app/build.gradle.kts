@@ -23,7 +23,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 34
         versionCode = 72
-        versionName = "0.4.22"
+        versionName = "0.4.22-push-test"
         // App-global secrets are baked in :core (SecretsConfig + BuildConfig live there).
     }
 

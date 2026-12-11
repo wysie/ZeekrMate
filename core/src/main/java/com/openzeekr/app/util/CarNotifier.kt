@@ -62,7 +62,7 @@ object CarNotifier {
     }
 
     /** Post one car message. No-ops (via runCatching) if POST_NOTIFICATIONS isn't granted. */
-    fun notify(ctx: Context, msg: InboxMessage) {
+    fun notify(ctx: Context, msg: InboxMessage, deliverySource: String? = null) {
         ensureChannels(ctx)
         val display = (ctx.applicationContext as? DepsHolder)?.deps?.control?.displayMessage(msg) ?: msg.forDisplay()
         if (display.isUnnamedSwitchNotice()) {
@@ -89,6 +89,7 @@ object CarNotifier {
             .setSmallIcon(R.drawable.ic_zeekrmate_notification)
             .setContentTitle(title)
             .setContentText(text)
+            .setSubText(deliverySource)
             .apply { if (text != null) setStyle(NotificationCompat.BigTextStyle().bigText(text)) }
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
