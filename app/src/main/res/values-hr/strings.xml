@@ -916,4 +916,12 @@
     <string name="settings_clip_config">ZeekrMate konfiguracija</string>
     <string name="nav_scroll_left_cd">Pomakni kartice ulijevo</string>
     <string name="nav_scroll_right_cd">Pomakni kartice udesno</string>
+    <string name="charge_state_changed">Provjerite priključak za punjenje i kabel. Vozilo nije potvrdilo da je ova radnja dostupna.</string>
+    <string name="aa_peer_projection">Certifikat projekcije · %1$s</string>
+    <string name="aa_peer_setup">Certifikat bežičnog postavljanja · %1$s</string>
+    <string name="aa_peer_review">Usporedite ovaj SHA-256 otisak s pouzdanom kopijom za uparenu jedinicu. Ako se podudaraju, odobrite certifikat i ponovno se povežite.</string>
+    <string name="aa_peer_saved">Pouzdani SHA-256 otisak</string>
+    <string name="aa_peer_changed">Veza je blokirana. Jedinica je poslala drukčiji otisak. Provjerite ga prije zaboravljanja prethodnog certifikata i ponovnog povezivanja.</string>
+    <string name="aa_peer_forget">Zaboravi pouzdani certifikat</string>
+    <string name="aa_peer_approve">Odobri provjereni certifikat</string>
 </resources>

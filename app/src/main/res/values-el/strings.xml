@@ -916,4 +916,12 @@
     <string name="settings_clip_config">Διαμόρφωση ZeekrMate</string>
     <string name="nav_scroll_left_cd">Κύλιση καρτελών αριστερά</string>
     <string name="nav_scroll_right_cd">Κύλιση καρτελών δεξιά</string>
+    <string name="charge_state_changed">Ελέγξτε τη θύρα φόρτισης και το καλώδιο. Το όχημα δεν επιβεβαίωσε ότι η ενέργεια είναι διαθέσιμη.</string>
+    <string name="aa_peer_projection">Πιστοποιητικό προβολής · %1$s</string>
+    <string name="aa_peer_setup">Πιστοποιητικό ασύρματης ρύθμισης · %1$s</string>
+    <string name="aa_peer_review">Συγκρίνετε το αποτύπωμα SHA-256 με ένα έμπιστο αντίγραφο για τη συζευγμένη μονάδα. Αν ταιριάζει, εγκρίνετε το πιστοποιητικό και συνδεθείτε ξανά.</string>
+    <string name="aa_peer_saved">Έμπιστο αποτύπωμα SHA-256</string>
+    <string name="aa_peer_changed">Η σύνδεση αποκλείστηκε. Η μονάδα παρουσίασε διαφορετικό αποτύπωμα. Επαληθεύστε το πριν αφαιρέσετε το προηγούμενο πιστοποιητικό και συνδεθείτε ξανά.</string>
+    <string name="aa_peer_forget">Αφαίρεση έμπιστου πιστοποιητικού</string>
+    <string name="aa_peer_approve">Έγκριση επαληθευμένου πιστοποιητικού</string>
 </resources>

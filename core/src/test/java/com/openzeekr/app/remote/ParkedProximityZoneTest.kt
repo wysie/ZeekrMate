@@ -13,6 +13,35 @@ class ParkedProximityZoneTest {
     private val park = ParkedProximityZone().apply { select("driver/009", listOf(home)) }
 
     @Test
+    fun restartRestoresHomeOnlyForTheSameCarAndZonesAndRecognisesSubsequentTravel() {
+        val memory = mutableMapOf<Pair<String, List<GeoZone>>, ParkedProximityZone.SavedHome>()
+        fun restart() = ParkedProximityZone(
+            loadHome = { car, zones -> memory[car to zones] },
+            saveHome = { car, zones, fix ->
+                if (fix == null) memory.remove(car to zones) else memory[car to zones] = fix
+            },
+        )
+        restart().apply {
+            select("owner/009", listOf(home))
+            recordVehicle(1000, moving = false, inside = true, odometer = 50)
+            recordVehicle(2000, moving = false, inside = true, odometer = 50)
+        }
+        restart().apply {
+            select("other/009", listOf(home))
+            assertFalse(inside.value)
+            select("owner/009", listOf(home.copy(radiusMeters = 30.0)))
+            assertFalse(inside.value)
+            select("owner/009", listOf(home))
+            assertTrue(inside.value)
+            recordVehicle(1500, moving = false, inside = false)
+            assertTrue(inside.value)
+            recordVehicle(3000, moving = false, inside = null, odometer = 51)
+            assertFalse(inside.value)
+        }
+        assertFalse(restart().apply { select("owner/009", listOf(home)) }.inside.value)
+    }
+
+    @Test
     fun earlyPauseAppliesOnlyToTheCurrentParkedCarAndZone() {
         assertFalse(park.inside.value)
         park.recordVehicle(1_000, moving = false, inside = true)

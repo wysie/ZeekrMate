@@ -130,11 +130,7 @@ private fun VehicleJourneyScreen(deps: Deps, onBack: () -> Unit, snackbar: (Stri
     fun shareCsv(rows: List<JourneyTrip>) {
         runCatching {
             val csv = buildCsv(ctx, rows, cfg.distanceUnit)
-            val dir = File(ctx.cacheDir, "exports").apply { mkdirs() }
-            val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
-            val file = File(dir, "zeekr-journeys-$stamp.csv")
-            file.writeText(csv)
-            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+            val uri = writeJourneyExport(ctx, csv)
             val send = Intent(Intent.ACTION_SEND).apply {
                 type = "text/csv"
                 putExtra(Intent.EXTRA_STREAM, uri)
@@ -608,3 +604,11 @@ private fun buildCsv(ctx: Context, trips: List<JourneyTrip>, distanceUnit: Strin
 
 private fun row(vararg cells: String): String =
     cells.joinToString(",") { "\"" + it.replace("\"", "\"\"") + "\"" } + "\n"
+
+internal fun writeJourneyExport(ctx: Context, csv: String): Uri {
+    val dir = File(ctx.cacheDir, "exports").apply { mkdirs() }
+    val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+    val file = File.createTempFile("zeekr-journeys-$stamp-", ".csv", dir)
+    file.writeText(csv)
+    return FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+}

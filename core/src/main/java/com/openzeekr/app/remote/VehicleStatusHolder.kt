@@ -129,17 +129,38 @@ class VehicleStatusHolder(
 
     fun stop() { job?.cancel(); job = null; burstJob?.cancel(); burstJob = null }
 
-    private var lastWatchAttempt: Pair<String, Long>? = null
+    @Volatile private var lastWatchAttempt: Pair<String, Long>? = null
 
-    suspend fun refreshForWatch(vin: String) = statusMutex.withLock {
-        if (!isSelected(vin)) return@withLock
-        val now = System.currentTimeMillis()
-        val reading = _snapshot.value?.takeIf { it.vin == vin }
-        if (reading?.error == null && reading?.checkedAt?.let { now - it in 0L until 60_000L } == true) return@withLock
-        val last = lastWatchAttempt
-        if (last != null && last.first == vin && now - last.second in 0L until 15_000L) return@withLock
+    suspend fun refreshForWatch(vin: String, refreshClimate: Boolean = false, refreshCharging: Boolean = false) {
+        val atRequest = lastWatchAttempt
+        val (attempt, waitMs) = statusMutex.withLock {
+            if (!isSelected(vin)) return
+            if (lastWatchAttempt !== atRequest && lastWatchAttempt?.first == vin) return
+            val reading = _snapshot.value?.takeIf { it.vin == vin }
+            val needsRead = refreshCharging || refreshClimate && reading?.status?.additionalVehicleStatus?.climateStatus?.preClimateActive == null
+            val age = reading?.checkedAt?.let { System.currentTimeMillis() - it }
+            if (!needsRead && reading?.error == null && age != null && age in 0L until 60_000L) return
+            val last = lastWatchAttempt?.takeIf { it.first == vin }
+            val wait = last?.let { 15_000L - (android.os.SystemClock.elapsedRealtime() - it.second) } ?: 0L
+            if (wait <= 0) {
+                readForWatch(vin)
+                return
+            }
+            if (!needsRead) return
+            last to wait
+        }
+        // Leave other vehicle reads free to run. Concurrent retries share the first completed read.
+        delay(waitMs)
+        statusMutex.withLock {
+            if (!isSelected(vin) || lastWatchAttempt != attempt) return
+            val reading = _snapshot.value?.takeIf { it.vin == vin }
+            if (refreshCharging || reading?.status?.additionalVehicleStatus?.climateStatus?.preClimateActive == null) readForWatch(vin)
+        }
+    }
+
+    private suspend fun readForWatch(vin: String) {
         readStatus(vin)
-        lastWatchAttempt = vin to System.currentTimeMillis()
+        lastWatchAttempt = vin to android.os.SystemClock.elapsedRealtime()
     }
 
     suspend fun refresh(vin: String = store.current().vin): CallResult<VehicleStatusBean>? = statusMutex.withLock {

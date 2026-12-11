@@ -41,6 +41,7 @@
     <string name="wear_cabin">Kabina %1$s</string>
     <string name="wear_on">Mixgħul</string>
     <string name="wear_off">Mitfi</string>
+    <string name="wear_climate_unknown">Mhux magħruf</string>
     <string name="wear_start">Ibda</string>
     <string name="wear_stop">Waqqaf</string>
     <string name="wear_cooler_cd">Aktar frisk</string>
@@ -67,4 +68,5 @@
     <string name="wear_err_no_phone">l-ebda telefon</string>
     <string name="wear_err_no_response">l-ebda tweġiba</string>
     <string name="wear_err_failed">falla</string>
+    <string name="wear_update_phone_charging">Aġġorna ZeekrMate fuq it-telefown tiegħek biex tiċċekkja l-port tal-iċċarġjar u l-kejbil.</string>
 </resources>

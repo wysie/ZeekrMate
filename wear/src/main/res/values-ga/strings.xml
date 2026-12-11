@@ -41,6 +41,7 @@
     <string name="wear_cabin">Cábán %1$s</string>
     <string name="wear_on">Ar siúl</string>
     <string name="wear_off">As</string>
+    <string name="wear_climate_unknown">Anaithnid</string>
     <string name="wear_start">Tosaigh</string>
     <string name="wear_stop">Stop</string>
     <string name="wear_cooler_cd">Níos fuaire</string>
@@ -67,4 +68,5 @@
     <string name="wear_err_no_phone">gan fón</string>
     <string name="wear_err_no_response">gan freagra</string>
     <string name="wear_err_failed">theip</string>
+    <string name="wear_update_phone_charging">Nuashonraigh ZeekrMate ar do ghuthán chun an port luchtaithe agus an cábla a sheiceáil.</string>
 </resources>

@@ -5,7 +5,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /** Zone evidence for the parked car. The phone is a proxy only while it is close to the car. */
-internal class ParkedProximityZone {
+internal class ParkedProximityZone(
+    private val loadHome: (String, List<GeoZone>) -> SavedHome? = { _, _ -> null },
+    private val saveHome: (String, List<GeoZone>, SavedHome?) -> Unit = { _, _, _ -> },
+) {
+    data class SavedHome(val at: Long, val odometer: Int?)
     private data class Evidence(val inside: Boolean, val at: Long, val source: String, val since: Long)
 
     private var vehicleKey = ""
@@ -25,12 +29,14 @@ internal class ParkedProximityZone {
 
     fun select(vehicleKey: String, zones: List<GeoZone>) {
         if (this.vehicleKey == vehicleKey && this.zones == zones) return
+        if (this.vehicleKey == vehicleKey && this.zones.isNotEmpty()) saveHome(vehicleKey, this.zones, null)
         this.vehicleKey = vehicleKey
         this.zones = zones
-        parking = null
-        latestVehicleReportAt = null
-        odometerKm = null
-        odometerAt = null
+        val saved = if (zones.isEmpty()) null else loadHome(vehicleKey, zones)
+        parking = saved?.let { Evidence(true, it.at, "saved parking", it.at) }
+        latestVehicleReportAt = saved?.at
+        odometerKm = saved?.odometer
+        odometerAt = saved?.takeIf { it.odometer != null }?.at
         lastTravelAt = null
         vehicleMovingAt = null
     }
@@ -50,7 +56,10 @@ internal class ParkedProximityZone {
         }
         if (moving || travelled) {
             lastTravelAt = at
-            if (parked != null && parked.at <= at) parking = null
+            if (parked != null && parked.at <= at) {
+                if (parked.inside) saveHome(vehicleKey, zones, null)
+                parking = null
+            }
         }
         if (moving) {
             vehicleMovingAt = at
@@ -75,6 +84,10 @@ internal class ParkedProximityZone {
         val previous = parking
         if (previous != null && at < previous.at) return
         val since = previous?.takeIf { it.inside == inside }?.since ?: at
+        if (inside && (previous?.inside != true || at != previous.at)) {
+            saveHome(vehicleKey, zones, SavedHome(at, odometerKm?.takeIf { (odometerAt ?: Long.MIN_VALUE) >= since }))
+        }
+        if (!inside && previous?.inside == true) saveHome(vehicleKey, zones, null)
         parking = Evidence(inside, at, source, since)
     }
 

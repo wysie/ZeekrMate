@@ -17,7 +17,7 @@ public interface ServiceThreadPair {
      * session consumed it (do NOT forward to gearhead); false to forward normally.
      */
     public abstract boolean onCarClusterMessage(AAMessage msg);
-    public void onTcpConnected(Socket socket);
+    void onTcpConnected(Socket socket, android.bluetooth.BluetoothDevice peer);
     public abstract Context getContext();
     public abstract boolean isCarready();
     public abstract boolean isPhoneready();

@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -33,19 +34,70 @@ class RpaController(
     /** Latest measured BLE RSSI of the car (dBm), streamed to its proximity gate. */
     private val rssi: (() -> Int?)? = null,
 ) {
-    enum class Phase { IDLE, CONNECTING, READY, PARKING_IN, PARKING_OUT, MOVING, PAUSED, DONE, ERROR }
+    enum class Phase { IDLE, CONNECTING, READY, PARKING_IN, PARKING_OUT, MOVING, PAUSED, UNCONFIRMED, STOPPING, DONE, ERROR }
 
     data class UiState(
         val phase: Phase = Phase.IDLE,
-        val mode: Int = RpaConst.MODE_RSPA,
+        val mode: Int? = null,
         val lastStatus: Byte? = null,
         val message: String? = null,
-    )
+    ) {
+        val offersParkIn get() = mode == RpaConst.MODE_RPA || mode == RpaConst.MODE_RPA_PLUS
+        val offersParkOut get() = mode == RpaConst.MODE_RPA_OUT
+        val offersMove get() = mode == RpaConst.MODE_RSPA
+    }
 
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state
 
+    @Volatile private var sessionEpoch: Long? = null
+    private var connectTimeout: Job? = null
+    private class PendingCommand(val control: Byte, val expected: Phase) {
+        var timedOut = false
+    }
+    private var feedbackTimeout: Job? = null
+    private var pending: PendingCommand? = null
+    private var offerWatchdog: Job? = null
+    private var wasIdleWhenOfferExpired = false
+    @Volatile private var lastOfferMs: Long? = null
+    private fun elapsedMs() = android.os.SystemClock.elapsedRealtime()
+    private fun clearPending() {
+        pending = null
+        feedbackTimeout?.cancel()
+    }
+
+    private fun forgetOffer() {
+        wasIdleWhenOfferExpired = false
+        lastOfferMs = null
+        offerWatchdog?.cancel()
+        offerWatchdog = null
+    }
+
+    private fun renewOffer() {
+        lastOfferMs = elapsedMs()
+        if (offerWatchdog?.isActive == true) return
+        offerWatchdog = scope.launch {
+            while (isActive) {
+                val remaining = RPA_IDLE_MS - (elapsedMs() - (lastOfferMs ?: return@launch))
+                if (remaining <= 0 || !currentSession()) break
+                delay(remaining)
+            }
+            wasIdleWhenOfferExpired = _state.value.phase == Phase.READY && pending == null && gesture == 0.toByte()
+            val missingPause = pending?.expected == Phase.PAUSED
+            stopHeartbeat()
+            stopRssiStream()
+            gesture = 0
+            clearPending()
+            lastOfferMs = null
+            _state.update { it.copy(phase = Phase.UNCONFIRMED, mode = null,
+                message = if (missingPause) "The car hasn’t confirmed the pause. Check the car."
+                    else "Parking status is unavailable. Check the car.") }
+        }
+    }
     private var heartbeat: Job? = null
+    private fun currentSession() = session.isEstablished && sessionEpoch == session.establishedAtMs
+    private fun canAct() = currentSession() && _state.value.phase != Phase.UNCONFIRMED && _state.value.mode != null &&
+        lastOfferMs?.let { elapsedMs() - it < RPA_IDLE_MS } == true
     private var rssiJob: Job? = null
     private var reqModeJob: Job? = null
     /** Current move direction (rspaControl), echoed as the challenge-answer gesture. */
@@ -66,7 +118,12 @@ class RpaController(
     private fun markTraffic() { lastRpaTrafficMs = System.currentTimeMillis() }
 
     init {
-        session.onInbound { cmd, payload -> handleInbound(cmd, payload) }
+        session.onInbound { cmd, payload ->
+            val epoch = session.establishedAtMs
+            scope.launch {
+                if (session.establishedAtMs == epoch) handleInbound(cmd, payload)
+            }
+        }
     }
 
     /** The 4-byte RPA control block: rpaControl | rspaControl | outMode | phoneStatus. */
@@ -86,16 +143,21 @@ class RpaController(
      */
     fun begin() {
         scope.launch {
-            _state.value = _state.value.copy(phase = Phase.CONNECTING, message = "requesting RPA mode…")
+            if (_state.value.phase in BUSY_PHASES) return@launch
+            sessionEpoch = null
+            connectTimeout?.cancel()
+            _state.value = UiState(phase = Phase.CONNECTING, message = "Waiting for an available parking maneuver…")
             runCatching { if (!session.isEstablished) session.establish() }
                 .onFailure { fail(it); return@launch }
+            if (_state.value.phase != Phase.CONNECTING) return@launch
+            sessionEpoch = session.establishedAtMs
             startRssiStream()
             startReqModePoll()
             // Watchdog: don't spin on "connecting" forever. If the car never opens the
             // session (no 0x0117 SYNC), stop and surface the real reason. On this platform
             // the car NAKs REQ_MODE (0x100a) until remote parking is ARMED on the head unit
             // — see RPA_SEQUENCE_FINDINGS.md. Cancelled implicitly once phase leaves CONNECTING.
-            launch {
+            connectTimeout = launch {
                 delay(CONNECT_TIMEOUT_MS)
                 if (_state.value.phase == Phase.CONNECTING) {
                     stopReqModePoll(); stopRssiStream()
@@ -117,7 +179,7 @@ class RpaController(
     private fun startReqModePoll() {
         if (reqModeJob?.isActive == true) return
         reqModeJob = scope.launch {
-            while (isActive) {
+            while (isActive && _state.value.phase == Phase.CONNECTING) {
                 // Stop the moment the session is gone (e.g. the user turned Bluetooth off mid-session):
                 // don't keep polling a dead link forever.
                 if (!session.isEstablished) {
@@ -139,44 +201,57 @@ class RpaController(
 
     private fun stopReqModePoll() { reqModeJob?.cancel(); reqModeJob = null }
 
-    fun startParkIn() = oneShot(RpaReq.CMD_RPA_START_PARKING_IN, Phase.PARKING_IN)
-    fun searchSlot() = oneShot(RpaReq.CMD_RPA_START_SEARCHING_SLOT, Phase.PARKING_IN)
-    fun continueParking() = oneShot(RpaReq.CMD_RPA_CONTINUE, Phase.PARKING_IN)
-    fun pause() = oneShot(RpaReq.CMD_RPA_PAUSE, Phase.PAUSED)
-    fun undo() = oneShot(RpaReq.CMD_RPA_UNDO, Phase.READY)
+    fun startParkIn() = oneShot(RpaReq.CMD_RPA_START_PARKING_IN)
+    fun searchSlot() = oneShot(RpaReq.CMD_RPA_START_SEARCHING_SLOT)
+    fun continueParking() = oneShot(RpaReq.CMD_RPA_CONTINUE)
+    fun pause() {
+        stopHeartbeat()
+        gesture = 0
+        oneShot(RpaReq.CMD_RPA_PAUSE)
+    }
+    fun undo() = oneShot(RpaReq.CMD_RPA_UNDO)
 
     fun stop() {
         stopHeartbeat(); stopRssiStream(); stopReqModePoll(); gesture = 0
-        oneShot(RpaReq.CMD_RPA_STOP, Phase.READY)
+        connectTimeout?.cancel()
+        clearPending()
+        forgetOffer()
+        if (!currentSession()) {
+            sessionEpoch = null
+            _state.value = UiState(message = "Parking connection ended. Check the car.")
+            return
+        }
+        val waiting = _state.value.copy(phase = Phase.STOPPING, mode = null, message = "Waiting for the car to confirm stop.")
+        _state.value = waiting
+        scope.launch {
+            val accepted = runCatching { session.sendFrame(DkOpcodes.CMD_A2V_RPA_REQ, block(RpaReq.CMD_RPA_STOP)) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrDefault(false)
+            if (!accepted) {
+                _state.compareAndSet(waiting, waiting.copy(message = "Couldn’t send Stop. Check the car and retry."))
+            } else {
+                markTraffic()
+                delay(5_000)
+                _state.compareAndSet(waiting, waiting.copy(message = "Stop is unconfirmed. Check the car and retry."))
+            }
+        }
     }
 
     /** Set park-out direction then start the park-out maneuver. */
-    fun startParkOut(direction: Byte) {
-        scope.launch {
-            runCatching {
-                session.sendFrame(DkOpcodes.CMD_A2V_RPA_REQ,
-                    block(RpaReq.CMD_RPA_OUT_MODE_SET, outMode = direction))
-                session.sendFrame(DkOpcodes.CMD_A2V_RPA_REQ,
-                    block(RpaReq.CMD_RPA_START_PARKING_OUT))
-            }.onSuccess { markTraffic(); _state.value = _state.value.copy(phase = Phase.PARKING_OUT) }
-                .onFailure { fail(it) }
-        }
-    }
+    fun startParkOut(direction: Byte) = oneShot(RpaReq.CMD_RPA_START_PARKING_OUT, direction)
 
     // ---- RSPA hold-to-move (dead-man's switch) ----
 
     /** Press-and-hold: begins the 500 ms heartbeat with rspaControl = FORWARD/BACKWARD. */
     fun holdMove(forward: Boolean) {
-        if (heartbeat?.isActive == true) return
+        if (!canAct() || !_state.value.offersMove || heartbeat?.isActive == true) return
         val rspa = if (forward) RpaReq.CMD_RSPA_FORWARD else RpaReq.CMD_RSPA_BACKWARD
         gesture = rspa
-        _state.value = _state.value.copy(phase = Phase.MOVING)
         startRssiStream()
         heartbeat = scope.launch {
-            while (isActive) {
+            while (isActive && canAct() && _state.value.offersMove) {
                 runCatching {
-                    session.sendFrame(DkOpcodes.CMD_A2V_RPA_REQ,
-                        block(rpaCtrl = RpaReq.CMD_NONE, rspaCtrl = rspa))
+                    check(session.sendFrame(DkOpcodes.CMD_A2V_RPA_REQ,
+                        block(rpaCtrl = RpaReq.CMD_NONE, rspaCtrl = rspa))) { "Couldn’t send the parking command." }
                     markTraffic()
                 }.onFailure { fail(it); return@launch }
                 delay(RpaConst.HEARTBEAT_MS)
@@ -189,11 +264,14 @@ class RpaController(
         stopHeartbeat()
         gesture = 0
         scope.launch {
-            runCatching {
+            val epoch = sessionEpoch
+            val sent = runCatching {
                 session.sendFrame(DkOpcodes.CMD_A2V_RPA_REQ,
                     block(RpaReq.CMD_NONE, RpaReq.CMD_RSPA_BOTTOM_RELEASE))
+            }.onFailure { fail(it) }.getOrNull() ?: return@launch
+            if (!sent && currentSession() && sessionEpoch == epoch) {
+                _state.update { it.copy(message = "Bluetooth couldn’t send the release. Check the car.") }
             }
-            if (_state.value.phase == Phase.MOVING) _state.value = _state.value.copy(phase = Phase.READY)
         }
     }
 
@@ -220,13 +298,56 @@ class RpaController(
 
     private fun stopRssiStream() { rssiJob?.cancel(); rssiJob = null }
 
-    private fun oneShot(ctrl: Byte, phase: Phase) {
+    private fun oneShot(ctrl: Byte, direction: Byte? = null) {
         scope.launch {
-            val blk = block(ctrl)
-            com.openzeekr.app.util.Logx.d("dk", "RPA cmd -> ctrl=0x%02x block=%s".format(ctrl, blk.joinToString("") { "%02x".format(it) }))
-            runCatching { session.sendFrame(DkOpcodes.CMD_A2V_RPA_REQ, blk) }
-                .onSuccess { markTraffic(); _state.value = _state.value.copy(phase = phase) }
-                .onFailure { fail(it) }
+            val before = _state.value
+            if (!canAct()) return@launch
+            val expected = when (ctrl) {
+                RpaReq.CMD_RPA_START_PARKING_IN, RpaReq.CMD_RPA_START_SEARCHING_SLOT ->
+                    if (before.offersParkIn) Phase.PARKING_IN else return@launch
+                RpaReq.CMD_RPA_START_PARKING_OUT -> if (before.offersParkOut && direction != null) Phase.PARKING_OUT else return@launch
+                RpaReq.CMD_RPA_CONTINUE -> if (before.offersParkOut) Phase.PARKING_OUT else Phase.PARKING_IN
+                RpaReq.CMD_RPA_PAUSE -> Phase.PAUSED
+                RpaReq.CMD_RPA_UNDO -> Phase.READY
+                else -> return@launch
+            }
+            val previous = pending
+            if (previous != null && !previous.timedOut &&
+                (previous.control == ctrl || (ctrl != RpaReq.CMD_RPA_PAUSE && ctrl != RpaReq.CMD_RPA_UNDO))) return@launch
+            clearPending()
+            val request = PendingCommand(ctrl, expected)
+            pending = request
+            val pausing = ctrl == RpaReq.CMD_RPA_PAUSE
+            _state.update { it.copy(message = if (pausing) "Waiting for the car to confirm pause."
+                else "Waiting for the car to confirm the maneuver.") }
+            feedbackTimeout = scope.launch {
+                delay(5_000)
+                if (pending === request) {
+                    request.timedOut = true
+                    _state.update { it.copy(message = if (pausing) "The car hasn’t confirmed the pause. Check the car."
+                        else "The car hasn’t confirmed the maneuver. Check the car.") }
+                }
+            }
+            val epoch = sessionEpoch
+            val accepted = try {
+                if (direction == null) {
+                    session.sendFrame(DkOpcodes.CMD_A2V_RPA_REQ, block(ctrl))
+                } else {
+                    val directionSent = session.sendFrame(DkOpcodes.CMD_A2V_RPA_REQ,
+                        block(RpaReq.CMD_RPA_OUT_MODE_SET, outMode = direction))
+                    directionSent && pending === request && !request.timedOut && sessionEpoch == epoch &&
+                        canAct() && _state.value.offersParkOut && session.sendFrame(DkOpcodes.CMD_A2V_RPA_REQ, block(ctrl))
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                false
+            }
+            if (pending !== request || !currentSession() || sessionEpoch != epoch) return@launch
+            if (accepted) markTraffic() else {
+                clearPending()
+                _state.update { it.copy(message = "Bluetooth couldn’t send the command. Check the car and try again.") }
+            }
         }
     }
 
@@ -237,16 +358,36 @@ class RpaController(
         }
         when (cmd) {
             DkOpcodes.CMD_V2A_RPA_SYNC -> {
-                // The car has opened the RPA session — stop polling REQ_MODE and go READY.
-                // Stock gates on prkgModInclnUB==1 && prkgModIncln!=0 inside this frame, but
-                // the exact field offsets in RpaSyncParkPayload aren't reversed yet, so we
-                // treat the SYNC's arrival (the car only sends it once it will talk RPA) as
-                // the open signal. TODO: parse prkgModIncln to pick the offered mode.
-                if (reqModeJob?.isActive == true) {
-                    stopReqModePoll()
-                    _state.value = _state.value.copy(phase = Phase.READY, message = "car ready (RPA_SYNC)")
+                if (!currentSession() || _state.value.phase !in BUSY_PHASES || _state.value.phase == Phase.STOPPING) return
+                val offered = offeredMode(payload)
+                if (offered == null) {
+                    forgetOffer()
+                    clearPending()
+                    if (_state.value.mode != null) {
+                        stopHeartbeat(); stopRssiStream(); gesture = 0
+                        if (_state.value.phase == Phase.READY) {
+                            sessionEpoch = null
+                            _state.value = UiState(message = "The car withdrew the parking maneuver.")
+                        } else {
+                            _state.update { it.copy(phase = Phase.UNCONFIRMED, mode = null, message = "The car withdrew the parking maneuver. Check the car.") }
+                        }
+                    }
+                    return
                 }
-                _state.value = _state.value.copy(lastStatus = payload.firstOrNull())
+                if (_state.value.mode != null && _state.value.mode != offered) {
+                    stopHeartbeat()
+                    clearPending()
+                    gesture = 0
+                }
+                renewOffer()
+                stopReqModePoll()
+                connectTimeout?.cancel()
+                _state.update {
+                    if (it.phase == Phase.CONNECTING || (it.phase == Phase.UNCONFIRMED && wasIdleWhenOfferExpired))
+                        it.copy(phase = Phase.READY, mode = offered, message = null)
+                    else if (it.mode != null || it.phase == Phase.UNCONFIRMED) it.copy(mode = offered) else it
+                }
+                wasIdleWhenOfferExpired = false
             }
             DkOpcodes.CMD_V2A_RPA_CHALLENGE -> {
                 // Auto-answer the per-round anti-relay challenge. The session strips the
@@ -280,14 +421,45 @@ class RpaController(
             // (passed through as raw ciphertext). A bare `else` read their first byte as a status: about
             // 3/256 per 0x0182 matched COMPLETED/OUT_OF_DISTANCE/SUSPEND and stopped the hold-to-move
             // heartbeat or flipped the UI to DONE mid-maneuver.
-            DkOpcodes.CMD_V2A_RPA_STATUS, DkProtocol.CMD_V2A_RPA_SYNC2 -> {
-                val status = payload.firstOrNull()
-                _state.value = _state.value.copy(lastStatus = status)
-                if (status == RpaConst.RPA_OUT_OF_DISTANCE || status == RpaConst.RPA_SUSPEND) stopHeartbeat()
-                if (status == RpaConst.RPA_COMPLETED) {
-                    stopHeartbeat(); _state.value = _state.value.copy(phase = Phase.DONE)
+            DkOpcodes.CMD_V2A_RPA_STATUS -> {
+                if (!currentSession() || payload.size != 2 || _state.value.phase !in BUSY_PHASES) return
+                val status = payload[0]
+                val next = when (status) {
+                    RpaConst.RPA_PREPARED -> Phase.READY
+                    RpaConst.RPA_SUSPEND -> Phase.PAUSED
+                    RpaConst.RPA_PARKING_IN -> Phase.PARKING_IN
+                    RpaConst.RPA_PARKING_OUT -> Phase.PARKING_OUT
+                    RpaConst.RPA_COMPLETED -> Phase.DONE
+                    RpaConst.RPA_OFF, RpaConst.RPA_QUIT, RpaConst.RPA_CANCEL -> Phase.IDLE
+                    RpaConst.RPA_OUT_OF_DISTANCE -> Phase.ERROR
+                    else -> null
+                }
+                if (next in setOf(Phase.ERROR, Phase.IDLE, Phase.DONE)) {
+                    stopHeartbeat(); stopRssiStream(); stopReqModePoll(); connectTimeout?.cancel()
+                    forgetOffer(); clearPending()
+                    sessionEpoch = null
+                    gesture = 0
+                    _state.value = UiState(phase = requireNotNull(next), lastStatus = status,
+                        message = if (next == Phase.ERROR) "Move closer to the car and reconnect." else null)
+                } else if (_state.value.mode != null && next != null) {
+                    if (next == Phase.PAUSED) { stopHeartbeat(); gesture = 0 }
+                    if (next == pending?.expected) clearPending()
+                    _state.update { if (it.mode != null) it.copy(phase = next, lastStatus = status, message = it.message.takeIf { pending != null }) else it }
                 }
             }
+        }
+    }
+
+    // The session removes the six-byte header from both stock RpaSyncParkPayload layouts.
+    private fun offeredMode(payload: ByteArray): Int? {
+        val validIndex = when (payload.size) {
+            61 -> 57
+            63 -> 59
+            else -> return null
+        }
+        if (payload[validIndex].toInt() != 1) return null
+        return payload[validIndex + 1].toInt().takeIf {
+            it in setOf(RpaConst.MODE_RPA, RpaConst.MODE_RSPA, RpaConst.MODE_RPA_PLUS, RpaConst.MODE_RPA_OUT)
         }
     }
 
@@ -301,7 +473,10 @@ class RpaController(
         // machinery handles it and the UI stays clean.
         if (t is kotlinx.coroutines.CancellationException) throw t
         stopHeartbeat(); stopRssiStream(); stopReqModePoll()
-        _state.value = _state.value.copy(phase = Phase.ERROR, message = t.message ?: t.javaClass.simpleName)
+        connectTimeout?.cancel()
+        forgetOffer(); clearPending()
+        sessionEpoch = null
+        _state.value = UiState(phase = Phase.ERROR, message = t.message ?: t.javaClass.simpleName)
     }
 
     private fun intToBytes(v: Int): ByteArray =
@@ -315,6 +490,6 @@ class RpaController(
         /** [isBusy] lapses after this long without RPA traffic (the car's SYNC stream is 500 ms). */
         const val RPA_IDLE_MS = 5_000L
         val BUSY_PHASES = setOf(Phase.CONNECTING, Phase.READY, Phase.PARKING_IN, Phase.PARKING_OUT,
-            Phase.MOVING, Phase.PAUSED)
+            Phase.MOVING, Phase.PAUSED, Phase.UNCONFIRMED, Phase.STOPPING)
     }
 }

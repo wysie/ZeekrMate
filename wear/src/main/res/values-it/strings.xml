@@ -41,6 +41,7 @@
     <string name="wear_cabin">Abitacolo %1$s</string>
     <string name="wear_on">On</string>
     <string name="wear_off">Off</string>
+    <string name="wear_climate_unknown">Sconosciuta</string>
     <string name="wear_start">Avvia</string>
     <string name="wear_stop">Ferma</string>
     <string name="wear_cooler_cd">Più freddo</string>
@@ -67,4 +68,5 @@
     <string name="wear_err_no_phone">nessun telefono</string>
     <string name="wear_err_no_response">nessuna risposta</string>
     <string name="wear_err_failed">non riuscito</string>
+    <string name="wear_update_phone_charging">Aggiorna ZeekrMate sul telefono per controllare la presa di ricarica e il cavo.</string>
 </resources>

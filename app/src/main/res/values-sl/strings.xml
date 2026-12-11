@@ -916,4 +916,12 @@
     <string name="settings_clip_config">Konfiguracija ZeekrMate</string>
     <string name="nav_scroll_left_cd">Pomakni zavihke levo</string>
     <string name="nav_scroll_right_cd">Pomakni zavihke desno</string>
+    <string name="charge_state_changed">Preverite polnilni priključek in kabel. Vozilo ni potrdilo, da je to dejanje na voljo.</string>
+    <string name="aa_peer_projection">Potrdilo za projekcijo · %1$s</string>
+    <string name="aa_peer_setup">Potrdilo za brezžično nastavitev · %1$s</string>
+    <string name="aa_peer_review">Primerjajte ta prstni odtis SHA-256 z zaupanja vredno kopijo za seznanjeno enoto. Če se ujemata, potrdite zaupanje in se znova povežite.</string>
+    <string name="aa_peer_saved">Zaupanja vreden prstni odtis SHA-256</string>
+    <string name="aa_peer_changed">Povezava je blokirana. Enota je predložila drug prstni odtis. Preverite ga, preden odstranite prejšnje potrdilo in se znova povežete.</string>
+    <string name="aa_peer_forget">Pozabi zaupanja vredno potrdilo</string>
+    <string name="aa_peer_approve">Zaupaj preverjenemu potrdilu</string>
 </resources>

@@ -281,6 +281,8 @@ fun AndroidAutoScreen(deps: Deps, modifier: Modifier = Modifier) {
             }
         }
 
+        if (supported && enabled) ProjectionCertificates()
+
         // ---- Android Auto cert: only shown when extraction completely failed ----
         if (certSource == AppStatus.CertSource.EXTRACTION_FAILED) {
             CockpitCard {

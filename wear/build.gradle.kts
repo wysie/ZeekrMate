@@ -23,12 +23,13 @@ android {
         // which is independent of the installed package id.
         applicationId = "io.github.zeekrmate"
         // Wear OS 3+ (the DK BLE stack + Wear Compose both need modern APIs).
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 30
         targetSdk = 34
         // The phone + watch AABs go into ONE Play release (shared applicationId), so each artifact
         // needs a DISTINCT versionCode. Convention here: watch = phone + 1 (bump both each release).
-        versionCode = 69
-        versionName = "0.4.20"
+        versionCode = 71
+        versionName = "0.4.21"
     }
 
     signingConfigs {
@@ -85,6 +86,11 @@ dependencies {
     // Keep in step with :app (Compose 1.8+). Bump to the latest 1.8+ BOM if this one lags.
     val composeBom = platform("androidx.compose:compose-bom:2025.06.01")
     implementation(composeBom)
+    androidTestImplementation(composeBom)
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-compose:1.9.2")

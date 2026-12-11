@@ -916,4 +916,12 @@
     <string name="settings_clip_config">Konfigurácia ZeekrMate</string>
     <string name="nav_scroll_left_cd">Posunúť karty doľava</string>
     <string name="nav_scroll_right_cd">Posunúť karty doprava</string>
+    <string name="charge_state_changed">Skontrolujte nabíjací port a kábel. Vozidlo nepotvrdilo, že je táto akcia k dispozícii.</string>
+    <string name="aa_peer_projection">Certifikát projekcie · %1$s</string>
+    <string name="aa_peer_setup">Certifikát bezdrôtového nastavenia · %1$s</string>
+    <string name="aa_peer_review">Porovnajte tento odtlačok SHA-256 s dôveryhodnou kópiou pre spárovanú jednotku. Ak sa zhodujú, schváľte certifikát a znova sa pripojte.</string>
+    <string name="aa_peer_saved">Dôveryhodný odtlačok SHA-256</string>
+    <string name="aa_peer_changed">Pripojenie bolo zablokované. Jednotka predložila iný odtlačok. Overte ho pred odstránením predošlého certifikátu a opätovným pripojením.</string>
+    <string name="aa_peer_forget">Odstrániť dôveryhodný certifikát</string>
+    <string name="aa_peer_approve">Dôverovať overenému certifikátu</string>
 </resources>

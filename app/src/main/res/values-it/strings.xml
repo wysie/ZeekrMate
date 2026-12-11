@@ -916,4 +916,12 @@
     <string name="settings_clip_config">Configurazione ZeekrMate</string>
     <string name="nav_scroll_left_cd">Scorri le schede a sinistra</string>
     <string name="nav_scroll_right_cd">Scorri le schede a destra</string>
+    <string name="charge_state_changed">Controlla la presa di ricarica e il cavo. Il veicolo non ha potuto confermare la disponibilità di questa azione.</string>
+    <string name="aa_peer_projection">Certificato di proiezione · %1$s</string>
+    <string name="aa_peer_setup">Certificato di configurazione wireless · %1$s</string>
+    <string name="aa_peer_review">Confronta questa impronta SHA-256 con una copia attendibile per il sistema multimediale abbinato. Se corrisponde, approva il certificato e riconnettiti.</string>
+    <string name="aa_peer_saved">Impronta SHA-256 attendibile</string>
+    <string name="aa_peer_changed">Connessione bloccata. Il sistema ha presentato un’impronta diversa. Verificala prima di rimuovere il certificato precedente e riconnetterti.</string>
+    <string name="aa_peer_forget">Rimuovi certificato attendibile</string>
+    <string name="aa_peer_approve">Approva certificato verificato</string>
 </resources>

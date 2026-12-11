@@ -916,4 +916,12 @@
     <string name="settings_clip_config">Configuración de ZeekrMate</string>
     <string name="nav_scroll_left_cd">Desplazar pestañas a la izquierda</string>
     <string name="nav_scroll_right_cd">Desplazar pestañas a la derecha</string>
+    <string name="charge_state_changed">Comprueba el puerto de carga y el cable. El vehículo no pudo confirmar que esta acción esté disponible.</string>
+    <string name="aa_peer_projection">Certificado de proyección · %1$s</string>
+    <string name="aa_peer_setup">Certificado de configuración inalámbrica · %1$s</string>
+    <string name="aa_peer_review">Compara esta huella SHA-256 con una copia de confianza del equipo vinculado. Si coincide, acepta el certificado y vuelve a conectarte.</string>
+    <string name="aa_peer_saved">Huella SHA-256 de confianza</string>
+    <string name="aa_peer_changed">Conexión bloqueada. El equipo presentó una huella diferente. Verifícala antes de olvidar el certificado anterior y volver a conectarte.</string>
+    <string name="aa_peer_forget">Olvidar certificado de confianza</string>
+    <string name="aa_peer_approve">Confiar en el certificado verificado</string>
 </resources>

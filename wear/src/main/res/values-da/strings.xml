@@ -41,6 +41,7 @@
     <string name="wear_cabin">Kabine %1$s</string>
     <string name="wear_on">Til</string>
     <string name="wear_off">Fra</string>
+    <string name="wear_climate_unknown">Ukendt</string>
     <string name="wear_start">Start</string>
     <string name="wear_stop">Stop</string>
     <string name="wear_cooler_cd">Koldere</string>
@@ -67,4 +68,5 @@
     <string name="wear_err_no_phone">ingen telefon</string>
     <string name="wear_err_no_response">intet svar</string>
     <string name="wear_err_failed">mislykkedes</string>
+    <string name="wear_update_phone_charging">Opdater ZeekrMate på din telefon for at tjekke ladeporten og kablet.</string>
 </resources>

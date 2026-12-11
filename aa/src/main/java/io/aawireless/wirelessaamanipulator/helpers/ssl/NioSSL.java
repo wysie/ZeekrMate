@@ -51,12 +51,15 @@ public class NioSSL extends NioSslPeer {
     public NioSSL(SSLEngine engine, InOutStream stream, boolean client, String tag) throws Exception {
         this.engine = engine;
         this.inoutStram = stream;
-        this.engine.setUseClientMode(client);
+        if (this.engine.getUseClientMode() != client) throw new IllegalStateException("Unexpected TLS role.");
         this.engine.beginHandshake();
         this.TAG=tag;
         Log.d(TAG, "Begin handshake");
 
-        doHandshake(this.engine,tag);
+        if (!doHandshake(this.engine, tag) || engine.isInboundDone() || engine.isOutboundDone()) {
+            throw new javax.net.ssl.SSLHandshakeException("Projection handshake did not complete.");
+        }
+        engine.getSession().getPeerCertificates(); // Fails closed if the session has no authenticated peer.
     }
 
     /**

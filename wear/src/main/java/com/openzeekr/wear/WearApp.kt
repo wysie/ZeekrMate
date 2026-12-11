@@ -73,8 +73,11 @@ import androidx.wear.compose.material.TimeText
 import com.openzeekr.app.ble.DkBleManager
 import com.openzeekr.app.ble.DkIdentity
 import com.openzeekr.app.ble.DkLockController
+import com.openzeekr.app.net.model.CabinSetpoint
+import com.openzeekr.app.wear.watchLockTargetVin
 import com.openzeekr.app.config.Units
 import com.openzeekr.app.wear.WearControl
+import com.openzeekr.app.wear.WatchLockReading
 import com.openzeekr.app.wear.WearVehicleSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -94,15 +97,22 @@ import kotlin.math.sin
  */
 object WearKeyState {
     val provisioned = MutableStateFlow(false)
+    val keyVin = MutableStateFlow<String?>(null)
 
     /** Human-readable reason shown while waiting for the key (node count, empty blob, errors). */
     val status = MutableStateFlow<String?>(null)
 
-    fun refresh(context: Context) {
-        val id = DkIdentity.get(context)
-        val ok = id.isProvisioned
-        if (ok) id.credential()?.let { DkBleManager.get(context).setCredential(it) }
-        provisioned.value = ok
+    @Synchronized fun refresh(context: Context) {
+        val credential = DkIdentity.get(context).credential()
+        val vin = credential?.vin?.takeIf { it.isNotBlank() }
+        val manager = DkBleManager.get(context)
+        if (keyVin.value != vin) {
+            keyVin.value = null
+            manager.clearCredential() // Discard any session established for the previous key.
+        }
+        if (credential != null && vin != null) manager.setCredential(credential)
+        keyVin.value = vin
+        provisioned.value = vin != null
     }
 }
 
@@ -118,7 +128,6 @@ object WearKeyState {
 fun WearApp() {
     val context = LocalContext.current
     val ble = remember { DkBleManager.get(context) }
-    val lock = remember { DkLockController(ble.session) { ble.refreshSession() } }
     val scope = rememberCoroutineScope()
 
     val provisioned by WearKeyState.provisioned.collectAsState()
@@ -131,16 +140,23 @@ fun WearApp() {
     var phoneStatus by remember { mutableStateOf<PhoneLink.Status?>(null) }
     // The phone's cloud snapshot (SOC / charging / lock / cloud reachability). Drives the charge
     // card and whether the cloud-control buttons are enabled. Lock/unlock never depend on this.
-    val snap by PhoneLink.snapshot.collectAsState()
+    val received by PhoneLink.snapshot.collectAsState()
+    val keyVin by WearKeyState.keyVin.collectAsState()
+    val standalone = phoneStatus?.present == false
+    val snap = received.takeUnless { standalone }
+    val displayedVin = if (standalone) keyVin else snap?.vehicle?.vin
+    val lockVin = watchLockTargetVin(standalone, displayedVin, keyVin)
     // Climate target temperature set on the wrist (°C). Sent with "Climate on".
-    var tempC by remember { mutableStateOf(22) }
-    // Optimistic lock state: the watch locks/unlocks over BLE, which the cloud snapshot won't
-    // reflect for up to ~20 s, so we show the action's result immediately and clear it once a
-    // snapshot confirms (or keep it if the cloud never catches up — the watch's action is truth).
-    var lockOverride by remember { mutableStateOf<Boolean?>(null) }
-    val lockedState = lockOverride ?: snap?.locked
-    LaunchedEffect(snap?.locked) {
-        if (lockOverride != null && snap?.locked == lockOverride) lockOverride = null
+    var tempC by remember(displayedVin) { mutableStateOf(22.0) }
+    var localLock by remember(displayedVin) { mutableStateOf<WatchLockReading?>(null) }
+    val reconciledLock = localLock?.reconcile(snap)
+    val lockedState = reconciledLock?.locked ?: snap?.locked
+    LaunchedEffect(reconciledLock) {
+        val previous = localLock ?: return@LaunchedEffect
+        if (reconciledLock != null && reconciledLock.at > previous.at) {
+            if (previous.locked != reconciledLock.locked) message = null
+            localLock = reconciledLock
+        }
     }
 
     // FOREGROUND-ONLY comms. Both effects are gated on repeatOnLifecycle(RESUMED): a Compose
@@ -212,13 +228,21 @@ fun WearApp() {
     val standDown = phoneStatus?.let { it.present && it.proximityEnabled && it.connected } == true
 
     fun act(lockIt: Boolean) {
+        val target = lockVin ?: return
         if (busy) return
+        val tappedAt = System.currentTimeMillis()
         busy = true
         message = context.getString(R.string.wear_checking_phone)
         scope.launch {
             val working = context.getString(if (lockIt) R.string.wear_locking else R.string.wear_unlocking)
             val status = PhoneLink.queryStatus(context)
+            fun stillMatches(): Boolean =
+                watchLockTargetVin(!status.present, PhoneLink.snapshot.value?.vehicle?.vin, WearKeyState.keyVin.value) == target
             val ok: Boolean? = when {
+                !stillMatches() -> {
+                    message = context.getString(R.string.wear_key_vehicle_mismatch)
+                    null
+                }
                 // Phone reachable + Lock-on-approach on AND actually holding the car link: leave it to
                 // the phone. If proximity is armed but the phone is NOT connected, fall through to the
                 // handover branch so the watch can still act. (Jan Compen's fix.)
@@ -230,7 +254,7 @@ fun WearApp() {
                 // Phone absent — nothing else can hold the link, connect directly.
                 !status.present -> {
                     message = working
-                    runCatching { connectAndRun(ble, lock, lockIt) }.getOrDefault(false)
+                    runCatching { connectAndRun(ble, target, lockIt, ::stillMatches) }.getOrDefault(false)
                 }
                 // Phone present without proximity: it might grab the car mid-action, so have it
                 // stand down first, act, then hand the link back.
@@ -241,7 +265,7 @@ fun WearApp() {
                         null
                     } else {
                         message = working
-                        val r = runCatching { connectAndRun(ble, lock, lockIt) }.getOrDefault(false)
+                        val r = runCatching { connectAndRun(ble, target, lockIt, ::stillMatches) }.getOrDefault(false)
                         runCatching { ble.disconnect() }
                         PhoneLink.resume(context)
                         r
@@ -253,7 +277,11 @@ fun WearApp() {
                     ok -> context.getString(R.string.wear_msg_ok, context.getString(if (lockIt) R.string.wear_locked else R.string.wear_unlocked))
                     else -> context.getString(R.string.wear_failed)
                 }
-                if (ok) lockOverride = lockIt // reflect the switch immediately; snapshot confirms later
+                if (ok && stillMatches()) {
+                    val confirmed = WatchLockReading(target, lockIt, tappedAt).reconcile(PhoneLink.snapshot.value)
+                    localLock = confirmed
+                    if (confirmed.locked != lockIt) message = null
+                }
             }
             busy = false
         }
@@ -280,7 +308,7 @@ fun WearApp() {
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 40.dp),
                     ) {
-                        val car = picture?.car ?: bundledCar
+                        val car = if (standalone) null else picture?.car ?: bundledCar
                         if (car != null) {
                             item { CarHero(car, picture?.neon, charging = snap?.charging == true) }
                         }
@@ -296,7 +324,12 @@ fun WearApp() {
 
                         // Lock / unlock: follows the car's lock state. The watch's own BLE key — never
                         // gated on cloud reachability.
-                        if (standDown) {
+                        displayedVin?.let { vin ->
+                            item { OzNote(stringResource(R.string.wear_vehicle_vin, vin.takeLast(6))) }
+                        }
+                        if (lockVin == null) {
+                            item { OzNote(stringResource(if (phoneStatus == null) R.string.wear_checking_phone else R.string.wear_key_vehicle_mismatch)) }
+                        } else if (standDown) {
                             item { OzNote(stringResource(R.string.wear_use_phone)) }
                         } else if (lockedState == null) {
                             item { OzNote(stringResource(R.string.wear_lock_unknown)) }
@@ -311,9 +344,18 @@ fun WearApp() {
                                 tempC = tempC,
                                 insideTempC = snap?.insideTempC,
                                 tempUnit = tempUnit,
-                                acOn = snap?.acOn == true,
+                                acOn = snap?.acOn,
                                 enabled = cloudEnabled,
-                                onTemp = { tempC = it.coerceIn(TEMP_MIN, TEMP_MAX) },
+                                onTemp = { tempC = it },
+                                legacyPhone = snap?.protocolVersion == 1,
+                                canRefresh = phoneStatus?.present == true && !busy,
+                                onRefresh = {
+                                    busy = true
+                                    scope.launch {
+                                        try { PhoneLink.querySnapshot(context, refreshClimate = true) }
+                                        finally { busy = false }
+                                    }
+                                },
                                 onToggle = { on ->
                                     if (on) cloud(WearControl.CLIMATE_ON, tempC.toString())
                                     else cloud(WearControl.CLIMATE_OFF)
@@ -322,7 +364,13 @@ fun WearApp() {
                         }
 
                         item {
-                            ChargeCard(snap, enabled = cloudEnabled) { control, _ -> cloud(control) }
+                            ChargeCard(snap, enabled = cloudEnabled, canRefresh = phoneStatus?.present == true && !busy, onRefresh = {
+                                busy = true
+                                scope.launch {
+                                    try { PhoneLink.querySnapshot(context, refreshCharging = true) }
+                                    finally { busy = false }
+                                }
+                            }) { control, _ -> cloud(control) }
                         }
 
                         item {
@@ -409,7 +457,7 @@ private fun DrawScope.lightPool(cx: Float, cy: Float, rx: Float, ry: Float, alph
 private fun chargeColor(snap: WearVehicleSnapshot?): Color {
     val soc = snap?.soc ?: return Oz.faint
     return when {
-        snap.charging -> Oz.neon
+        snap.charging == true -> Oz.neon
         soc < 10 -> Oz.crit
         soc < 20 -> Oz.energy
         else -> Oz.text
@@ -477,7 +525,7 @@ private fun ChargeReadout(snap: WearVehicleSnapshot?) {
         val limit = snap.chargeLimit?.let { stringResource(R.string.wear_limit, it) }
         val line = when {
             charging -> listOfNotNull(kw, left).joinToString(dot).ifEmpty { stringResource(R.string.wear_charging) }
-            snap.pluggedIn -> listOfNotNull(stringResource(R.string.wear_plugged), limit).joinToString(dot)
+            snap.pluggedIn == true -> listOfNotNull(stringResource(R.string.wear_plugged), limit).joinToString(dot)
             else -> limit.orEmpty()
         }
         if (line.isNotEmpty()) Text(line, fontSize = 12.sp, color = if (charging) Oz.neon else Oz.muted, textAlign = TextAlign.Center)
@@ -488,32 +536,47 @@ private fun ChargeReadout(snap: WearVehicleSnapshot?) {
 
 /** Cabin temperature, the set-point with its stepper, and one start / stop button that follows the car. */
 @Composable
-private fun ClimateCard(
-    tempC: Int,
+internal fun ClimateCard(
+    tempC: Double,
     insideTempC: Double?,
     tempUnit: String,
-    acOn: Boolean,
+    acOn: Boolean?,
+    canRefresh: Boolean,
+    onRefresh: () -> Unit,
     enabled: Boolean,
-    onTemp: (Int) -> Unit,
+    onTemp: (Double) -> Unit,
     onToggle: (Boolean) -> Unit,
+    legacyPhone: Boolean = false,
 ) {
     OzCard {
         OzCardTitle(
             stringResource(R.string.wear_climate),
             hint = insideTempC?.let { stringResource(R.string.wear_cabin, com.openzeekr.app.config.Units.temp(it, tempUnit)) },
-            state = stringResource(if (acOn) R.string.wear_on else R.string.wear_off),
-            stateColor = if (acOn) Oz.good else Oz.muted,
+            state = stringResource(when (acOn) {
+                true -> R.string.wear_on
+                false -> R.string.wear_off
+                null -> R.string.wear_climate_unknown
+            }),
+            stateColor = if (acOn == true) Oz.good else Oz.muted,
         )
         OzStepper(
-            value = com.openzeekr.app.config.Units.temp(tempC.toDouble(), tempUnit), enabled = enabled,
+            value = com.openzeekr.app.config.Units.temp(tempC, tempUnit), enabled = enabled,
             minus = stringResource(R.string.wear_step_minus), plus = stringResource(R.string.wear_step_plus),
             minusDescription = stringResource(R.string.wear_cooler_cd), plusDescription = stringResource(R.string.wear_warmer_cd),
-            onMinus = { onTemp(tempC - 1) }, onPlus = { onTemp(tempC + 1) },
+            onMinus = { onTemp((tempC - CabinSetpoint.STEP).coerceAtLeast(CabinSetpoint.MIN)) },
+            onPlus = { onTemp((tempC + CabinSetpoint.STEP).coerceAtMost(CabinSetpoint.MAX)) },
         )
-        OzButton(
-            stringResource(if (acOn) R.string.wear_stop else R.string.wear_start), Icons.Filled.PowerSettingsNew,
-            if (acOn) OzButtonStyle.Good else OzButtonStyle.Primary, enabled = enabled,
-        ) { onToggle(!acOn) }
+        if (acOn == null && legacyPhone) {
+            OzNote(stringResource(R.string.wear_update_phone_climate))
+        } else if (acOn == null) {
+            OzButton(stringResource(R.string.wear_retry), Icons.Filled.Refresh, OzButtonStyle.Tonal,
+                enabled = canRefresh, onClick = onRefresh)
+        } else {
+            OzButton(
+                stringResource(if (acOn) R.string.wear_stop else R.string.wear_start), Icons.Filled.PowerSettingsNew,
+                if (acOn) OzButtonStyle.Good else OzButtonStyle.Primary, enabled = enabled,
+            ) { onToggle(!acOn) }
+        }
     }
 }
 
@@ -524,7 +587,7 @@ private fun ClimateCard(
  * closes the charge port. Which one it is follows the car's state, as before.
  */
 @Composable
-private fun ChargeCard(snap: WearVehicleSnapshot?, enabled: Boolean, run: (WearControl, Int) -> Unit) {
+internal fun ChargeCard(snap: WearVehicleSnapshot?, enabled: Boolean, canRefresh: Boolean, onRefresh: () -> Unit, run: (WearControl, Int) -> Unit) {
     val portOpen = snap?.portOpen == true
     val portKnown = snap?.portStateKnown ?: portOpen
     val plugged = snap?.pluggedIn == true
@@ -535,6 +598,7 @@ private fun ChargeCard(snap: WearVehicleSnapshot?, enabled: Boolean, run: (WearC
             hint = if (charging) snap?.chargeKw?.takeIf { it > 0.0 }?.let { stringResource(R.string.wear_power_kw, "%.1f".format(it)) } else null,
             state = stringResource(when {
                 charging -> R.string.wear_on
+                snap?.chargeControl == null -> R.string.wear_climate_unknown
                 plugged -> R.string.wear_plugged
                 !portKnown -> R.string.wear_port_unknown
                 portOpen -> R.string.wear_port_open
@@ -542,30 +606,33 @@ private fun ChargeCard(snap: WearVehicleSnapshot?, enabled: Boolean, run: (WearC
             }),
             stateColor = when { charging -> Oz.neon; plugged -> Oz.accent; portOpen -> Oz.energy; else -> Oz.muted },
         )
-        when {
-            charging ->
+        when (snap?.chargeControl) {
+            null -> if (snap != null && snap.protocolVersion < 3) {
+                OzNote(stringResource(R.string.wear_update_phone_charging))
+            } else {
+                OzButton(stringResource(R.string.wear_retry), Icons.Filled.Refresh, OzButtonStyle.Tonal,
+                    enabled = canRefresh, onClick = onRefresh)
+            }
+            WearControl.CHARGE_STOP ->
                 OzButton(stringResource(R.string.wear_stop_charging), Icons.Filled.PowerSettingsNew, OzButtonStyle.Danger, enabled = enabled) {
                     run(WearControl.CHARGE_STOP, R.string.wear_stop_charging)
                 }
-            plugged ->
+            WearControl.CHARGE_START ->
                 OzButton(stringResource(R.string.wear_start_charging), Icons.Filled.Bolt, OzButtonStyle.Primary, enabled = enabled) {
                     run(WearControl.CHARGE_START, R.string.wear_start_charging)
                 }
-            !portKnown -> OzNote(stringResource(R.string.wear_port_unknown))
-            portOpen ->
+            WearControl.CHARGE_PORT_CLOSE ->
                 OzButton(stringResource(R.string.wear_close_port), Icons.Filled.EvStation, OzButtonStyle.Tonal, enabled = enabled) {
                     run(WearControl.CHARGE_PORT_CLOSE, R.string.wear_close_port)
                 }
-            else ->
+            WearControl.CHARGE_PORT_OPEN ->
                 OzButton(stringResource(R.string.wear_open_port), Icons.Filled.EvStation, OzButtonStyle.Primary, enabled = enabled) {
                     run(WearControl.CHARGE_PORT_OPEN, R.string.wear_open_port)
                 }
+            else -> Unit
         }
     }
 }
-
-private const val TEMP_MIN = 16
-private const val TEMP_MAX = 30
 
 /** Optional car cutout dropped at wear `assets/cars/car.webp`; used only when the phone sent no picture. */
 @Composable
@@ -577,7 +644,8 @@ private fun rememberBundledCar(): ImageBitmap? {
 }
 
 /** One-tap: connect + run the DK handshake if we aren't already in a session, then act. */
-private suspend fun connectAndRun(ble: DkBleManager, lock: DkLockController, lockIt: Boolean): Boolean {
+private suspend fun connectAndRun(ble: DkBleManager, targetVin: String, lockIt: Boolean, stillMatches: () -> Boolean): Boolean {
+    if (!stillMatches()) return false
     if (ble.state.value != DkBleManager.State.SESSION_READY) {
         ble.resetHandshakeBackoff() // user tapped the watch: an explicit connect must not be delayed
         ble.connect(null)
@@ -586,7 +654,9 @@ private suspend fun connectAndRun(ble: DkBleManager, lock: DkLockController, loc
         }
         if (reached != DkBleManager.State.SESSION_READY) return false
     }
-    return if (lockIt) lock.lock() else lock.unlock()
+    if (!stillMatches()) return false
+    val lock = DkLockController(ble.session) { stillMatches() && ble.refreshSession() && stillMatches() }
+    return if (lockIt) lock.lock(targetVin) else lock.unlock(targetVin)
 }
 
 /** One-line summary of what the phone reported — also confirms the Data Layer round-trip. */

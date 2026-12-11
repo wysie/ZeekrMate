@@ -916,4 +916,12 @@
     <string name="settings_clip_config">Konfiguracja ZeekrMate</string>
     <string name="nav_scroll_left_cd">Przewiń karty w lewo</string>
     <string name="nav_scroll_right_cd">Przewiń karty w prawo</string>
+    <string name="charge_state_changed">Sprawdź gniazdo ładowania i przewód. Samochód nie potwierdził dostępności tej czynności.</string>
+    <string name="aa_peer_projection">Certyfikat projekcji · %1$s</string>
+    <string name="aa_peer_setup">Certyfikat konfiguracji bezprzewodowej · %1$s</string>
+    <string name="aa_peer_review">Porównaj ten odcisk SHA-256 z zaufaną kopią dla sparowanej jednostki. Jeśli się zgadzają, zatwierdź certyfikat i połącz się ponownie.</string>
+    <string name="aa_peer_saved">Zaufany odcisk SHA-256</string>
+    <string name="aa_peer_changed">Połączenie zablokowane. Jednostka przedstawiła inny odcisk. Sprawdź go przed usunięciem poprzedniego certyfikatu i ponownym połączeniem.</string>
+    <string name="aa_peer_forget">Zapomnij zaufany certyfikat</string>
+    <string name="aa_peer_approve">Zaufaj zweryfikowanemu certyfikatowi</string>
 </resources>

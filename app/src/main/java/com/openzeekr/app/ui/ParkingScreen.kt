@@ -90,6 +90,8 @@ internal val RpaController.UiState.active: Boolean
 internal fun rpaPhaseStyle(phase: RpaController.Phase): Pair<String, Color> = when (phase) {
     RpaController.Phase.READY -> stringResource(R.string.parking_phase_ready) to Brand.good
     RpaController.Phase.MOVING, RpaController.Phase.PARKING_IN, RpaController.Phase.PARKING_OUT -> stringResource(R.string.parking_phase_active) to Brand.accent
+    RpaController.Phase.UNCONFIRMED -> stringResource(R.string.vehicle_status_unknown) to Brand.muted
+    RpaController.Phase.STOPPING -> stringResource(R.string.sched_charge_confirming) to Brand.energy
     RpaController.Phase.PAUSED -> stringResource(R.string.parking_phase_paused) to Brand.energy
     RpaController.Phase.DONE -> stringResource(R.string.parking_phase_done) to Brand.good
     RpaController.Phase.ERROR -> stringResource(R.string.parking_phase_error) to Brand.crit
@@ -224,10 +226,11 @@ private fun RemoteParkingControls(rpa: RpaActions, state: RpaController.UiState)
             GhostButton(stringResource(R.string.parking_stop), Modifier.weight(1f), enabled = active, tint = Brand.crit) { rpa.stop() }
         }
 
-        SectionHeader(stringResource(R.string.parking_section_park_in))
+        if (state.mode == null || state.phase == RpaController.Phase.UNCONFIRMED) return@Column
+        if (state.offersParkIn) SectionHeader(stringResource(R.string.parking_section_park_in))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Tile(stringResource(R.string.parking_search), Modifier.weight(1f)) { rpa.searchSlot() }
-            Tile(stringResource(R.string.parking_park_in), Modifier.weight(1f)) { rpa.parkIn() }
+            if (state.offersParkIn) Tile(stringResource(R.string.parking_search), Modifier.weight(1f)) { rpa.searchSlot() }
+            if (state.offersParkIn) Tile(stringResource(R.string.parking_park_in), Modifier.weight(1f)) { rpa.parkIn() }
             Tile(stringResource(R.string.parking_continue), Modifier.weight(1f)) { rpa.continueParking() }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -236,18 +239,22 @@ private fun RemoteParkingControls(rpa: RpaActions, state: RpaController.UiState)
             Spacer(Modifier.weight(1f))
         }
 
-        SectionHeader(stringResource(R.string.parking_section_park_out))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ParkOutOptions.forEach { o -> Chip(stringResource(o.labelRes)) { rpa.parkOut(o.direction) } }
+        if (state.offersParkOut) {
+            SectionHeader(stringResource(R.string.parking_section_park_out))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ParkOutOptions.forEach { o -> Chip(stringResource(o.labelRes)) { rpa.parkOut(o.direction) } }
+            }
+        }
+        if (state.offersMove) {
+            SectionHeader(stringResource(R.string.parking_section_hold_to_move))
+            Text(stringResource(R.string.parking_hold_hint),
+                color = Brand.muted, fontSize = 12.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                HoldPad(stringResource(R.string.parking_forward), Icons.Filled.ArrowUpward, Modifier.weight(1f), onHold = { rpa.holdMove(true) }, onRelease = { rpa.releaseMove() })
+                HoldPad(stringResource(R.string.parking_backward), Icons.Filled.ArrowDownward, Modifier.weight(1f), onHold = { rpa.holdMove(false) }, onRelease = { rpa.releaseMove() })
+            }
         }
 
-        SectionHeader(stringResource(R.string.parking_section_hold_to_move))
-        Text(stringResource(R.string.parking_hold_hint),
-            color = Brand.muted, fontSize = 12.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            HoldPad(stringResource(R.string.parking_forward), Icons.Filled.ArrowUpward, Modifier.weight(1f), onHold = { rpa.holdMove(true) }, onRelease = { rpa.releaseMove() })
-            HoldPad(stringResource(R.string.parking_backward), Icons.Filled.ArrowDownward, Modifier.weight(1f), onHold = { rpa.holdMove(false) }, onRelease = { rpa.releaseMove() })
-        }
     }
 }
 

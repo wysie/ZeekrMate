@@ -61,6 +61,7 @@
     <string name="wear_cabin">Cabin %1$s</string>
     <string name="wear_on">On</string>
     <string name="wear_off">Off</string>
+    <string name="wear_climate_unknown">Unknown</string>
     <string name="wear_start">Start</string>
     <string name="wear_stop">Stop</string>
     <string name="wear_cooler_cd">Cooler</string>
@@ -96,4 +97,8 @@
     <string name="wear_explicit_lock">Lock car</string>
     <string name="wear_explicit_unlock">Unlock car</string>
     <string name="wear_port_unknown">Charge port status unknown</string>
+    <string name="wear_update_phone_climate">Update ZeekrMate on your phone to see A/C status.</string>
+    <string name="wear_key_vehicle_mismatch">The watch key doesn’t match the selected car.</string>
+    <string name="wear_vehicle_vin">Vehicle · VIN ending %1$s</string>
+    <string name="wear_update_phone_charging">Update ZeekrMate on your phone to check the charge port and cable.</string>
 </resources>

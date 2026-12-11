@@ -917,4 +917,12 @@
     <string name="settings_clip_config">إعدادات ZeekrMate</string>
     <string name="nav_scroll_left_cd">تمرير التبويبات لليسار</string>
     <string name="nav_scroll_right_cd">تمرير التبويبات لليمين</string>
+    <string name="charge_state_changed">تحقّق من منفذ الشحن والكابل. تعذّر على السيارة تأكيد إمكانية تنفيذ هذا الإجراء.</string>
+    <string name="aa_peer_projection">شهادة العرض · %1$s</string>
+    <string name="aa_peer_setup">شهادة الإعداد اللاسلكي · %1$s</string>
+    <string name="aa_peer_review">قارِن بصمة SHA-256 هذه بنسخة موثوقة تخص وحدة السيارة المقترنة. إذا تطابقتا، فاعتمد الشهادة وأعد الاتصال.</string>
+    <string name="aa_peer_saved">بصمة SHA-256 الموثوقة</string>
+    <string name="aa_peer_changed">حُظر الاتصال. قدّمت وحدة السيارة بصمة مختلفة. تحقّق منها قبل نسيان الشهادة السابقة وإعادة الاتصال.</string>
+    <string name="aa_peer_forget">نسيان الشهادة الموثوقة</string>
+    <string name="aa_peer_approve">اعتماد الشهادة التي تم التحقق منها</string>
 </resources>

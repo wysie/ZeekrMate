@@ -1,5 +1,7 @@
 package com.openzeekr.app.ui
 
+import com.openzeekr.app.net.model.CabinSetpoint
+
 import com.openzeekr.app.net.model.FindCarMode
 import com.openzeekr.app.net.model.RoofShadeState
 import com.openzeekr.app.net.model.roofShadeState
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.Kitchen
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.ui.geometry.CornerRadius
@@ -229,9 +232,9 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
     // compare interior temp to the target setpoint. Cooling → blue snowflake; heating → orange sun.
     // The car doesn't report the setpoint, so use our remembered [targetTemp] (prefer the car's
     // crSetTemp on the rare model that does report it).
-    val acOn = climate?.acOn == true
+    val acOn = climate?.preClimateActive
     val acTarget = climate?.crSetTemp?.toDoubleOrNull() ?: targetTemp
-    val acHeating = acOn && run {
+    val acHeating = acOn == true && run {
         val inside = climate?.interiorTemp?.toDoubleOrNull()
         inside != null && inside < acTarget
     }
@@ -276,7 +279,10 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
     var showClimate by remember(selection) { mutableStateOf(false) }
     val sheetHost = remember(cfg.vin, showCharge, showClimate) { SnackbarHostState() }
     LaunchedEffect(cfg.vin, showCharge) {
-        if (showCharge) deps.vehicleState.refreshChargeLimit(cfg.vin)
+        if (showCharge) {
+            deps.vehicleState.foregroundRefresh.request(VehicleReading.STATUS)
+            deps.vehicleState.refreshChargeLimit(cfg.vin)
+        }
     }
     fun setChargeLimit(percent: Int) {
         if (pendingChargeLimit != null) return
@@ -671,7 +677,7 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
                         modifier = Modifier.weight(1f),
                     ) { tapDoor() }
                 }
-                add { Ctl(climateIcon, stringResource(R.string.vehicle_climate), tint = climateTint, active = acOn, modifier = Modifier.weight(1f)) { showClimate = true } }
+                add { Ctl(climateIcon, stringResource(R.string.vehicle_climate), tint = climateTint, active = acOn == true, modifier = Modifier.weight(1f)) { showClimate = true } }
                 // Always open the sheet — charge limit, battery pre-conditioning (a PRE-charge action)
                 // and the charge-port control all live there, so it must be reachable when unplugged too.
                 add { ChargeCtl(charging, plugged, soc, powerKw, elec?.chargePhases, elec?.timeToFullyCharged, Modifier.weight(1f)) { showCharge = true } }
@@ -746,13 +752,16 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
 
     if (showCharge) ChargeSheet(status, soc, powerKw, charging, plugged, elec, caps.batteryConditioning,
         confirmedLimit = chargeLimitPct, pendingLimit = pendingChargeLimit, limitError = chargeLimitError,
-        devMode = cfg.devMode,
+        currentRange = caps.acCurrentRange.takeIf { cfg.devMode }, vin = cfg.vin,
         range = rangeStr?.let { s -> s.toDoubleOrNull()?.let { Units.distance(it, cfg.distanceUnit) } ?: ctx.getString(R.string.vehicle_range_km, s) },
         feedback = actionFeedback, onCmd = { c, extra -> fireVehicle(c, extra, fromSheet = true) },
+        portSupported = if (caps.known) caps.chargeCover else selection?.let { WidgetVehicle.portControl(ctx, it) } ?: (elec?.chargePortOpen != null),
+        onRefresh = { deps.vehicleState.foregroundRefresh.request(VehicleReading.STATUS) },
         onLimitSet = ::setChargeLimit,
         onDismiss = { showCharge = false })
     if (showClimate) ClimateSheet(climate = climate, tempUnit = cfg.tempUnit,
         initialTemp = targetTemp, capabilities = caps.climateControls, rightHandDrive = rhd,
+        onRefresh = { deps.vehicleState.foregroundRefresh.request(VehicleReading.STATUS) },
         onTempChange = { t -> targetTemp = t; writeTargetTemp(ctx, selection, t) },
         feedback = actionFeedback, onCmd = { c, extra -> fireVehicle(c, extra, fromSheet = true) }, onDismiss = { showClimate = false })
     // Window/trunk actions close the sheet first, THEN fire — the snackbar host lives behind the modal
@@ -1054,21 +1063,17 @@ private fun Tyre(pos: String, kpa: String?, unit: String, modifier: Modifier = M
 /** A reading such as "15.6" as a whole number, or null when it is missing, unreadable or not above zero. */
 private fun wholeOrNull(v: String?): Int? = v?.toDoubleOrNull()?.takeIf { it > 0.0 }?.let { kotlin.math.round(it).toInt() }
 
-/** AC charge-current setpoint bounds (amps): min 5 A, max 32 A = the car's onboard AC ceiling
- *  (~22 kW 3-phase, 32 A/phase). Same in EU and AU/NZ (230 V / 400 V). Reuses the shared [StepBtn]. */
-private const val AC_CURRENT_MIN = 5
-private const val AC_CURRENT_MAX = 32
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChargeSheet(
     status: VehicleStatusBean?, soc: Float?, powerKw: Double?,
     charging: Boolean, plugged: Boolean, elec: ElectricStatusVo?, batteryConditioning: Boolean,
     feedback: @Composable () -> Unit,
+    portSupported: Boolean, onRefresh: () -> Unit,
     confirmedLimit: Float?,
     pendingLimit: Int?,
     limitError: String?,
-    devMode: Boolean = false,
+    currentRange: IntRange?, vin: String,
     /** Range in the user's unit (Studio look). */
     range: String? = null,
     onCmd: (Command, List<ServiceParameter>) -> Unit,
@@ -1079,14 +1084,14 @@ private fun ChargeSheet(
     val dash = stringResource(R.string.vehicle_dash)
     val portOpen = elec?.chargePortOpen
     var draftLimit by remember { mutableStateOf<Float?>(null) }
+    val ampsMin = currentRange?.first ?: 0
+    val ampsMax = currentRange?.last ?: 0
+    var amps by remember(vin, currentRange, elec?.acSettingCurrent, elec?.chargeIAct) {
+        val seed = (elec?.acSettingCurrent?.toDoubleOrNull() ?: elec?.chargeIAct?.toDoubleOrNull())
+            ?.takeIf { it.isFinite() }?.let { kotlin.math.round(it).toInt() } ?: 16
+        mutableStateOf(seed.coerceIn(ampsMin, ampsMax))
+    }
     if (Brand.isStudio) {
-        // Same state and the same commands as the classic sheet below; only the layout differs.
-        var amps by remember(elec?.acSettingCurrent, elec?.chargeIAct) {
-            val seed = elec?.acSettingCurrent?.toIntOrNull()
-                ?: elec?.chargeIAct?.toDoubleOrNull()?.let { kotlin.math.round(it).toInt() }
-                ?: 16
-            mutableStateOf(seed.coerceIn(AC_CURRENT_MIN, AC_CURRENT_MAX))
-        }
         StudioSheet(onDismiss, stringResource(R.string.vehicle_charging), trailing = {
             StudioPill(
                 stringResource(when { charging -> R.string.vehicle_charging; plugged -> R.string.vehicle_status_plugged_in; else -> R.string.vehicle_status_unplugged }),
@@ -1101,18 +1106,19 @@ private fun ChargeSheet(
                     volts = wholeOrNull(elec?.dcChargePileUAct) ?: wholeOrNull(elec?.chargeUAct),
                     timeToFullMin = elec?.timeToFullyCharged, limitPct = confirmedLimit,
                     pendingLimit = pendingLimit, limitError = limitError,
-                    batteryConditioning = batteryConditioning, preheatOn = elec?.hvBatteryPreHeatingActive, portOpen = portOpen, devMode = devMode,
+                    batteryConditioning = batteryConditioning, preheatOn = elec?.hvBatteryPreHeatingActive, portOpen = portOpen, portSupported = portSupported, canClosePort = elec?.canClosePort == true, currentRange = currentRange,
                     carAmpsLine = elec?.acSettingCurrent?.let { context.getString(R.string.vehicle_car_reports_amps, it) }
                         ?: stringResource(R.string.vehicle_car_reports_not_set),
-                    setAmps = amps, ampsMin = AC_CURRENT_MIN, ampsMax = AC_CURRENT_MAX,
+                    setAmps = amps,
                 ),
                 StudioChargeActions(
                     onLimit = onLimitSet,
                     onPreheat = { on -> onCmd(if (on) Command.BATTERY_PREHEAT_ON else Command.BATTERY_PREHEAT_OFF, emptyList()) },
+                    onRefresh = onRefresh,
                     onPortOpen = { onCmd(Command.CHARGE_LID_OPEN, emptyList()) },
                     onPortClose = { onCmd(Command.CHARGE_LID_CLOSE, emptyList()) },
-                    onAmpsDown = { amps = (amps - 1).coerceAtLeast(AC_CURRENT_MIN) },
-                    onAmpsUp = { amps = (amps + 1).coerceAtMost(AC_CURRENT_MAX) },
+                    onAmpsDown = { amps = (amps - 1).coerceAtLeast(ampsMin) },
+                    onAmpsUp = { amps = (amps + 1).coerceAtMost(ampsMax) },
                     onSetAmps = { onCmd(Command.SET_CHARGE_CURRENT, listOf(ServiceParameter("rcs.ac.current", amps.toString()))) },
                     onStart = { onCmd(Command.CHARGING_ON, emptyList()) },
                     onStop = { onCmd(Command.CHARGING_OFF, emptyList()) },
@@ -1160,17 +1166,7 @@ private fun ChargeSheet(
                         }
                     }
                 })
-            // AC charge-current (amps) limit - DEV-ONLY. Proven a car-side gate: even the stock app (exact
-            // same rcs.ac.current body) times out and the amp never changes on the EU 7GT (VehicleCapability
-            // acRange="0" = no remote AC-current control). Kept behind developer mode for cars/markets that
-            // expose acRange>0. Range 5..32 A; seed = acSettingCurrent set-point, else live chargeIAct, else 16.
-            if (devMode) {
-                var current by remember(elec?.acSettingCurrent, elec?.chargeIAct) {
-                    val seed = elec?.acSettingCurrent?.toIntOrNull()
-                        ?: elec?.chargeIAct?.toDoubleOrNull()?.let { kotlin.math.round(it).toInt() }
-                        ?: 16
-                    mutableStateOf(seed.coerceIn(AC_CURRENT_MIN, AC_CURRENT_MAX))
-                }
+            if (currentRange != null) {
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(stringResource(R.string.vehicle_ac_current_title), fontWeight = FontWeight.SemiBold)
@@ -1178,13 +1174,13 @@ private fun ChargeSheet(
                             color = Brand.muted, fontSize = 11.5.sp)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StepBtn(stringResource(R.string.vehicle_step_minus)) { current = (current - 1).coerceAtLeast(AC_CURRENT_MIN) }
-                        Text(stringResource(R.string.vehicle_amps, current), fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.widthIn(min = 44.dp), textAlign = TextAlign.Center)
-                        StepBtn(stringResource(R.string.vehicle_step_plus)) { current = (current + 1).coerceAtMost(AC_CURRENT_MAX) }
+                        StepBtn(stringResource(R.string.vehicle_step_minus)) { amps = (amps - 1).coerceAtLeast(ampsMin) }
+                        Text(stringResource(R.string.vehicle_amps, amps), fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.widthIn(min = 44.dp), textAlign = TextAlign.Center)
+                        StepBtn(stringResource(R.string.vehicle_step_plus)) { amps = (amps + 1).coerceAtMost(ampsMax) }
                     }
                 }
-                PrimaryButton(stringResource(R.string.vehicle_set_charge_current, current), Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                    onCmd(Command.SET_CHARGE_CURRENT, listOf(ServiceParameter("rcs.ac.current", current.toString())))
+                PrimaryButton(stringResource(R.string.vehicle_set_charge_current, amps), Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                    onCmd(Command.SET_CHARGE_CURRENT, listOf(ServiceParameter("rcs.ac.current", amps.toString())))
                 }
             }
 
@@ -1193,13 +1189,16 @@ private fun ChargeSheet(
                 checked = elec?.hvBatteryPreHeatingActive == true) { on ->
                 onCmd(if (on) Command.BATTERY_PREHEAT_ON else Command.BATTERY_PREHEAT_OFF, emptyList())
             }
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(stringResource(R.string.vehicle_charge_port), fontWeight = FontWeight.SemiBold)
-                Text(stringResource(when (portOpen) { true -> R.string.vehicle_label_open; false -> R.string.vehicle_label_closed; null -> R.string.vehicle_status_unknown }), color = if (portOpen == true) Brand.good else Brand.muted, fontWeight = FontWeight.SemiBold)
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GhostButton(stringResource(R.string.vehicle_open_port), Modifier.weight(1f), enabled = portOpen != true, tint = Brand.good) { onCmd(Command.CHARGE_LID_OPEN, emptyList()) }
-                GhostButton(stringResource(R.string.vehicle_close_port), Modifier.weight(1f), enabled = portOpen != false) { onCmd(Command.CHARGE_LID_CLOSE, emptyList()) }
+            if (portSupported) {
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(stringResource(R.string.vehicle_charge_port), fontWeight = FontWeight.SemiBold)
+                    VehicleReadButton(onRefresh)
+                    Text(stringResource(when (portOpen) { true -> R.string.vehicle_label_open; false -> R.string.vehicle_label_closed; null -> R.string.vehicle_status_unknown }), color = if (portOpen == true) Brand.good else Brand.muted, fontWeight = FontWeight.SemiBold)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    GhostButton(stringResource(R.string.vehicle_open_port), Modifier.weight(1f), enabled = portOpen == false, tint = Brand.good) { onCmd(Command.CHARGE_LID_OPEN, emptyList()) }
+                    GhostButton(stringResource(R.string.vehicle_close_port), Modifier.weight(1f), enabled = elec?.canClosePort == true) { onCmd(Command.CHARGE_LID_CLOSE, emptyList()) }
+                }
             }
             if (charging) GhostButton(stringResource(R.string.vehicle_stop_charging), Modifier.fillMaxWidth().padding(top = 12.dp), tint = Brand.crit) { onCmd(Command.CHARGING_OFF, emptyList()) }
             else PrimaryButton(stringResource(R.string.vehicle_start_charging), Modifier.fillMaxWidth().padding(top = 12.dp)) { onCmd(Command.CHARGING_ON, emptyList()) }
@@ -1285,6 +1284,7 @@ internal fun ClimateSheet(
     initialTemp: Double,
     capabilities: ClimateCapabilities,
     rightHandDrive: Boolean,
+    onRefresh: () -> Unit,
     onTempChange: (Double) -> Unit,
     onCmd: (Command, List<ServiceParameter>) -> Unit,
     onDismiss: () -> Unit,
@@ -1293,7 +1293,7 @@ internal fun ClimateSheet(
     // are visible at once (no half-height stop that hides the controls behind a swipe).
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var temp by remember { mutableStateOf(climate?.crSetTemp?.toDoubleOrNull()
-        ?.takeIf { it in 15.5..28.5 } ?: initialTemp) }
+        ?.takeIf { CabinSetpoint.supports(it) } ?: initialTemp) }
     // A/C ON + temperature as ONE explicit ZAF command (no reliance on AC_ON's base params + dedup).
     // WIRE value MUST be dot-decimal ("21.6"): the car rejects a locale comma ("21,6") — so format
     // AC.temp in Celsius with Locale.US regardless of the display preference.
@@ -1323,7 +1323,10 @@ internal fun ClimateSheet(
     val cabinTemp = Units.temp(climate?.interiorTemp, tempUnit, locale)
     val outsideTemp = Units.temp(climate?.exteriorTemp, tempUnit, locale)
     val targetLabel = Units.temp(temp, tempUnit, locale)
-    val acOn = climate?.acOn == true
+    val acOn = climate?.preClimateActive
+    fun toggleOrRefresh() {
+        if (acOn == null) onRefresh() else setPower(!acOn)
+    }
     val steering = rememberClimateToggle(climate?.steeringHeatOn)
     val ventilation = rememberClimateToggle(climate?.cabinVentilationOn)
 
@@ -1371,18 +1374,16 @@ internal fun ClimateSheet(
                 StudioClimateState(
                     cabinTemp = cabinTemp, outsideTemp = outsideTemp, acOn = acOn,
                     setTemp = targetLabel,
-                    rapidCool = acOn && temp <= 16.01, rapidHeat = acOn && temp >= 27.99,
+                    rapidCool = acOn == true && temp <= 16.01, rapidHeat = acOn == true && temp >= 27.99,
                     ventOn = ventilation.displayed, ventStatus = ventilation.status,
                     defrostOn = defrostOn, wheelHeatOn = steering.displayed, wheelHeatStatus = steering.status,
                     showWheelHeat = capabilities.steeringHeat,
                     seats = listOf(driver, passenger, rearLeft, rearRight, thirdLeft, thirdRight),
                 ),
                 StudioClimateActions(
-                    onPower = {
-                        setPower(!acOn)
-                    },
-                    onTempDown = { if (temp > 15.5) { setTarget(temp - 0.5) } },
-                    onTempUp = { if (temp < 28.5) { setTarget(temp + 0.5) } },
+                    onPower = ::toggleOrRefresh,
+                    onTempDown = { if (temp > CabinSetpoint.MIN) { setTarget(temp - CabinSetpoint.STEP) } },
+                    onTempUp = { if (temp < CabinSetpoint.MAX) { setTarget(temp + CabinSetpoint.STEP) } },
                     onRapidCool = { setTarget(16.0, immediate = true) },
                     onRapidHeat = { setTarget(28.0, immediate = true) },
                     onVent = ::setCabinVentilation,
@@ -1435,11 +1436,11 @@ internal fun ClimateSheet(
 
             // ---- rapid presets: one tap = A/C on at the coldest / warmest setpoint (#24) ----
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                CabinActionButton(Icons.Filled.AcUnit, stringResource(R.string.vehicle_rapid_cool), acOn && temp <= 16.01, Brand.accent) {
+                CabinActionButton(Icons.Filled.AcUnit, stringResource(R.string.vehicle_rapid_cool), acOn == true && temp <= 16.01, Brand.accent) {
                     setTarget(16.0, immediate = true)
                 }
                 Spacer(Modifier.width(28.dp))
-                CabinActionButton(Icons.Filled.Whatshot, stringResource(R.string.vehicle_rapid_heat), acOn && temp >= 27.99, Brand.energy) {
+                CabinActionButton(Icons.Filled.Whatshot, stringResource(R.string.vehicle_rapid_heat), acOn == true && temp >= 27.99, Brand.energy) {
                     setTarget(28.0, immediate = true)
                 }
             }
@@ -1452,16 +1453,21 @@ internal fun ClimateSheet(
                         Modifier.padding(top = 4.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        StepBtn(stringResource(R.string.vehicle_step_minus)) { if (temp > 15.5) { setTarget(temp - 0.5) } }
+                        StepBtn(stringResource(R.string.vehicle_step_minus)) { if (temp > CabinSetpoint.MIN) { setTarget(temp - CabinSetpoint.STEP) } }
                         Text(targetLabel, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        StepBtn(stringResource(R.string.vehicle_step_plus)) { if (temp < 28.5) { setTarget(temp + 0.5) } }
+                        StepBtn(stringResource(R.string.vehicle_step_plus)) { if (temp < CabinSetpoint.MAX) { setTarget(temp + CabinSetpoint.STEP) } }
                     }
                 }
                 CabinActionButton(Icons.Filled.Air, stringResource(R.string.vehicle_ventilate), ventilation.displayed,
                     Brand.accent, ventilation.status, ::setCabinVentilation)
                 Spacer(Modifier.width(12.dp))
-                CabinActionButton(Icons.Filled.PowerSettingsNew, stringResource(R.string.vehicle_climate), acOn, Brand.good) {
-                    setPower(!acOn)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CabinActionButton(
+                        if (acOn == null) Icons.Filled.Refresh else Icons.Filled.PowerSettingsNew,
+                        stringResource(if (acOn == null) R.string.ctrl_refresh else R.string.vehicle_climate),
+                        acOn == true, Brand.good, stringResource(climatePowerLabel(acOn)), ::toggleOrRefresh,
+                    )
+                    if (acOn == null) Text(stringResource(R.string.vehicle_climate_unknown), color = Brand.muted, fontSize = 11.sp)
                 }
             }
         }

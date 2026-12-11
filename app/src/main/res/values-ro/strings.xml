@@ -916,4 +916,12 @@
     <string name="settings_clip_config">Configurație ZeekrMate</string>
     <string name="nav_scroll_left_cd">Derulează filele la stânga</string>
     <string name="nav_scroll_right_cd">Derulează filele la dreapta</string>
+    <string name="charge_state_changed">Verifică portul de încărcare și cablul. Mașina nu a putut confirma că această acțiune este disponibilă.</string>
+    <string name="aa_peer_projection">Certificat de proiecție · %1$s</string>
+    <string name="aa_peer_setup">Certificat de configurare wireless · %1$s</string>
+    <string name="aa_peer_review">Compară această amprentă SHA-256 cu o copie de încredere pentru unitatea asociată. Dacă se potrivesc, aprobă certificatul și reconectează-te.</string>
+    <string name="aa_peer_saved">Amprentă SHA-256 de încredere</string>
+    <string name="aa_peer_changed">Conexiune blocată. Unitatea a prezentat o amprentă diferită. Verific-o înainte de a elimina certificatul anterior și de a te reconecta.</string>
+    <string name="aa_peer_forget">Elimină certificatul de încredere</string>
+    <string name="aa_peer_approve">Aprobă certificatul verificat</string>
 </resources>

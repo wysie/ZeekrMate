@@ -917,4 +917,12 @@
     <string name="settings_clip_config">ZeekrMate-Konfiguration</string>
     <string name="nav_scroll_left_cd">Tabs nach links scrollen</string>
     <string name="nav_scroll_right_cd">Tabs nach rechts scrollen</string>
+    <string name="charge_state_changed">Prüfe den Ladeanschluss und das Kabel. Das Fahrzeug konnte die Verfügbarkeit dieser Aktion nicht bestätigen.</string>
+    <string name="aa_peer_projection">Projektionszertifikat · %1$s</string>
+    <string name="aa_peer_setup">Zertifikat für die Funkeinrichtung · %1$s</string>
+    <string name="aa_peer_review">Vergleiche diesen SHA-256-Fingerabdruck mit einer vertrauenswürdigen Kopie für das gekoppelte Infotainmentsystem. Bei Übereinstimmung bestätige das Zertifikat und verbinde dich erneut.</string>
+    <string name="aa_peer_saved">Vertrauenswürdiger SHA-256-Fingerabdruck</string>
+    <string name="aa_peer_changed">Verbindung blockiert. Das Infotainmentsystem hat einen anderen Fingerabdruck vorgelegt. Prüfe ihn, bevor du das bisherige Zertifikat entfernst und die Verbindung erneut herstellst.</string>
+    <string name="aa_peer_forget">Vertrauenswürdiges Zertifikat entfernen</string>
+    <string name="aa_peer_approve">Geprüftem Zertifikat vertrauen</string>
 </resources>

@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -152,7 +153,39 @@ class Deps(context: Context) {
     val sentryAutoArm = com.openzeekr.app.remote.SentryAutoArmer(appCtx, config, control) { vin ->
         if (config.current().vin == vin) vehicleState.foregroundRefresh.request(VehicleReading.SECURITY)
     }
-    private val parkedProximityZone = ParkedProximityZone()
+    private val homePrefs = appCtx.getSharedPreferences("parked_key_exclusion", Context.MODE_PRIVATE)
+    private val parkedProximityZone = ParkedProximityZone(
+        loadHome = { owner, zones ->
+            val key = homePreferenceKey(owner, zones)
+            homePrefs.getLong(key, 0L).takeIf { it > 0L }?.let { at ->
+                ParkedProximityZone.SavedHome(at, homePrefs.getInt("$key/km", 0).takeIf { it > 0 })
+            }
+        },
+        saveHome = { owner, zones, saved ->
+            val key = homePreferenceKey(owner, zones)
+            val edit = homePrefs.edit()
+            if (saved == null) edit.remove(key).remove("$key/km")
+            else edit.putLong(key, saved.at).putInt("$key/km", saved.odometer ?: 0)
+            edit.apply()
+        },
+    )
+    val parkedInKeyExclusion = parkedProximityZone.inside
+    private var lastZoneRead: Pair<String, Long>? = null
+
+    // A receive-only presence match can tell us to check the car, without presenting the key.
+    fun recheckHomeOnEncounter() {
+        val cfg = config.current()
+        if (!parkedInKeyExclusion.value || cfg.vin.isBlank()) return
+        val owner = "${cfg.userId}/${cfg.vin}"
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (lastZoneRead?.let { it.first == owner && now - it.second < 90_000L } == true) return
+        lastZoneRead = owner to now
+        appScope.launch { vehicleState.refresh(cfg.vin) }
+    }
+
+    private fun homePreferenceKey(owner: String, zones: List<com.openzeekr.app.config.GeoZone>): String =
+        owner + "/" + zones.map { "${it.lat},${it.lng},${it.radiusMeters}" }.sorted().joinToString("|")
+
     val proximity = ProximityController(
         appCtx, config, lock, ble, motion, appScope,
         // Cloud lock fallback for the walk-away lock when BLE won't confirm — never leave the car open.
@@ -163,7 +196,7 @@ class Deps(context: Context) {
         awaitParkingStart = { rpa.state.first { rpa.isBusy } },
         // When a walk-away lock leaves the car locked, arm Sentry if the user opted in (and isn't inside
         // a geofenced exclusion zone). The armer itself no-ops when the feature is off.
-        onWalkAwayLocked = { sentryAutoArm.armIfLockedOutsideZones("walk-away") },
+        onWalkAwayLocked = { vin -> sentryAutoArm.armIfLockedOutsideZones("walk-away", vin) },
         // Verify a walk-away lock actually took (the BLE/cloud "confirm" is only command-accepted): read the
         // car's real lock + open-part state. "1" = locked / "1" = open per the TSP status encoding.
         clearLockAlert = {
@@ -210,6 +243,14 @@ class Deps(context: Context) {
         },
     )
     init {
+        recordParkingReport(config.current(), vehicleState.snapshot.value)
+        ble.parkedKey.inZone = { parkedInKeyExclusion.value }
+        ble.parkedKey.positioning = { rpa.isBusy || calibTest.state.value.busy }
+        appScope.launch {
+            combine(parkedInKeyExclusion, rpa.state, calibTest.state) { inside, _, _ ->
+                inside to ble.parkedKey.positioning()
+            }.distinctUntilChanged().collect { ble.reconcileKeyZone() }
+        }
         // Capture travel between BLE encounters using reports that the app already receives.
         appScope.launch {
             combine(config.config, vehicleState.snapshot, ::Pair).collect { (cfg, snapshot) ->

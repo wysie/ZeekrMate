@@ -916,4 +916,12 @@
     <string name="settings_clip_config">ZeekrMate konfigurācija</string>
     <string name="nav_scroll_left_cd">Ritināt cilnes pa kreisi</string>
     <string name="nav_scroll_right_cd">Ritināt cilnes pa labi</string>
+    <string name="charge_state_changed">Pārbaudiet uzlādes pieslēgvietu un kabeli. Automašīna neapstiprināja, ka šī darbība ir pieejama.</string>
+    <string name="aa_peer_projection">Projekcijas sertifikāts · %1$s</string>
+    <string name="aa_peer_setup">Bezvadu iestatīšanas sertifikāts · %1$s</string>
+    <string name="aa_peer_review">Salīdziniet šo SHA-256 nospiedumu ar uzticamu pārī savienotās ierīces kopiju. Ja tie sakrīt, apstipriniet sertifikātu un izveidojiet savienojumu atkārtoti.</string>
+    <string name="aa_peer_saved">Uzticams SHA-256 nospiedums</string>
+    <string name="aa_peer_changed">Savienojums bloķēts. Ierīce uzrādīja citu nospiedumu. Pārbaudiet to, pirms dzēšat iepriekšējo sertifikātu un atkārtoti izveidojat savienojumu.</string>
+    <string name="aa_peer_forget">Aizmirst uzticamo sertifikātu</string>
+    <string name="aa_peer_approve">Uzticēties pārbaudītajam sertifikātam</string>
 </resources>

@@ -119,6 +119,8 @@ internal fun StudioAndroidAuto(s: StudioAaState, a: StudioAaActions, modifier: M
 
         if (!s.supported) StudioNote(stringResource(R.string.aa_android_version_notice, s.androidRelease), color = Brand.crit, icon = Icons.Filled.Warning)
 
+        if (s.supported && s.enabled) ProjectionCertificates()
+
         // The main switch, and what it turns on.
         StudioCard(padding = PaddingValues(20.dp)) {
             StudioSwitchRow(stringResource(R.string.aa_enable_feature), s.enabled, subtitle = stringResource(R.string.aa_enable_feature_desc),

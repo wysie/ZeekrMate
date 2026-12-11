@@ -69,6 +69,18 @@ class DkBleManager(base: Context) : DkTransport {
      *  range" rather than promising to keep watching. */
     @Volatile var passiveListening: Boolean = false
 
+    internal val parkedKey = ParkedKeyPolicy()
+    fun useManualKey(): AutoCloseable = parkedKey.useManualKey(::reconcileKeyZone)
+
+    internal fun reconcileKeyZone() {
+        if (!parkedKey.allowBeacon) stopPositioningBeacon()
+        else if (session.isEstablished) startPositioningBeacon()
+        if (!parkedKey.allowLink && (_state.value != State.IDLE || gatt != null || scanCb != null)) {
+            Logx.d("ble", "parked in exclusion zone: releasing digital-key connection")
+            disconnect()
+        }
+    }
+
     /** Emitted when a foreground connect scan times out with no match (the car wasn't advertising its
      *  DK key) AND a passive feature is active. ProximityService hands this to an active WALKING presence
      *  window so we keep listening and connect the moment the car advertises, instead of a dead-end. */
@@ -209,7 +221,7 @@ class DkBleManager(base: Context) : DkTransport {
     }
 
     // ---- GATT state ----
-    private var gatt: BluetoothGatt? = null
+    @Volatile private var gatt: BluetoothGatt? = null
     private var chWrite1: BluetoothGattCharacteristic? = null
     private var chWrite2: BluetoothGattCharacteristic? = null
     private var chNotify1: BluetoothGattCharacteristic? = null
@@ -279,6 +291,7 @@ class DkBleManager(base: Context) : DkTransport {
      */
     @SuppressLint("MissingPermission")
     fun connect(deviceMac: String?, diagnostic: Boolean = false) {
+        if (!parkedKey.allowLink) return
         if (inHandshakeBackoff()) return
         // Idempotent: a second connect() while we're already scanning/connecting/connected
         // would start a *new* scan on the shared scanner — which resets state to SCANNING and
@@ -324,6 +337,7 @@ class DkBleManager(base: Context) : DkTransport {
      */
     @SuppressLint("MissingPermission")
     fun reconnectLast(): Boolean {
+        if (!parkedKey.allowLink) return false
         if (inHandshakeBackoff()) return false
         val dev = lastDevice ?: return false
         when (_state.value) {
@@ -365,6 +379,7 @@ class DkBleManager(base: Context) : DkTransport {
      */
     @SuppressLint("MissingPermission")
     fun engageFromPresence(mac: String?) {
+        if (parkedKey.inZone()) return
         when (_state.value) {
             // Already bringing a link up or holding one: this FIRST_MATCH is redundant. Don't preempt a
             // connect that's already in flight and don't tear down a live GATT.
@@ -736,7 +751,9 @@ class DkBleManager(base: Context) : DkTransport {
     }
 
     @SuppressLint("MissingPermission")
+    @Synchronized
     private fun connectDevice(device: BluetoothDevice) {
+        if (!parkedKey.allowLink) { disconnect(); return }
         // Hard dedupe: never open a second GATT client while one is live. Two concurrent
         // connectGatt() calls to the same peripheral is what produced the status-133 storm
         // (clientIf 7 AND 8 to the same MAC). The scan-match guard above should prevent a
@@ -789,6 +806,7 @@ class DkBleManager(base: Context) : DkTransport {
     }
 
     @SuppressLint("MissingPermission")
+    @Synchronized
     fun disconnect() {
         deliberate = true // WE tore it down — the DISCONNECTED callback must not auto-retry
         runCatching { adapter?.bluetoothLeScanner?.let(::stopScanInternal) }
@@ -813,6 +831,7 @@ class DkBleManager(base: Context) : DkTransport {
      * keys). Returns true once SESSION_READY, false on timeout. Requires a provisioned credential.
      */
     suspend fun refreshSession(timeoutMs: Long = 15_000L): Boolean {
+        if (!parkedKey.allowLink) return false
         if (!hasCredential) { Logx.w("ble", "refreshSession: no credential"); return false }
         Logx.d("ble", "refreshSession: dropping the link for a fresh DK session")
         disconnect()
@@ -832,6 +851,8 @@ class DkBleManager(base: Context) : DkTransport {
     private val gattCallback = object : android.bluetooth.BluetoothGattCallback() {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            // connectGatt may dispatch on a binder thread before it returns its handle.
+            if (!synchronized(this@DkBleManager) { g === gatt }) return
             Logx.d("ble", "onConnectionStateChange status=$status newState=$newState")
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 _state.value = State.CONNECTED
@@ -882,6 +903,7 @@ class DkBleManager(base: Context) : DkTransport {
 
         @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            if (g !== gatt || !parkedKey.allowLink) return
             val svc = g.getService(UUID.fromString(DkProtocol.SERVICE_UUID)) ?: run { fail("DK service not found"); return }
             chWrite1 = svc.getCharacteristic(UUID.fromString(DkProtocol.CHAR_CH1_WRITE))
             chNotify1 = svc.getCharacteristic(UUID.fromString(DkProtocol.CHAR_CH1_NOTIFY))
@@ -919,6 +941,7 @@ class DkBleManager(base: Context) : DkTransport {
 
     @SuppressLint("MissingPermission")
     private suspend fun setupNotificationsAndEstablish(g: BluetoothGatt) {
+        if (g !== gatt || !parkedKey.allowLink) return
         // SELF-HEAL: wipe any lingering/stuck bond from a prior session on every ordinary connect. We only
         // want a bond transiently DURING calibration (created later, after READY); a leftover BONDED/BONDING
         // makes Android re-attempt pairing on every reconnect = the constant buzz. Safe: the DK handshake is
@@ -1134,7 +1157,9 @@ class DkBleManager(base: Context) : DkTransport {
     private var beaconCallback: AdvertiseCallback? = null
 
     @SuppressLint("MissingPermission")
+    @Synchronized
     override fun startPositioningBeacon() {
+        if (!parkedKey.allowBeacon) return
         if (beaconCallback != null) return                                    // already advertising
         val a = adapter ?: run { Logx.w("ble", "beacon: no BT adapter"); return }
         if (!a.isEnabled) { Logx.w("ble", "beacon: BT off"); return }
@@ -1167,6 +1192,7 @@ class DkBleManager(base: Context) : DkTransport {
     }
 
     @SuppressLint("MissingPermission")
+    @Synchronized
     override fun stopPositioningBeacon() {
         val adv = beaconAdvertiser; val cb = beaconCallback
         if (adv != null && cb != null) { runCatching { adv.stopAdvertising(cb) }; Logx.d("ble", "beacon: stopped") }

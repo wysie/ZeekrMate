@@ -41,6 +41,7 @@
     <string name="wear_cabin">Interieur %1$s</string>
     <string name="wear_on">Aan</string>
     <string name="wear_off">Uit</string>
+    <string name="wear_climate_unknown">Onbekend</string>
     <string name="wear_start">Starten</string>
     <string name="wear_stop">Stoppen</string>
     <string name="wear_cooler_cd">Koeler</string>
@@ -67,4 +68,5 @@
     <string name="wear_err_no_phone">geen telefoon</string>
     <string name="wear_err_no_response">geen antwoord</string>
     <string name="wear_err_failed">mislukt</string>
+    <string name="wear_update_phone_charging">Werk ZeekrMate op je telefoon bij om de laadpoort en de kabel te controleren.</string>
 </resources>

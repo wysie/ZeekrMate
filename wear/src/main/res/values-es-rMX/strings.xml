@@ -41,6 +41,7 @@
     <string name="wear_cabin">Cabina %1$s</string>
     <string name="wear_on">Encendido</string>
     <string name="wear_off">Apagado</string>
+    <string name="wear_climate_unknown">Desconocida</string>
     <string name="wear_start">Iniciar</string>
     <string name="wear_stop">Detener</string>
     <string name="wear_cooler_cd">Más frío</string>

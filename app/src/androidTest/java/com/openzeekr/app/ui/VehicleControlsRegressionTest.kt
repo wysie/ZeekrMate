@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -28,11 +30,41 @@ class VehicleControlsRegressionTest {
             OpenZeekrTheme("studio_dark") {
                 ClimateSheet(climate = ClimateStatusVo(preClimateActive = on, crSetTemp = target.toString()),
                     tempUnit = "c", initialTemp = target, capabilities = ClimateCapabilities(), rightHandDrive = true,
-                    onTempChange = {}, onCmd = { _, parameters -> commands.add(parameters.associate { it.key to it.value }) },
+                    onRefresh = {}, onTempChange = {}, onCmd = { _, parameters -> commands.add(parameters.associate { it.key to it.value }) },
                     onDismiss = {})
             }
         }
         compose.waitForIdle()
+    }
+
+    @Test fun studioRefreshesUnknownPowerWithoutStartingClimate() = checkPartialClimate("studio_dark")
+
+    @Test fun classicRefreshesUnknownPowerWithoutStartingClimate() = checkPartialClimate("classic")
+
+    private fun checkPartialClimate(theme: String) {
+        val climate = mutableStateOf(ClimateStatusVo(preClimateActive = true))
+        var refreshes = 0
+        compose.setContent {
+            OpenZeekrTheme(theme) {
+                ClimateSheet(climate = climate.value, tempUnit = "c", initialTemp = 22.0,
+                    capabilities = ClimateCapabilities(), rightHandDrive = true,
+                    onRefresh = { refreshes++ }, onTempChange = {},
+                    onCmd = { _, params -> commands.add(params.associate { it.key to it.value }) }, onDismiss = {})
+            }
+        }
+        compose.runOnIdle { climate.value = ClimateStatusVo(interiorTemp = "27") }
+        compose.onNode(hasText("Unknown") and !hasClickAction()).assertExists()
+        compose.onNodeWithText("Start").assertDoesNotExist()
+        compose.onNodeWithText("Stop").assertDoesNotExist()
+        compose.onNodeWithText("Refresh").performClick()
+        compose.runOnIdle {
+            assertEquals(1, refreshes)
+            assertEquals(0, commands.size)
+            climate.value = ClimateStatusVo(preClimateActive = false)
+        }
+        compose.onNodeWithText("Refresh").assertDoesNotExist()
+        compose.onNodeWithText(if (theme == "studio_dark") "Start" else "Climate").performClick()
+        compose.runOnIdle { assertEquals(listOf("true"), commands.map { it["AC"] }) }
     }
 
     @Test fun stopCancelsDelayedStart() {

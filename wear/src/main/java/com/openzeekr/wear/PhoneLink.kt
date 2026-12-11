@@ -13,6 +13,10 @@ import java.util.UUID
 import com.openzeekr.app.wear.WearControlReplies
 import com.openzeekr.app.wear.WearKeyProtocol
 import com.openzeekr.app.wear.WearVehicleSnapshot
+import com.openzeekr.app.wear.WearReplies
+import com.openzeekr.app.wear.WearSnapshotQuery
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -38,7 +42,9 @@ object PhoneLink {
 
     @Volatile private var statusWaiter: CompletableDeferred<Status>? = null
     @Volatile private var pauseWaiter: CompletableDeferred<Unit>? = null
-    @Volatile private var snapshotWaiter: CompletableDeferred<WearVehicleSnapshot>? = null
+    private val snapshotReplies = WearReplies<WearVehicleSnapshot>()
+    private val snapshotQueries = Mutex()
+    private val statusQueries = Mutex()
     private val controlReplies = WearControlReplies()
 
     /** Latest cloud snapshot the phone has sent (SOC / charging / lock / reachability). Observed
@@ -54,10 +60,10 @@ object PhoneLink {
     fun onPaused() { pauseWaiter?.complete(Unit) }
 
     /** Called by [KeySyncService] when a vehicle snapshot arrives. */
-    fun onSnapshot(json: String) {
+    fun onSnapshot(node: String, json: String) {
         val snap = WearVehicleSnapshot.decode(json)
-        snapshot.value = snap
-        snapshotWaiter?.complete(snap)
+        val id = snap.requestId
+        if (id == null || snapshotReplies.receive(node, id, snap)) snapshot.value = snap
     }
 
     fun onControlAck(node: String, text: String) {
@@ -66,12 +72,20 @@ object PhoneLink {
     }
 
     /** Ask the phone for the current vehicle snapshot. null if no phone or no reply. */
-    suspend fun querySnapshot(ctx: Context): WearVehicleSnapshot? {
+    suspend fun querySnapshot(ctx: Context, refreshClimate: Boolean = false, refreshCharging: Boolean = false): WearVehicleSnapshot? = snapshotQueries.withLock {
         val node = phoneNodeId(ctx) ?: return null
-        val d = CompletableDeferred<WearVehicleSnapshot>()
-        snapshotWaiter = d
-        sendTo(ctx, node, WearKeyProtocol.PATH_SNAPSHOT_QUERY)
-        return withTimeoutOrNull(STATUS_TIMEOUT_MS) { d.await() }.also { snapshotWaiter = null }
+        if ((snapshot.value?.protocolVersion ?: 1) < 2) {
+            // Older phones publish untagged updates. Display these when received without
+            // letting a late legacy reply complete an identifiable request.
+            val payload = if (refreshClimate) WearKeyProtocol.REFRESH_CLIMATE.encodeToByteArray() else ByteArray(0)
+            sendTo(ctx, node, WearKeyProtocol.PATH_SNAPSHOT_QUERY, payload)
+            return null
+        }
+        val query = WearSnapshotQuery(UUID.randomUUID().toString(), refreshClimate,
+            refreshCharging && (snapshot.value?.protocolVersion ?: 1) >= 3)
+        snapshotReplies.await(node, query.id, if (refreshClimate || query.refreshCharging) 45_000L else 12_000L) {
+            sendTo(ctx, node, WearKeyProtocol.PATH_SNAPSHOT_QUERY, Json.encodeToString(query).encodeToByteArray())
+        }
     }
 
     suspend fun control(ctx: Context, vehicle: WearVehicleId, control: WearControl, arg: String?): String {
@@ -90,13 +104,13 @@ object PhoneLink {
     }
 
     /** Ask the phone for its link status. [Status.ABSENT] if there's no phone node or it doesn't reply. */
-    suspend fun queryStatus(ctx: Context): Status {
+    suspend fun queryStatus(ctx: Context): Status = statusQueries.withLock {
         val node = phoneNodeId(ctx) ?: return Status.ABSENT
         val d = CompletableDeferred<Status>()
         statusWaiter = d
         sendTo(ctx, node, WearKeyProtocol.PATH_STATUS_QUERY)
-        return (withTimeoutOrNull(STATUS_TIMEOUT_MS) { d.await() } ?: Status.ABSENT)
-            .also { statusWaiter = null }
+        try { withTimeoutOrNull(STATUS_TIMEOUT_MS) { d.await() } ?: Status.ABSENT }
+        finally { statusWaiter = null }
     }
 
     /** Ask the phone to release the car link; true once it acks (false on timeout). */

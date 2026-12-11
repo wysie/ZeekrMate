@@ -31,6 +31,8 @@ import com.openzeekr.app.ui.readFridgeOn
 import com.openzeekr.app.ui.carAddressKey
 import com.openzeekr.app.ui.resolveCarAddress
 import com.openzeekr.app.ui.CarCatalog
+import kotlinx.coroutines.async
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -76,6 +78,7 @@ internal data class WidgetReport(
     val charging: Boolean,
     val trunk: TrunkReading,
     val chargePortOpen: Boolean?,
+    val canClosePort: Boolean,
     val reportedAt: Long?,
     val checkedAt: Long?,
     val position: VehicleMapPosition?,
@@ -86,12 +89,14 @@ internal data class WidgetReport(
     val address: String?,
 )
 
-internal enum class WidgetRefreshResult { UPDATED, RETRYABLE, UNAVAILABLE }
+internal enum class WidgetRefreshResult { UPDATED, LOCATION_PENDING, RETRYABLE, UNAVAILABLE }
 
 internal object WidgetVehicle {
     private const val PREFS = "zeekrmate_widget_vehicle"
     private const val WORK = "zeekrmate-widget-update"
     private val sync = Mutex()
+    // Only reuse the exact in-memory vehicle report whose settings read failed.
+    private var waitingForLocation: Pair<WidgetSelection, Long?>? = null
     val revision = MutableStateFlow(0L)
 
     private fun cache(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -127,6 +132,7 @@ internal object WidgetVehicle {
                 charging = value.optBoolean("charging"),
                 trunk = TrunkReading(value.opt("trunkOpen") as? Boolean, value.opt("trunkLocked") as? Boolean),
                 chargePortOpen = value.opt("chargePortOpen") as? Boolean,
+                canClosePort = value.optBoolean("canClosePort", false),
                 reportedAt = (value.opt("reportedAt") as? Number)?.toLong(),
                 checkedAt = checkedAt,
                 position = value.mapPosition(),
@@ -239,6 +245,7 @@ internal object WidgetVehicle {
                 .put("charging", electric?.chargingActive == true)
                 .put("trunkOpen", trunk.open).put("trunkLocked", trunk.locked)
                 .put("chargePortOpen", electric?.chargePortOpen)
+                .put("canClosePort", electric?.canClosePort == true)
                 .put("locationIssue", restriction?.name)
                 .put("positionAt", position?.let { if (it.lastKnown) last?.positionAt else reportedAt })
                 .put("lastKnownPosition", position?.lastKnown).put("approximatePosition", position?.approximate)
@@ -303,20 +310,42 @@ internal object WidgetVehicle {
     fun placed(context: Context): Boolean = AppWidgetManager.getInstance(context)
         .getAppWidgetIds(ComponentName(context, QuickActionWidgetReceiver::class.java)).isNotEmpty()
 
-    fun enqueue(context: Context, delayMs: Long = 0L, forSelection: WidgetSelection? = null) {
+    fun enqueue(context: Context, delayMs: Long = 0L, forSelection: WidgetSelection? = null, locationRetry: Boolean = false) {
         val selection = forSelection ?: run {
             val deps = (context.applicationContext as? DepsHolder)?.deps ?: return
             WidgetSelection.from(deps.config.current()) ?: return
         }
         val request = OneTimeWorkRequestBuilder<WidgetRefreshWorker>()
-            .setInputData(androidx.work.workDataOf("selection" to selection.key))
+            .setInputData(androidx.work.workDataOf("selection" to selection.key, "locationRetry" to locationRetry))
             .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .build()
-        WorkManager.getInstance(context).enqueueUniqueWork("$WORK-${selection.key}", ExistingWorkPolicy.KEEP, request)
+        val workName = if (locationRetry) "$WORK-location-${selection.key}" else "$WORK-${selection.key}"
+        WorkManager.getInstance(context).enqueueUniqueWork(workName, ExistingWorkPolicy.KEEP, request)
     }
 
-    suspend fun refresh(context: Context, deps: Deps, selection: WidgetSelection, timeout: Long = 8_000L): WidgetRefreshResult {
+    /** A report can arrive before the settings that allow its coordinates to be displayed. */
+    internal suspend fun recordRefresh(
+        context: Context, selection: WidgetSelection, snapshot: VehicleSnapshot?,
+        vehicleRead: CallResult<*>?, locatorSettings: Deferred<CallResult<*>>, currentSelection: () -> WidgetSelection?,
+    ): WidgetRefreshResult {
+        val settings = try {
+            locatorSettings.await()
+        } finally {
+            // A settings timeout still leaves a valid battery/range reading. record() applies
+            // the last confirmed privacy restriction, including when the parent is cancelled.
+            if (currentSelection() == selection) record(context, selection, snapshot)
+        }
+        if (currentSelection() != selection) return WidgetRefreshResult.UNAVAILABLE
+        return when (vehicleRead) {
+            is CallResult.Ok -> if (settings is CallResult.Ok) WidgetRefreshResult.UPDATED else WidgetRefreshResult.LOCATION_PENDING
+            is CallResult.Err -> if (vehicleRead.transient) WidgetRefreshResult.RETRYABLE else WidgetRefreshResult.UNAVAILABLE
+            null -> WidgetRefreshResult.UNAVAILABLE
+        }
+    }
+
+    suspend fun refresh(context: Context, deps: Deps, selection: WidgetSelection, timeout: Long = 8_000L,
+                        worker: Boolean = false, locationRetry: Boolean = false): WidgetRefreshResult {
         if (WidgetSelection.from(deps.config.current()) != selection) return WidgetRefreshResult.UNAVAILABLE
         deps.capabilities.ensureLoaded()
         var outcome = WidgetRefreshResult.RETRYABLE
@@ -327,23 +356,35 @@ internal object WidgetVehicle {
                     return@withLock
                 }
                 coroutineScope {
-                    launch {
-                        val result = deps.vehicleState.refresh(selection.vin)
-                        if (WidgetSelection.from(deps.config.current()) == selection) {
-                            val snapshot = deps.vehicleState.snapshot.value
-                            record(context, selection, snapshot)
-                            outcome = when (result) {
-                                is CallResult.Ok -> WidgetRefreshResult.UPDATED
-                                is CallResult.Err -> if (result.transient) WidgetRefreshResult.RETRYABLE else WidgetRefreshResult.UNAVAILABLE
-                                null -> WidgetRefreshResult.UNAVAILABLE
-                            }
-                            if (outcome == WidgetRefreshResult.UPDATED) resolveWidgetAddress(context, deps, selection)
+                    val locatorSettings = async {
+                        val result = deps.control.controlState(selection.vin)
+                        if (result is CallResult.Ok && WidgetSelection.from(deps.config.current()) == selection) {
+                            rememberControlState(context, selection, result.value)
                         }
+                        result
+                    }
+                    val cached = deps.vehicleState.snapshot.value?.takeIf {
+                        locationRetry && it.vin == selection.vin && it.error == null &&
+                            waitingForLocation == (selection to it.checkedAt)
+                    }
+                    launch {
+                        val result = cached?.status?.let { CallResult.Ok(it) } ?: deps.vehicleState.refresh(selection.vin)
+                        if (WidgetSelection.from(deps.config.current()) != selection) return@launch
+                        val report = deps.vehicleState.snapshot.value
+                        if (result is CallResult.Ok) {
+                            waitingForLocation = selection to report?.checkedAt
+                            outcome = WidgetRefreshResult.LOCATION_PENDING
+                        }
+                        outcome = recordRefresh(context, selection, report, result, locatorSettings) {
+                            WidgetSelection.from(deps.config.current())
+                        }
+                        if (outcome != WidgetRefreshResult.LOCATION_PENDING) waitingForLocation = null
+                        if (outcome == WidgetRefreshResult.UPDATED) resolveWidgetAddress(context, deps, selection)
                     }
                     val wantsFridge = deps.config.current().vehicleShortcuts[selection.vin]
                         ?.contains(VehicleShortcut.FRIDGE.name) != false
                     val refreshFridge = wantsFridge && hasFridge(context, selection)
-                    if (identity(context, selection) == null || refreshFridge) launch {
+                    if (cached == null && (identity(context, selection) == null || refreshFridge)) launch {
                         val info = (deps.control.vehicleInfo() as? CallResult.Ok)?.value
                             ?.takeIf { it.vin == selection.vin } ?: return@launch
                         if (WidgetSelection.from(deps.config.current()) != selection) return@launch
@@ -358,13 +399,10 @@ internal object WidgetVehicle {
                             if (WidgetSelection.from(deps.config.current()) == selection) rememberFridge(context, selection, power)
                         }
                     }
-                    launch {
-                        val state = (deps.control.controlState(selection.vin) as? CallResult.Ok)?.value ?: return@launch
-                        if (WidgetSelection.from(deps.config.current()) == selection) rememberControlState(context, selection, state)
-                    }
                 }
             }
         }
+        if (!worker && outcome == WidgetRefreshResult.LOCATION_PENDING) enqueue(context, forSelection = selection, locationRetry = true)
         return outcome
     }
 
@@ -386,13 +424,14 @@ class WidgetRefreshWorker(context: Context, params: WorkerParameters) : Coroutin
         val deps = (applicationContext as? DepsHolder)?.deps ?: return Result.success()
         val selection = WidgetSelection.from(deps.config.current()) ?: return Result.success()
         if (inputData.getString("selection") != selection.key || !WidgetVehicle.placed(applicationContext)) return Result.success()
-        val result = WidgetVehicle.refresh(applicationContext, deps, selection)
+        val result = WidgetVehicle.refresh(applicationContext, deps, selection, worker = true,
+            locationRetry = runAttemptCount > 0 || inputData.getBoolean("locationRetry", false))
         if (WidgetSelection.from(deps.config.current()) != selection || !WidgetVehicle.placed(applicationContext)) return Result.success()
         QuickActionWidget.refreshAll(applicationContext)
         return when (result) {
             WidgetRefreshResult.UPDATED -> Result.success()
             WidgetRefreshResult.UNAVAILABLE -> Result.failure()
-            WidgetRefreshResult.RETRYABLE -> if (runAttemptCount < MAX_RETRIES) Result.retry() else Result.failure()
+            WidgetRefreshResult.LOCATION_PENDING, WidgetRefreshResult.RETRYABLE -> if (runAttemptCount < MAX_RETRIES) Result.retry() else Result.failure()
         }
     }
 

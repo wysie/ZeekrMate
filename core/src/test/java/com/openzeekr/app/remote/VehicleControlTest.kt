@@ -1,6 +1,7 @@
 package com.openzeekr.app.remote
 
 import com.openzeekr.app.ble.ControlResult
+import com.openzeekr.app.ble.DkLockController
 import com.openzeekr.app.ble.DkSession
 import com.openzeekr.app.net.model.RemoteControlResponse
 import kotlinx.coroutines.runBlocking
@@ -44,6 +45,16 @@ class VehicleControlTest {
 
         assertTrue(control.send(Command.LOCK) is CallResult.Err)
         assertEquals(listOf("first"), ble.requestedVins)
+    }
+
+    @Test fun lockAndUnlockKeepTheirOriginalVinAfterReconnecting() = runBlocking {
+        for (locking in listOf(true, false)) {
+            var reconnected = false
+            val key = RecordingKey("first") { if (reconnected) ControlResult.CONFIRMED else ControlResult.NO_RESPONSE }
+            val controller = DkLockController(key) { reconnected = true; true }
+            assertTrue(if (locking) controller.lock("first") else controller.unlock("first"))
+            assertEquals(listOf("first", "first"), key.requestedVins)
+        }
     }
 
     private class RecordingKey(

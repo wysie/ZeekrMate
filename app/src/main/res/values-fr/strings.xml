@@ -916,4 +916,12 @@
     <string name="settings_clip_config">Configuration ZeekrMate</string>
     <string name="nav_scroll_left_cd">Faire défiler les onglets vers la gauche</string>
     <string name="nav_scroll_right_cd">Faire défiler les onglets vers la droite</string>
+    <string name="charge_state_changed">Vérifiez la prise de charge et le câble. Le véhicule n’a pas pu confirmer que cette action était disponible.</string>
+    <string name="aa_peer_projection">Certificat de projection · %1$s</string>
+    <string name="aa_peer_setup">Certificat de configuration sans fil · %1$s</string>
+    <string name="aa_peer_review">Comparez cette empreinte SHA-256 à une copie fiable pour le système multimédia associé. Si elles correspondent, approuvez le certificat et reconnectez-vous.</string>
+    <string name="aa_peer_saved">Empreinte SHA-256 approuvée</string>
+    <string name="aa_peer_changed">Connexion bloquée. Le système a présenté une empreinte différente. Vérifiez-la avant de supprimer l’ancien certificat et de vous reconnecter.</string>
+    <string name="aa_peer_forget">Oublier le certificat approuvé</string>
+    <string name="aa_peer_approve">Approuver le certificat vérifié</string>
 </resources>

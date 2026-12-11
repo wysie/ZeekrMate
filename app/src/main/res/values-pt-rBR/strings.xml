@@ -916,4 +916,12 @@
     <string name="settings_clip_config">Configuração do ZeekrMate</string>
     <string name="nav_scroll_left_cd">Rolar abas para a esquerda</string>
     <string name="nav_scroll_right_cd">Rolar abas para a direita</string>
+    <string name="charge_state_changed">Verifique a porta de carregamento e o cabo. O veículo não conseguiu confirmar que esta ação está disponível.</string>
+    <string name="aa_peer_projection">Certificado de projeção · %1$s</string>
+    <string name="aa_peer_setup">Certificado de configuração sem fio · %1$s</string>
+    <string name="aa_peer_review">Compare esta impressão digital SHA-256 com uma cópia confiável da central multimídia pareada. Se forem iguais, aprove o certificado e reconecte.</string>
+    <string name="aa_peer_saved">Impressão digital SHA-256 confiável</string>
+    <string name="aa_peer_changed">Conexão bloqueada. A central apresentou uma impressão digital diferente. Verifique-a antes de remover o certificado anterior e reconectar.</string>
+    <string name="aa_peer_forget">Esquecer certificado confiável</string>
+    <string name="aa_peer_approve">Confiar no certificado verificado</string>
 </resources>

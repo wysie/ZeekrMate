@@ -104,8 +104,7 @@ class SendToCarActivity : Activity() {
                 for (i in 0 until cd.itemCount) cd.getItemAt(i)?.coerceToText(this@SendToCarActivity)?.toString()?.let { add(it) }
             }
         }
-        Logx.d("sendToCar", "recv action=${intent.action} type=${intent.type} " +
-            "data=${intent.dataString?.take(120)} text=${intent.getStringExtra(Intent.EXTRA_TEXT)?.take(200)}")
+        Logx.d("sendToCar", "Received shared location input (" + blobs.size + " items).")
         // Explode each blob into whole lines (place-name line survives for labelling) + whitespace
         // tokens (an embedded URL gets isolated for expansion).
         val candidates = buildList {
@@ -124,7 +123,7 @@ class SendToCarActivity : Activity() {
         //    its redirects and scan the resolved URL(s)/body for the place coordinates.
         candidates.firstOrNull { MapsLinkGuard.isExpandableMapsLink(it) }?.let { link ->
             val expanded = expandUrl(link)
-            Logx.d("sendToCar", "expanded ${link.take(90)} -> ${expanded.length} chars")
+            Logx.d("sendToCar", "Expanded a map link.")
             coordsInText(expanded)?.let { (lat, lon) -> return Destination(lat, lon, label(candidates), "", "") }
         }
 
@@ -141,7 +140,7 @@ class SendToCarActivity : Activity() {
                 )
             }
         }
-        Logx.w("sendToCar", "no location parsed; candidates=${candidates.take(8)}")
+        Logx.w("sendToCar", "Shared location could not be parsed.")
         return null
     }
 

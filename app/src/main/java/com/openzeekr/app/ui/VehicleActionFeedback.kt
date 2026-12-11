@@ -1,6 +1,8 @@
 package com.openzeekr.app.ui
 
 import com.openzeekr.app.remote.includesPreviousShadeReadings
+import com.openzeekr.app.net.model.VehicleStatusBean
+import com.openzeekr.app.net.model.ChargeAction
 import com.openzeekr.app.net.model.FindCarMode
 import android.content.Context
 import com.openzeekr.app.net.model.SecurityControl
@@ -18,6 +20,19 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
+private val chargingActions = mapOf(
+    Command.CHARGING_ON to ChargeAction.START,
+    Command.CHARGING_OFF to ChargeAction.STOP,
+    Command.CHARGE_LID_OPEN to ChargeAction.OPEN_PORT,
+    Command.CHARGE_LID_CLOSE to ChargeAction.CLOSE_PORT,
+)
+
+internal fun VehicleStatusBean?.allowsChargingAction(action: ChargeAction, latestReportAt: Long?, now: Long): Boolean {
+    val reportedAt = this?.updateTime ?: return false
+    return reportedAt == latestReportAt && reportedAt in (now - 60_000)..now &&
+        additionalVehicleStatus?.electricVehicleStatus?.availableChargeAction == action
+}
+
 private val actionsWithoutStatus = setOf(
     Command.FLASH, Command.HONK, Command.FLASH_HORN,
     Command.FRAGRANCE_ON, Command.FRAGRANCE_OFF, Command.LOCKER_ON, Command.LOCKER_OFF,
@@ -26,10 +41,23 @@ private val actionsWithoutStatus = setOf(
 
 internal suspend fun runVehicleAction(
     ctx: Context, deps: Deps, selection: WidgetSelection, command: Command,
-    params: List<ServiceParameter> = emptyList(), cloudOnly: Boolean = false,
+    params: List<ServiceParameter> = emptyList(), cloudOnly: Boolean = false, verifyChargingAction: Boolean = false,
 ): CallResult<Int> {
     fun selected() = WidgetSelection.from(deps.config.current()) == selection
     if (!selected()) return CallResult.Err(ctx.getString(R.string.result_vehicle_changed))
+    val chargingAction = chargingActions[command]
+    if (chargingAction != null && (chargingAction == ChargeAction.CLOSE_PORT || verifyChargingAction)) {
+        val response = deps.vehicleState.refresh(selection.vin)
+        if (!selected()) return CallResult.Err(ctx.getString(R.string.result_vehicle_changed))
+        if (response is CallResult.Err) return response
+        val report = (response as? CallResult.Ok)?.value
+        val latestReportAt = deps.vehicleState.snapshot.value?.takeIf { it.vin == selection.vin }?.status?.updateTime
+        val portUnsupported = chargingAction in setOf(ChargeAction.OPEN_PORT, ChargeAction.CLOSE_PORT) &&
+            WidgetVehicle.portControl(ctx, selection) == false
+        if (portUnsupported || !report.allowsChargingAction(chargingAction, latestReportAt, System.currentTimeMillis())) {
+            return CallResult.Err(ctx.getString(R.string.charge_state_changed))
+        }
+    }
     val findMode = FindCarMode.entries.firstOrNull { it.command == command }
     if (findMode != null && findMode !in WidgetVehicle.findCarModes(ctx, selection, deps.capabilities.state.value.forVehicle(selection.vin))) {
         return CallResult.Err(ctx.getString(R.string.find_car_unavailable))

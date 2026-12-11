@@ -41,6 +41,7 @@
     <string name="wear_cabin">Utastér %1$s</string>
     <string name="wear_on">Be</string>
     <string name="wear_off">Ki</string>
+    <string name="wear_climate_unknown">Ismeretlen</string>
     <string name="wear_start">Indítás</string>
     <string name="wear_stop">Leállítás</string>
     <string name="wear_cooler_cd">Hűvösebb</string>
@@ -67,4 +68,5 @@
     <string name="wear_err_no_phone">nincs telefon</string>
     <string name="wear_err_no_response">nincs válasz</string>
     <string name="wear_err_failed">sikertelen</string>
+    <string name="wear_update_phone_charging">A töltőcsatlakozó és a kábel állapotának ellenőrzéséhez frissítsd a ZeekrMate alkalmazást a telefonodon.</string>
 </resources>

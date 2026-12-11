@@ -21,10 +21,10 @@ class DkLockController(
 ) {
 
     /** VehicleCtrlCmd.UNLOCK over DK (confirmed, with one self-healing retry). */
-    suspend fun unlock(): Boolean = actuate(DkOpcodes.CTRL_UNLOCK, "UNLOCK")
+    suspend fun unlock(expectedVin: String? = null): Boolean = actuate(DkOpcodes.CTRL_UNLOCK, "UNLOCK", expectedVin)
 
     /** VehicleCtrlCmd.LOCK over DK (confirmed, with one self-healing retry). */
-    suspend fun lock(): Boolean = actuate(DkOpcodes.CTRL_LOCK, "LOCK")
+    suspend fun lock(expectedVin: String? = null): Boolean = actuate(DkOpcodes.CTRL_LOCK, "LOCK", expectedVin)
 
     /**
      * Send a 0x0110 control and WAIT for the car's confirmation (0x0111/0x0112), so a stale session
@@ -34,10 +34,10 @@ class DkLockController(
      * stayed up) we do automatically what the user otherwise does by hand - refresh the session and
      * retry once. A REJECTED result is a real car-side "no" and is not retried.
      */
-    private suspend fun actuate(ctrl: Byte, label: String): Boolean {
+    private suspend fun actuate(ctrl: Byte, label: String, expectedVin: String?): Boolean {
         Logx.d("lock", "$label requested")
         if (!ensureSession()) { Logx.w("lock", "$label: no live session (refresh failed)"); return false }
-        var r = runCatching { session.control(ctrl, ACK_TIMEOUT_MS) }.getOrElse { ControlResult.WRITE_FAILED }
+        var r = runCatching { session.control(ctrl, ACK_TIMEOUT_MS, expectedVin) }.getOrElse { ControlResult.WRITE_FAILED }
         Logx.d("lock", "$label -> $r")
         if (r == ControlResult.CONFIRMED) return true
         if (r == ControlResult.REJECTED) { Logx.w("lock", "$label rejected by the car"); return false }
@@ -45,7 +45,7 @@ class DkLockController(
         // the GATT stayed up). Rebuild a fresh session and retry once.
         Logx.w("lock", "$label $r - refreshing the DK session and retrying once")
         if (!refresh()) { Logx.w("lock", "$label: session refresh failed"); return false }
-        r = runCatching { session.control(ctrl, ACK_TIMEOUT_MS) }.getOrElse { ControlResult.WRITE_FAILED }
+        r = runCatching { session.control(ctrl, ACK_TIMEOUT_MS, expectedVin) }.getOrElse { ControlResult.WRITE_FAILED }
         Logx.d("lock", "$label (after refresh) -> $r")
         return r == ControlResult.CONFIRMED
     }

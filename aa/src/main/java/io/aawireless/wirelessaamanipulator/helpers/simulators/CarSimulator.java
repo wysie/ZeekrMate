@@ -216,7 +216,8 @@ public class CarSimulator extends AASimulator{
                 serverSocket = new ServerSocket();
                 serverSocket.setReuseAddress(true);
                 try {
-                    serverSocket.bind(new InetSocketAddress(6288));
+                    // The Android Auto app connects on this phone via AAStarter.
+                    serverSocket.bind(new InetSocketAddress("127.0.0.1", 6288));
                 } catch (Exception bindEx) {
                     bindFailed = true; // release awaitBound() so we don't hang the broadcast
                     throw bindEx;
@@ -231,7 +232,7 @@ public class CarSimulator extends AASimulator{
             inoutstream=new InOutStream(socket);
             inoutstream.setNamedstring(TAG);
 
-            SSLEngine engine = sslEngineBuilder.Builder(other.getContext(),"keystore");
+            SSLEngine engine = sslEngineBuilder.localPhoneEngine(other.getContext(), "keystore");
             Log.w(TAG, "Send Car hello: ");
             inoutstream.write(new byte[]{0, 3, 0, 6, 0, 1, 0, 4, 0, 1}, 500);
             //00 03 00 06 00 01 00 04 00 01

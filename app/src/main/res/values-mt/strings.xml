@@ -917,4 +917,12 @@
     <string name="settings_clip_config">Konfigurazzjoni ta\' ZeekrMate</string>
     <string name="nav_scroll_left_cd">Skrollja t-tabs lejn ix-xellug</string>
     <string name="nav_scroll_right_cd">Skrollja t-tabs lejn il-lemin</string>
+    <string name="charge_state_changed">Iċċekkja l-port tal-iċċarġjar u l-kejbil. Il-karozza ma setgħetx tikkonferma li din l-azzjoni hija disponibbli.</string>
+    <string name="aa_peer_projection">Ċertifikat tal-projezzjoni · %1$s</string>
+    <string name="aa_peer_setup">Ċertifikat tas-setup bla fili · %1$s</string>
+    <string name="aa_peer_review">Qabbel din il-marka SHA-256 ma’ kopja affidabbli għall-unità mqabbda. Jekk jaqblu, approva ċ-ċertifikat u erġa’ qabbad.</string>
+    <string name="aa_peer_saved">Marka SHA-256 affidabbli</string>
+    <string name="aa_peer_changed">Il-konnessjoni ġiet imblukkata. L-unità ppreżentat marka differenti. Ivverifikaha qabel tneħħi ċ-ċertifikat preċedenti u terġa’ tqabbad.</string>
+    <string name="aa_peer_forget">Neħħi ċ-ċertifikat affidabbli</string>
+    <string name="aa_peer_approve">Approva ċ-ċertifikat ivverifikat</string>
 </resources>

@@ -65,13 +65,13 @@ internal class StudioChargeState(
     val limitError: String?,
     val batteryConditioning: Boolean, val preheatOn: Boolean?,
     val portOpen: Boolean?,
+    val canClosePort: Boolean,
+    val portSupported: Boolean,
     /** Developer mode: show the AC charge-current control. */
-    val devMode: Boolean,
+    val currentRange: IntRange?,
     /** "Car reports: 16 A" or "not set yet", ready to show. */
     val carAmpsLine: String,
     val setAmps: Int,
-    val ampsMin: Int,
-    val ampsMax: Int,
 )
 
 internal class StudioChargeActions(
@@ -79,6 +79,7 @@ internal class StudioChargeActions(
     val onPreheat: (Boolean) -> Unit,
     val onPortOpen: () -> Unit,
     val onPortClose: () -> Unit,
+    val onRefresh: () -> Unit,
     val onAmpsDown: () -> Unit,
     val onAmpsUp: () -> Unit,
     val onSetAmps: () -> Unit,
@@ -132,19 +133,20 @@ internal fun ColumnScope.StudioChargeBody(s: StudioChargeState, a: StudioChargeA
             subtitle = stringResource(R.string.vehicle_batt_temp_subtitle), onCheckedChange = a.onPreheat)
     }
 
-    StudioCard {
+    if (s.portSupported) StudioCard {
         StudioCardTitle(stringResource(R.string.vehicle_charge_port)) {
+            VehicleReadButton(a.onRefresh)
             StudioPill(stringResource(when (s.portOpen) { true -> R.string.vehicle_label_open; false -> R.string.vehicle_label_closed; null -> R.string.vehicle_status_unknown }),
                 when (s.portOpen) { true -> Brand.energy; false -> Brand.good; null -> Brand.muted })
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StudioButton(stringResource(R.string.vehicle_open_port), Modifier.weight(1f), StudioButtonStyle.Tonal, enabled = s.portOpen != true, onClick = a.onPortOpen)
-            StudioButton(stringResource(R.string.vehicle_close_port), Modifier.weight(1f), StudioButtonStyle.Tonal, enabled = s.portOpen != false, onClick = a.onPortClose)
+            StudioButton(stringResource(R.string.vehicle_open_port), Modifier.weight(1f), StudioButtonStyle.Tonal, enabled = s.portOpen == false, onClick = a.onPortOpen)
+            StudioButton(stringResource(R.string.vehicle_close_port), Modifier.weight(1f), StudioButtonStyle.Tonal, enabled = s.canClosePort, onClick = a.onPortClose)
         }
     }
 
     // AC charge current: developer mode only (the car refuses it on most markets).
-    if (s.devMode) StudioCard {
+    if (s.currentRange != null) StudioCard {
         StudioCardTitle(stringResource(R.string.vehicle_ac_current_title), s.carAmpsLine) {
             StudioPill(stringResource(R.string.settings_dev_badge), Brand.energy)
         }
@@ -153,7 +155,7 @@ internal fun ColumnScope.StudioChargeBody(s: StudioChargeState, a: StudioChargeA
                 stringResource(R.string.vehicle_amps, s.setAmps),
                 stringResource(R.string.vehicle_step_minus), stringResource(R.string.vehicle_step_plus),
                 stringResource(R.string.vehicle_amps_lower_cd), stringResource(R.string.vehicle_amps_raise_cd),
-                minusEnabled = s.setAmps > s.ampsMin, plusEnabled = s.setAmps < s.ampsMax, onMinus = a.onAmpsDown, onPlus = a.onAmpsUp,
+                minusEnabled = s.setAmps > s.currentRange.first, plusEnabled = s.setAmps < s.currentRange.last, onMinus = a.onAmpsDown, onPlus = a.onAmpsUp,
             )
         }
         StudioButton(stringResource(R.string.vehicle_set_charge_current, s.setAmps), Modifier.fillMaxWidth(), StudioButtonStyle.Tonal, onClick = a.onSetAmps)

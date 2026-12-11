@@ -916,4 +916,12 @@
     <string name="settings_clip_config">ZeekrMatei seadistus</string>
     <string name="nav_scroll_left_cd">Keri vahekaarte vasakule</string>
     <string name="nav_scroll_right_cd">Keri vahekaarte paremale</string>
+    <string name="charge_state_changed">Kontrolli laadimispesa ja kaablit. Auto ei kinnitanud, et see toiming on saadaval.</string>
+    <string name="aa_peer_projection">Projektsiooni sertifikaat · %1$s</string>
+    <string name="aa_peer_setup">Juhtmevaba seadistuse sertifikaat · %1$s</string>
+    <string name="aa_peer_review">Võrdle SHA-256 sõrmejälge seotud multimeediaseadme usaldusväärse koopiaga. Kui need ühtivad, kinnita sertifikaat ja ühenda uuesti.</string>
+    <string name="aa_peer_saved">Usaldatud SHA-256 sõrmejälg</string>
+    <string name="aa_peer_changed">Ühendus blokeeriti. Seade esitas teise sõrmejälje. Kontrolli seda enne eelmise sertifikaadi eemaldamist ja uuesti ühendamist.</string>
+    <string name="aa_peer_forget">Unusta usaldatud sertifikaat</string>
+    <string name="aa_peer_approve">Usalda kontrollitud sertifikaati</string>
 </resources>

@@ -674,7 +674,7 @@
     <string name="setup_carside_approach_sub">Car unlocks as you walk up</string>
     <string name="setup_carside_walkaway_title">Walk-away auto-lock (car-side)</string>
     <string name="setup_carside_walkaway_sub">Car locks itself as you leave</string>
-    <string name="setup_carside_zone_warning" tools:ignore="MissingTranslation">The car runs these independently, including inside app exclusion zones. Availability depends on your vehicle’s market and firmware.</string>
+    <string name="setup_carside_zone_warning" tools:ignore="MissingTranslation">These settings belong to the car. A ZeekrMate exclusion zone pauses this phone’s background key. Other keys and the car’s own locking rules can still operate.</string>
 
     <!-- ===== CarShareScreen (carshare_) ===== -->
     <string name="carshare_cd_back">Back</string>
@@ -1029,7 +1029,7 @@
     <string name="sec_add_on_map">"  Add on map"</string>
     <string name="sec_saved_zone">Saved \"%1$s\".</string>
     <string name="sec_exclusion_zones_prox">App proximity exclusion zones</string>
-    <string name="sec_exclusion_zones_prox_note" tools:ignore="MissingTranslation">The app pauses auto-lock and auto-unlock when it knows the car is parked in a zone. Outside a zone or when the parking location is unknown, your passive-entry settings apply. The car’s built-in passive entry can still run.</string>
+    <string name="sec_exclusion_zones_prox_note" tools:ignore="MissingTranslation">When your car is parked in a zone, this phone pauses hands-free locking and unlocking and disconnects its background digital key. You can still tap Lock or Unlock. Outside a zone or when the parking location is unknown, your usual settings apply.</string>
     <string name="sec_no_zones_prox">Add a zone to pause the app’s auto-lock and auto-unlock while parked there.</string>
     <string name="sec_add_exclusion_zone">Add exclusion zone</string>
     <string name="sec_close">Close</string>
@@ -1054,6 +1054,7 @@
     <string name="widget_description" tools:ignore="MissingTranslation">Vehicle battery, range, last reported status and quick controls.</string>
     <string name="widget_waiting_for_status" tools:ignore="MissingTranslation">Awaiting vehicle status</string>
     <string name="widget_refresh" tools:ignore="MissingTranslation">Refresh vehicle status</string>
+    <string name="widget_retrying_location" tools:ignore="MissingTranslation">Vehicle updated. Retrying location…</string>
     <string name="widget_refresh_failed" tools:ignore="MissingTranslation">Couldn’t refresh vehicle status</string>
     <string name="widget_port_closed" tools:ignore="MissingTranslation">Port closed</string>
     <string name="widget_refreshing" tools:ignore="MissingTranslation">Refreshing vehicle status…</string>
@@ -1205,4 +1206,12 @@
     <string name="settings_invites_failed">Couldn’t check invitations. %1$s</string>
     <string name="nav_invite_sync_pending">Invitation accepted. The shared car hasn’t appeared in your garage yet.</string>
     <string name="watch_update_for_controls">Update the watch app to use vehicle controls.</string>
+    <string name="charge_state_changed">Check the charge port and cable. The car could not confirm this action is available.</string>
+    <string name="aa_peer_projection">Projection certificate · %1$s</string>
+    <string name="aa_peer_setup">Wireless setup certificate · %1$s</string>
+    <string name="aa_peer_review">Check this SHA-256 fingerprint against a trusted copy for your paired head unit. If it matches, trust it and reconnect.</string>
+    <string name="aa_peer_saved">Trusted SHA-256 fingerprint</string>
+    <string name="aa_peer_changed">Connection blocked. The head unit presented this different fingerprint. Verify it before forgetting the previous certificate and reconnecting.</string>
+    <string name="aa_peer_forget">Forget trusted certificate</string>
+    <string name="aa_peer_approve">Trust verified certificate</string>
 </resources>

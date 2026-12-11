@@ -110,10 +110,30 @@ fun SetupScreen(
         else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
     }
     fun hasBlePerms() = blePerms.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
-    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        if (result.values.all { it }) { ble.resetHandshakeBackoff(); ble.connect(null, diagnostic = true) } else snackbar(context.getString(R.string.setup_ble_perm_denied))
+    // An explicitly opened key session lasts only while this screen is in use.
+    var manualKey by remember(ble) { mutableStateOf<AutoCloseable?>(null) }
+    fun releaseManualKey() {
+        manualKey?.close()
+        manualKey = null
     }
-    fun connect() { if (hasBlePerms()) ble.connect(null, diagnostic = true) else permLauncher.launch(blePerms) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(ble, lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) releaseManualKey()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer); releaseManualKey() }
+    }
+    fun openManualKey() {
+        if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) return
+        if (manualKey == null) manualKey = ble.useManualKey()
+        ble.resetHandshakeBackoff()
+        ble.connect(null, diagnostic = true)
+    }
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        if (result.values.all { it }) openManualKey() else snackbar(context.getString(R.string.setup_ble_perm_denied))
+    }
+    fun connect() { if (hasBlePerms()) openManualKey() else permLauncher.launch(blePerms) }
     fun provision() {
         scope.launch {
             provisioning.provision(owner)
@@ -134,7 +154,12 @@ fun SetupScreen(
         bleState == DkBleManager.State.ERROR -> (ble.lastError?.let { context.getString(R.string.setup_status_error, it) } ?: context.getString(R.string.setup_status_error_generic)) to Brand.crit
         else -> context.getString(R.string.setup_status_not_connected) to Brand.faint
     }
-    fun toggleLink() { if (connected || connecting) ble.disconnect() else connect() }
+    fun toggleLink() {
+        if (connected || connecting) {
+            releaseManualKey()
+            ble.disconnect()
+        } else connect()
+    }
     val passiveOn = cfg.proximityEnabled
     fun setPassive(on: Boolean) { config.update { it.copy(proximityEnabled = on) } }
     fun openCalibration() {

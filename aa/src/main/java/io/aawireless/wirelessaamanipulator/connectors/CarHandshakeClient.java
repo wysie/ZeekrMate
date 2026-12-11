@@ -4,6 +4,8 @@ import static io.aawireless.wirelessaamanipulator.services.MainTaskService.runni
 
 import android.Manifest;
 import android.bluetooth.BluetoothDevice;
+import io.aawireless.wirelessaamanipulator.helpers.ssl.ProjectionPeerStore;
+import io.aawireless.wirelessaamanipulator.helpers.ssl.ProjectionPeerTrust;
 import android.bluetooth.BluetoothSocket;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -741,13 +743,14 @@ public class CarHandshakeClient extends Thread {
                 javax.net.ssl.SSLSocket tls;
                 try {
                     javax.net.ssl.SSLContext ctx = io.aawireless.wirelessaamanipulator.helpers.ssl.sslEngineBuilder
-                            .context(io.aawireless.wirelessaamanipulator.helpers.ssl.CertProvider.getKeyStore(mContext));
+                            .context(io.aawireless.wirelessaamanipulator.helpers.ssl.CertProvider.getKeyStore(mContext),
+                                    ProjectionPeerTrust.headUnit(mContext, device, ProjectionPeerStore.Channel.WIRELESS_SETUP));
                     tls = (javax.net.ssl.SSLSocket) ctx.getSocketFactory().createSocket(raw, host, vPort, true);
                 } catch (Exception e) {
                     throw new IOException("WPP TLS setup failed: " + e, e);
                 }
                 tls.setUseClientMode(false);
-                tls.setWantClientAuth(true);   // log the car's cert if it sends one; don't require it
+                tls.setNeedClientAuth(true);
                 tls.setEnabledProtocols(new String[]{"TLSv1.2"});
                 s = tls;
                 wppSocket = tls;
@@ -926,7 +929,7 @@ public class CarHandshakeClient extends Thread {
         projectionActive = true;
         Log.d(TAG, "TCP projection established -> stopped BT keepalive, RFCOMM now expendable");
 
-        service.onTcpConnected(s);
+        service.onTcpConnected(s, device);
         return s;
         }
     }

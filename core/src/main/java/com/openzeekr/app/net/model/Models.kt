@@ -278,7 +278,7 @@ data class SentryVideoDetail(
 )
 
 @Serializable
-data class SentryVideoResp(val items: List<SentryVideoDetail> = emptyList())
+data class SentryVideoResp(val items: List<SentryVideoDetail>? = null)
 
 @Serializable
 data class SentryLiveTokenReq(val roomId: String, val userId: String)
@@ -1067,7 +1067,10 @@ object Journey {
 
     /** Tolerant parse of the (paged) listForPage `data` → newest-first trip list. */
     fun parseTrips(data: JsonElement?): List<JourneyTrip> =
-        tripArray(data).mapNotNull { (it as? JsonObject)?.let(::trip) }
+        tripArray(data).map { row ->
+            require(row is JsonObject && row.keys.any { it in tripFields }) { "Invalid trip in journey response." }
+            trip(row)
+        }
 
     /** Like [parseTrips] but keeps the paging cursor (`current`/`pages`) so the UI can "Load more". */
     fun parseTripsPage(data: JsonElement?): JourneyPage {
@@ -1077,6 +1080,9 @@ object Journey {
         // `pages` = total page count. If the server omits it we can't know there's more, so treat
         // this as the last page (pages == current) — better than offering an endless "Load more".
         val pages = obj?.intOf("pages") ?: current
+        require(trips.isNotEmpty() || (current >= pages && (current > 1 || (obj?.intOf("total") ?: 0) == 0))) {
+            "The trip list is incomplete. Refresh and try again."
+        }
         return JourneyPage(trips, current, pages)
     }
 
@@ -1120,13 +1126,18 @@ object Journey {
         odometer = o.intOf("odometer"),
     )
 
-    /** The trip array lives under `data` in the paged wrapper; fall back to any array. */
+    private val tripFields = setOf("tripId", "reportTime", "startTime", "endTime", "startOdometer", "endOdometer",
+        "traveledDistance", "avgSpeed", "electricConsumption", "electricRegeneration", "fuelConsumption", "trackPoints")
+
+    /** An explicit empty trip array is a valid empty history. Missing data is a failed read. */
     private fun tripArray(data: JsonElement?): List<JsonElement> = when (data) {
         is JsonArray -> data
-        is JsonObject -> (data["data"] as? JsonArray ?: data["records"] as? JsonArray
+        is JsonObject -> data["data"] as? JsonArray ?: data["records"] as? JsonArray
             ?: data["list"] as? JsonArray ?: data["rows"] as? JsonArray
-            ?: data.values.firstOrNull { it is JsonArray } as? JsonArray) ?: emptyList()
-        else -> emptyList()
+            ?: data.values.filterIsInstance<JsonArray>().singleOrNull { rows ->
+                rows.isNotEmpty() && rows.all { row -> row is JsonObject && row.keys.any { it in tripFields } }
+            } ?: error("The service omitted the trip list.")
+        else -> error("The service omitted the trip list.")
     }
 
     private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
@@ -1244,6 +1255,7 @@ data class VehicleCapabilities(
     val windowControls: WindowControls = WindowControls(),
     val securityControls: Set<SecurityControl> = emptySet(),
     val findCarModes: Set<FindCarMode> = FindCarMode.legacy,
+    val acCurrentRange: IntRange? = null,
     val batteryConditioning: Boolean = false,
 ) {
     private fun has(vararg keys: String): Boolean =
@@ -1328,7 +1340,23 @@ object VehicleCapabilityParse {
         val security = SecurityControl.from(beans)
         val findCar = FindCarMode.from(beans)
         val conditioning = beans.any { functionEnabled(it, "C_ZAN_1") }
-        if (!conditioning && codes.isEmpty() && !sunroof && !sunshade && windows == null && security == null && findCar == null) return VehicleCapabilities.UNKNOWN
+        val currentRanges = beans.filter { row ->
+            val category = (row["functionCategory"] as? JsonPrimitive)?.contentOrNull
+            (category == null || category == "remote_control") && listOf("functionId", "functionCode").any {
+                (row[it] as? JsonPrimitive)?.contentOrNull == "C_RCS_7"
+            }
+        }.map { row ->
+            val enabled = (row["valueEnable"] as? JsonPrimitive)?.contentOrNull?.trim()?.lowercase()
+            if (enabled != null && enabled !in setOf("true", "1", "y")) null
+            else when ((row["paramValueUse"] as? JsonPrimitive)?.contentOrNull?.trim()) {
+                "1" -> 5..32
+                "2" -> 5..45
+                "3" -> 5..80
+                else -> null
+            }
+        }
+        val currentRange = currentRanges.distinct().singleOrNull()
+        if (currentRange == null && !conditioning && codes.isEmpty() && !sunroof && !sunshade && windows == null && security == null && findCar == null) return VehicleCapabilities.UNKNOWN
         // Cooled seats: functionCode "seat_ventilation" with paramValueUse (trimmed) == "Y".
         val seatCool = beans.any { o ->
             (o["functionCode"] as? JsonPrimitive)?.contentOrNull == "seat_ventilation" &&
@@ -1357,7 +1385,7 @@ object VehicleCapabilityParse {
             else -> null
         }
         return VehicleCapabilities(
-            codes, batteryConditioning = conditioning, sunroofConfirmed = sunroof, sunshadeConfirmed = sunshade, seatCoolConfirmed = seatCool,
+            codes, acCurrentRange = currentRange, batteryConditioning = conditioning, sunroofConfirmed = sunroof, sunshadeConfirmed = sunshade, seatCoolConfirmed = seatCool,
             climateControls = ClimateCapabilities.parse(beans),
             rearSeatCoolConfirmed = rearSeatCool, fridgeProtocol = fridgeProtocol,
             fridgeThermostat = "thermostatic_switch" in fridgeParameters,
@@ -1438,6 +1466,7 @@ data class DrivingSafetyStatusVo(
 data class ClimateStatusVo(
     val interiorTemp: String? = null,
     val exteriorTemp: String? = null,
+    /** Null when this report omits the A/C power reading. */
     val preClimateActive: Boolean? = null,
     /** Windscreen defrost: "1" = on, "0"/blank = off. */
     val defrost: String? = null,
@@ -1475,8 +1504,6 @@ data class ClimateStatusVo(
     val curtainOpenStatus: String? = null,
     val sunCurtainRearOpenStatus: String? = null,
 ) {
-    /** A/C running — preClimateActive is the authoritative on/off flag. */
-    val acOn: Boolean get() = preClimateActive == true
     val defrostOn: Boolean get() = defrost == "1"
     val steeringHeatOn: Boolean? get() = climateSwitchState(steerWhlHeatingSts)
     val cabinVentilationOn: Boolean? get() = climateSwitchState(airBlowerActive)
@@ -1524,6 +1551,16 @@ data class ClimateStatusVo(
 }
 
 /** Battery SOC / range / charging. */
+enum class ChargeAction { START, STOP, OPEN_PORT, CLOSE_PORT }
+
+fun availableChargeAction(charging: Boolean?, pluggedIn: Boolean?, portOpen: Boolean?): ChargeAction? = when {
+    charging == true -> ChargeAction.STOP
+    charging == false && pluggedIn == true -> ChargeAction.START
+    charging != false || pluggedIn != false || portOpen == null -> null
+    portOpen -> ChargeAction.CLOSE_PORT
+    else -> ChargeAction.OPEN_PORT
+}
+
 @Serializable
 data class ElectricStatusVo(
     /** State of charge, % (String in the stock bean; blank on some cars — use [chargeLevel]). */
@@ -1636,6 +1673,30 @@ data class ElectricStatusVo(
             val d = dcDcConnectStatus?.toIntOrNull()
             return d != null && d in CONNECTED_STATES
         }
+
+    /** Partial reports can contain the flap position without either cable sensor. */
+    val reportedPluggedIn: Boolean?
+        get() {
+            if (pluggedIn) return true
+            // Some firmware leaves the legacy flags false. A positive flag conflicting with
+            // apparently disconnected sensors must still prevent a remote flap movement.
+            if (isPluggedIn == true || isCharging == true) return null
+            val lanes = listOfNotNull(statusOfChargerConnection, dcDcConnectStatus)
+            return false.takeIf { lanes.isNotEmpty() && lanes.all { it.toIntOrNull() == 0 } }
+        }
+
+    val reportedCharging: Boolean?
+        get() = when {
+            chargingActive -> true
+            reportedPluggedIn == false -> false
+            chargerState?.toIntOrNull() in setOf(0, 1, 4, 5, 6, 26) -> false
+            else -> null
+        }
+
+    val availableChargeAction: ChargeAction?
+        get() = availableChargeAction(reportedCharging, reportedPluggedIn, portOpen)
+
+    val canClosePort: Boolean get() = availableChargeAction == ChargeAction.CLOSE_PORT
 
     /** Charge-port flap open. */
     val portOpen: Boolean? get() = reportedChargeLid(chargeLidAcStatus, chargeLidDcAcStatus)

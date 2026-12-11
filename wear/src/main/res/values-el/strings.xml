@@ -41,6 +41,7 @@
     <string name="wear_cabin">Καμπίνα %1$s</string>
     <string name="wear_on">Ενεργό</string>
     <string name="wear_off">Ανενεργό</string>
+    <string name="wear_climate_unknown">Άγνωστο</string>
     <string name="wear_start">Έναρξη</string>
     <string name="wear_stop">Διακοπή</string>
     <string name="wear_cooler_cd">Πιο δροσερά</string>
@@ -67,4 +68,5 @@
     <string name="wear_err_no_phone">χωρίς τηλέφωνο</string>
     <string name="wear_err_no_response">καμία απάντηση</string>
     <string name="wear_err_failed">απέτυχε</string>
+    <string name="wear_update_phone_charging">Ενημερώστε το ZeekrMate στο τηλέφωνό σας για να ελέγξετε τη θύρα φόρτισης και το καλώδιο.</string>
 </resources>

@@ -10,6 +10,7 @@ import com.openzeekr.app.ui.runVehicleAction
 import com.openzeekr.app.DepsHolder
 import com.openzeekr.app.ble.DkBleManager
 import com.openzeekr.app.ble.DkIdentity
+import com.openzeekr.app.net.model.CabinSetpoint
 import com.openzeekr.app.net.model.ServiceParameter
 import com.openzeekr.app.remote.CallResult
 import com.openzeekr.app.remote.Command
@@ -46,7 +47,11 @@ class PhoneKeySyncService : WearableListenerService() {
                 Log.i(TAG, "watch resumed — reclaiming car link")
                 WearLinkArbiter.resume()
             }
-            WearKeyProtocol.PATH_SNAPSHOT_QUERY -> sendSnapshot(event.sourceNodeId)
+            WearKeyProtocol.PATH_SNAPSHOT_QUERY -> {
+                val payload = event.data.decodeToString()
+                val query = if (payload.startsWith('{')) runCatching { Json.decodeFromString<WearSnapshotQuery>(payload) }.getOrNull() else null
+                sendSnapshot(event.sourceNodeId, query?.refreshClimate ?: (payload == WearKeyProtocol.REFRESH_CLIMATE), query?.id, query?.refreshCharging == true)
+            }
             WearKeyProtocol.PATH_CAR_QUERY -> sendCarPicture(event.sourceNodeId, String(event.data, Charsets.UTF_8))
             WearKeyProtocol.PATH_CONTROL -> runControl(event.sourceNodeId, String(event.data, Charsets.UTF_8))
         }
@@ -76,7 +81,7 @@ class PhoneKeySyncService : WearableListenerService() {
         // dot-decimal (the car rejects a locale comma), so format with Locale.US. arg = target °C.
         val (cmd, extra) = when (control) {
             WearControl.CLIMATE_ON -> {
-                val tc = arg?.toDoubleOrNull()?.takeIf { it in 15.5..28.5 } ?: return reply(getString(R.string.result_unconfirmed))
+                val tc = arg?.toDoubleOrNull()?.takeIf(CabinSetpoint::supports) ?: return reply(getString(R.string.result_unconfirmed))
                 Command.CLIMATE_ZAF to listOf(
                     ServiceParameter("AC", "true"),
                     ServiceParameter("AC.temp", String.format(java.util.Locale.US, "%.1f", tc)),
@@ -91,7 +96,7 @@ class PhoneKeySyncService : WearableListenerService() {
             WearControl.FLASH_HORN -> Command.FLASH_HORN to emptyList<ServiceParameter>()
         }
         deps.appScope.launch {
-            val result = runVehicleAction(applicationContext, deps, selection, cmd, extra)
+            val result = runVehicleAction(applicationContext, deps, selection, cmd, extra, verifyChargingAction = true)
             reply(when (result) {
                 is CallResult.Err -> result.message
                 is CallResult.Ok -> getString(result.value)
@@ -102,11 +107,11 @@ class PhoneKeySyncService : WearableListenerService() {
     }
 
     /** Fetch expired readings once across overlapping watch queries. */
-    private fun sendSnapshot(nodeId: String) {
+    private fun sendSnapshot(nodeId: String, refreshClimate: Boolean = false, requestId: String? = null, refreshCharging: Boolean = false) {
         val deps = (application as? DepsHolder)?.deps ?: return
         deps.appScope.launch {
-            WidgetSelection.from(deps.config.current())?.let { deps.vehicleState.refreshForWatch(it.vin) }
-            send(nodeId, WearKeyProtocol.PATH_SNAPSHOT, buildSnapshot(deps).encode().toByteArray(Charsets.UTF_8))
+            WidgetSelection.from(deps.config.current())?.let { deps.vehicleState.refreshForWatch(it.vin, refreshClimate, refreshCharging) }
+            send(nodeId, WearKeyProtocol.PATH_SNAPSHOT, buildSnapshot(deps).copy(requestId = requestId).encode().toByteArray(Charsets.UTF_8))
         }
     }
 
@@ -133,14 +138,15 @@ class PhoneKeySyncService : WearableListenerService() {
         return WearVehicleSnapshot(
             cloudOnline = bean != null && snapshot.error == null,
             locked = snapshot?.locked,
+            lockReportedAt = bean?.updateTime?.takeIf { it in 1_000_000_000_000L..System.currentTimeMillis() },
             soc = socStr?.toFloatOrNull()?.toInt(),
             rangeKm = rangeStr?.toDoubleOrNull()?.toInt(),
-            charging = ev?.chargingActive ?: false,
-            pluggedIn = ev?.pluggedIn ?: false,
+            charging = ev?.reportedCharging,
+            pluggedIn = ev?.reportedPluggedIn,
             portOpen = ev?.portOpen == true,
             portStateKnown = ev?.portOpen != null,
             chargeKw = ev?.chargePowerW?.let { it / 1000.0 },
-            acOn = bean?.additionalVehicleStatus?.climateStatus?.acOn ?: false,
+            acOn = bean?.additionalVehicleStatus?.climateStatus?.preClimateActive,
             insideTempC = bean?.additionalVehicleStatus?.climateStatus?.interiorTemp?.toDoubleOrNull(),
             updatedAt = bean?.updateTime?.takeIf { it > 0 } ?: snapshot?.checkedAt ?: 0L,
             chargeLimit = deps.vehicleState.chargeLimit.value?.takeIf { it.vin == cfg.vin }?.tenths?.div(10),

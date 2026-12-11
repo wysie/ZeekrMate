@@ -92,13 +92,15 @@ class ProximityService : Service() {
                 // getRemoteDevice(mac).connectGatt treats it as PUBLIC and times out (status=147).
                 // BleScanReceiver has already primed the BluetoothDevice + broadcast-random from the
                 // offloaded ScanResult (correct address type), so engage connects with no scan.
-                Logx.d("svc", "presence: car in range (saw $mac) — engaging")
                 // The presence scan stays ARMED (see DkBleManager.carInRange): its MATCH_LOST is what
                 // ends the walk/idle reconnect window, so stopping it here would lose that signal.
                 // engageFromPresence (not connect): the offloaded match is authoritative, so it can
                 // PREEMPT a stuck screen-off active scan and connect straight to the cached device -
                 // otherwise connect() bails with "already SCANNING" and this match is dropped.
-                if (deps.config.current().canConnectFromPresence(WearLinkArbiter.linkSuspended.value)) {
+                if (deps.parkedInKeyExclusion.value) {
+                    deps.recheckHomeOnEncounter()
+                } else if (deps.config.current().canConnectFromPresence(WearLinkArbiter.linkSuspended.value)) {
+                    Logx.d("svc", "presence: car in range — engaging")
                     runCatching { deps.ble.engageFromPresence(mac) }
                 }
             }
@@ -117,6 +119,14 @@ class ProximityService : Service() {
             loops = scope.launch {
                 launch { keepConnected(deps) }
                 launch { runApproach(deps) }
+                launch {
+                    combine(deps.parkedInKeyExclusion, deps.motion.state, deps.config.config) { inside, motion, cfg ->
+                        inside && cfg.isAutoProximityEnabled && motion == MotionMonitor.Motion.MOVING
+                    }.distinctUntilChanged().collect { walkingAtHome ->
+                        if (walkingAtHome && (deps.ble.carInRange || !deps.config.current().presenceOffloadEnabled))
+                            deps.recheckHomeOnEncounter()
+                    }
+                }
                 launch { presenceByWalking(deps) }
                 launch { sigMotionBaseline(deps) }
                 launch { deps.motion.significantMotion.collect { enterSigActive(deps, lowLatency = true, "sig-motion") } }
@@ -219,6 +229,16 @@ class ProximityService : Service() {
                 wantedPresenceMode = null
                 combine(deps.config.config, WearLinkArbiter.linkSuspended) { cfg, watchHasLink ->
                     cfg.isAutoProximityEnabled || watchHasLink
+                }.first { it }
+                continue
+            }
+            if (deps.parkedInKeyExclusion.value) {
+                // An initial read also covers a restarted service with the car already in range.
+                deps.recheckHomeOnEncounter()
+                // Offload may listen for a return, but must never present a key at home.
+                ensurePresenceArmed(deps)
+                combine(deps.parkedInKeyExclusion, WearLinkArbiter.linkSuspended, deps.config.config) { inside, borrowed, cfg ->
+                    !inside || borrowed || !cfg.isAutoProximityEnabled
                 }.first { it }
                 continue
             }

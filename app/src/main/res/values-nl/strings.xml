@@ -917,4 +917,12 @@
     <string name="settings_clip_config">ZeekrMate-configuratie</string>
     <string name="nav_scroll_left_cd">Tabbladen naar links scrollen</string>
     <string name="nav_scroll_right_cd">Tabbladen naar rechts scrollen</string>
+    <string name="charge_state_changed">Controleer de laadpoort en de kabel. De auto kon niet bevestigen dat deze actie beschikbaar is.</string>
+    <string name="aa_peer_projection">Projectiecertificaat · %1$s</string>
+    <string name="aa_peer_setup">Certificaat voor draadloze configuratie · %1$s</string>
+    <string name="aa_peer_review">Vergelijk deze SHA-256-vingerafdruk met een vertrouwde kopie voor het gekoppelde infotainmentsysteem. Als ze overeenkomen, vertrouw je het certificaat en maak je opnieuw verbinding.</string>
+    <string name="aa_peer_saved">Vertrouwde SHA-256-vingerafdruk</string>
+    <string name="aa_peer_changed">Verbinding geblokkeerd. Het systeem heeft een andere vingerafdruk aangeboden. Controleer deze voordat je het vorige certificaat verwijdert en opnieuw verbinding maakt.</string>
+    <string name="aa_peer_forget">Vertrouwd certificaat vergeten</string>
+    <string name="aa_peer_approve">Geverifieerd certificaat vertrouwen</string>
 </resources>

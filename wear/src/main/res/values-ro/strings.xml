@@ -41,6 +41,7 @@
     <string name="wear_cabin">Habitaclu %1$s</string>
     <string name="wear_on">Pornit</string>
     <string name="wear_off">Oprit</string>
+    <string name="wear_climate_unknown">Necunoscut</string>
     <string name="wear_start">Pornește</string>
     <string name="wear_stop">Oprește</string>
     <string name="wear_cooler_cd">Mai rece</string>
@@ -67,4 +68,5 @@
     <string name="wear_err_no_phone">fără telefon</string>
     <string name="wear_err_no_response">niciun răspuns</string>
     <string name="wear_err_failed">eșuat</string>
+    <string name="wear_update_phone_charging">Actualizează ZeekrMate pe telefon pentru a verifica portul de încărcare și cablul.</string>
 </resources>

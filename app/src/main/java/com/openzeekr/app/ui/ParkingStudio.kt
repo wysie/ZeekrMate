@@ -203,42 +203,46 @@ private fun RemoteParkingCard(state: RpaController.UiState, a: RpaActions, colum
             },
         )
 
+        if (state.mode == null || state.phase == RpaController.Phase.UNCONFIRMED) return@StudioCard
         StudioDivider()
-        SectionLabel(stringResource(R.string.parking_section_park_in))
+        if (state.offersParkIn) SectionLabel(stringResource(R.string.parking_section_park_in))
         val paused = state.phase == RpaController.Phase.PAUSED
         TileRows(
             columns,
-            listOf<@Composable (Modifier) -> Unit>(
-                { m -> StudioChoiceTile(Icons.Filled.Search, stringResource(R.string.parking_search), false, m, onClick = a.searchSlot) },
-                { m -> StudioChoiceTile(Icons.Filled.LocalParking, stringResource(R.string.parking_park_in), false, m, onClick = a.parkIn) },
-                { m -> StudioChoiceTile(Icons.Filled.PlayArrow, stringResource(R.string.parking_continue), false, m, onClick = a.continueParking) },
+            buildList<@Composable (Modifier) -> Unit> {
+                if (state.offersParkIn) add { m -> StudioChoiceTile(Icons.Filled.Search, stringResource(R.string.parking_search), false, m, onClick = a.searchSlot) }
+                if (state.offersParkIn) add { m -> StudioChoiceTile(Icons.Filled.LocalParking, stringResource(R.string.parking_park_in), false, m, onClick = a.parkIn) }
+                add { m -> StudioChoiceTile(Icons.Filled.PlayArrow, stringResource(R.string.parking_continue), false, m, onClick = a.continueParking) }
                 // Lit while the car reports the manoeuvre as paused (the status above says so in words).
-                { m -> StudioChoiceTile(Icons.Filled.Pause, stringResource(R.string.parking_pause), paused, m, Brand.energy, onClick = a.pause) },
-                { m -> StudioChoiceTile(Icons.AutoMirrored.Filled.Undo, stringResource(R.string.parking_undo), false, m, onClick = a.undo) },
-            ),
+                add { m -> StudioChoiceTile(Icons.Filled.Pause, stringResource(R.string.parking_pause), paused, m, Brand.energy, onClick = a.pause) }
+                add { m -> StudioChoiceTile(Icons.AutoMirrored.Filled.Undo, stringResource(R.string.parking_undo), false, m, onClick = a.undo) }
+            },
         )
 
-        SectionLabel(stringResource(R.string.parking_section_park_out))
-        // One row per kind of space, the exit to the left on the left of the screen and the exit to the right
-        // on the right, whichever way the language reads.
-        val ltr = LocalLayoutDirection.current == LayoutDirection.Ltr
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ParkOutKind.entries.forEach { kind ->
-                val pair = ParkOutOptions.filter { it.kind == kind }.sortedBy { if (it.toRight == ltr) 1 else 0 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    pair.forEach { o ->
-                        StudioChoiceTile(parkOutIcon(o), stringResource(o.labelRes), false, Modifier.weight(1f)) { a.parkOut(o.direction) }
+        if (state.offersParkOut) {
+            SectionLabel(stringResource(R.string.parking_section_park_out))
+            // One row per kind of space, the exit to the left on the left of the screen and the exit to the right
+            // on the right, whichever way the language reads.
+            val ltr = LocalLayoutDirection.current == LayoutDirection.Ltr
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ParkOutKind.entries.forEach { kind ->
+                    val pair = ParkOutOptions.filter { it.kind == kind }.sortedBy { if (it.toRight == ltr) 1 else 0 }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pair.forEach { o ->
+                            StudioChoiceTile(parkOutIcon(o), stringResource(o.labelRes), false, Modifier.weight(1f)) { a.parkOut(o.direction) }
+                        }
                     }
                 }
             }
         }
-
-        SectionLabel(stringResource(R.string.parking_section_hold_to_move), stringResource(R.string.parking_hold_hint))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            HoldPad(stringResource(R.string.parking_forward), Icons.Filled.ArrowUpward, Modifier.weight(1f),
-                onHold = { a.holdMove(true) }, onRelease = a.releaseMove)
-            HoldPad(stringResource(R.string.parking_backward), Icons.Filled.ArrowDownward, Modifier.weight(1f),
-                onHold = { a.holdMove(false) }, onRelease = a.releaseMove)
+        if (state.offersMove) {
+            SectionLabel(stringResource(R.string.parking_section_hold_to_move), stringResource(R.string.parking_hold_hint))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HoldPad(stringResource(R.string.parking_forward), Icons.Filled.ArrowUpward, Modifier.weight(1f),
+                    onHold = { a.holdMove(true) }, onRelease = a.releaseMove)
+                HoldPad(stringResource(R.string.parking_backward), Icons.Filled.ArrowDownward, Modifier.weight(1f),
+                    onHold = { a.holdMove(false) }, onRelease = a.releaseMove)
+            }
         }
 
     }

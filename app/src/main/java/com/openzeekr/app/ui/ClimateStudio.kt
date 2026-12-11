@@ -63,7 +63,7 @@ internal class StudioClimateState(
     /** Cabin and outside temperatures in the selected display unit, or null when the car reports none. */
     val cabinTemp: String?,
     val outsideTemp: String?,
-    val acOn: Boolean,
+    val acOn: Boolean?,
     /** The set-point, already formatted. */
     val setTemp: String,
     val rapidCool: Boolean,
@@ -87,6 +87,12 @@ internal class StudioClimateActions(
     val onDefrost: () -> Unit,
     val onWheelHeat: () -> Unit,
 )
+
+internal fun climatePowerLabel(on: Boolean?): Int = when (on) {
+    true -> R.string.vehicle_state_on
+    false -> R.string.sec_off
+    null -> R.string.vehicle_climate_unknown
+}
 
 @Composable
 internal fun StudioClimate(s: StudioClimateState, a: StudioClimateActions) {
@@ -114,7 +120,14 @@ internal fun StudioClimate(s: StudioClimateState, a: StudioClimateActions) {
                 }
                 if (s.outsideTemp != null) Text(stringResource(R.string.vehicle_outside_fmt, s.outsideTemp), fontSize = 13.sp, color = Brand.muted)
             }
-            StudioPowerButton(s.acOn, stringResource(if (s.acOn) R.string.vehicle_climate_stop else R.string.vehicle_climate_start), a.onPower)
+            if (s.acOn == null) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(stringResource(R.string.vehicle_climate_unknown), color = Brand.muted, fontSize = 12.sp)
+                    StudioButton(stringResource(R.string.ctrl_refresh), onClick = a.onPower)
+                }
+            } else {
+                StudioPowerButton(s.acOn, stringResource(if (s.acOn) R.string.vehicle_climate_stop else R.string.vehicle_climate_start), a.onPower)
+            }
         }
 
         // Set-point and the two presets.

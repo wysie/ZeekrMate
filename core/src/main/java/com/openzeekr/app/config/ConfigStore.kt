@@ -136,7 +136,7 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
 
     fun setActiveVehicle(vin: String) = update { cur ->
         val v = cur.vehicles.firstOrNull { it.vin == vin } ?: return@update cur
-        cur.copy(vin = v.vin, isOwner = v.isOwner, carNickname = v.name.ifBlank { cur.carNickname })
+        cur.copy(vin = v.vin, isOwner = v.isOwner, carNickname = v.name.ifBlank { cur.carNickname.takeIf { v.vin == cur.vin }.orEmpty() })
     }
 
     /**

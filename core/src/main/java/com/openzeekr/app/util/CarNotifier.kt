@@ -1,5 +1,8 @@
 package com.openzeekr.app.util
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -90,6 +93,8 @@ object CarNotifier {
             .setAutoCancel(true)
             .apply { pi?.let { setContentIntent(it) } }
             .build()
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(ctx,
+                Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         runCatching { NotificationManagerCompat.from(ctx).notify(msg.notifId(), n) }
     }
 
@@ -129,6 +134,8 @@ object CarNotifier {
             .setAutoCancel(!ongoing)
             .apply { pi?.let { setContentIntent(it) } }
             .build()
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(ctx,
+                Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         runCatching { NotificationManagerCompat.from(ctx).notify(notifId, n) }
     }
 

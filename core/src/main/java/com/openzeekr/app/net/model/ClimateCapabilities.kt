@@ -4,6 +4,14 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
+object CabinSetpoint {
+    const val MIN = 15.5
+    const val MAX = 28.5
+    const val STEP = 0.5
+
+    fun supports(value: Double) = value in MIN..MAX && value % STEP == 0.0
+}
+
 enum class ClimateSeat {
     DRIVER, PASSENGER, REAR_LEFT, REAR_RIGHT, THIRD_LEFT, THIRD_RIGHT,
 }

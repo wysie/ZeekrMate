@@ -137,7 +137,7 @@ internal class StudioHomeState(
     val driving: Boolean,
     val speed: Int?,
     val speedUnit: String,
-    val acOn: Boolean,
+    val acOn: Boolean?,
     val acHeating: Boolean,
     val cabinTemp: String?,
     val windowState: WindowState,
@@ -175,7 +175,7 @@ internal fun StudioHome(s: StudioHomeState, a: StudioHomeActions, shortcuts: @Co
         StudioHeroCard(s, a.onChargeLimit, a.onCharge, a.onRefresh)
         shortcuts()
 
-        val climateColor = if (!s.acOn) Brand.muted else if (s.acHeating) Brand.energy else Brand.accent
+        val climateColor = if (s.acOn != true) Brand.muted else if (s.acHeating) Brand.energy else Brand.accent
         val chargeStatus = when {
             s.charging -> R.string.vehicle_charging
             s.plugged -> R.string.vehicle_status_plugged_in
@@ -184,8 +184,8 @@ internal fun StudioHome(s: StudioHomeState, a: StudioHomeActions, shortcuts: @Co
         Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).background(Brand.surface).padding(horizontal = 14.dp)) {
             StudioNavRow(
                 stringResource(R.string.vehicle_climate),
-                icon = ImageVector.vectorResource(if (s.acOn) R.drawable.ic_widget_climate else R.drawable.ic_widget_climate_off),
-                value = listOfNotNull(s.cabinTemp, stringResource(if (s.acOn) R.string.vehicle_state_on else R.string.sec_off))
+                icon = ImageVector.vectorResource(if (s.acOn == true) R.drawable.ic_widget_climate else R.drawable.ic_widget_climate_off),
+                value = listOfNotNull(s.cabinTemp, stringResource(climatePowerLabel(s.acOn)))
                     .joinToString(stringResource(R.string.vehicle_join_dot)),
                 valueColor = climateColor, onClick = a.onClimate,
             )

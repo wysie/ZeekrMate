@@ -41,6 +41,7 @@
     <string name="wear_cabin">Sisällä %1$s</string>
     <string name="wear_on">Päällä</string>
     <string name="wear_off">Pois</string>
+    <string name="wear_climate_unknown">Tuntematon</string>
     <string name="wear_start">Käynnistä</string>
     <string name="wear_stop">Pysäytä</string>
     <string name="wear_cooler_cd">Viileämpi</string>
@@ -67,4 +68,5 @@
     <string name="wear_err_no_phone">ei puhelinta</string>
     <string name="wear_err_no_response">ei vastausta</string>
     <string name="wear_err_failed">epäonnistui</string>
+    <string name="wear_update_phone_charging">Tarkista latausportin ja kaapelin tila päivittämällä puhelimen ZeekrMate.</string>
 </resources>

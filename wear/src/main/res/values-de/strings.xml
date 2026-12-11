@@ -41,6 +41,7 @@
     <string name="wear_cabin">Innenraum %1$s</string>
     <string name="wear_on">Ein</string>
     <string name="wear_off">Aus</string>
+    <string name="wear_climate_unknown">Unbekannt</string>
     <string name="wear_start">Start</string>
     <string name="wear_stop">Stopp</string>
     <string name="wear_cooler_cd">Kühler</string>
@@ -67,4 +68,5 @@
     <string name="wear_err_no_phone">kein Telefon</string>
     <string name="wear_err_no_response">keine Antwort</string>
     <string name="wear_err_failed">fehlgeschlagen</string>
+    <string name="wear_update_phone_charging">Aktualisiere ZeekrMate auf deinem Smartphone, um den Ladeanschluss und das Kabel zu prüfen.</string>
 </resources>

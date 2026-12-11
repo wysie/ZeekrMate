@@ -41,6 +41,7 @@
     <string name="wear_cabin">المقصورة %1$s</string>
     <string name="wear_on">مُفعّل</string>
     <string name="wear_off">متوقف</string>
+    <string name="wear_climate_unknown">غير معروف</string>
     <string name="wear_start">تشغيل</string>
     <string name="wear_stop">إيقاف</string>
     <string name="wear_cooler_cd">أبرد</string>
@@ -67,4 +68,5 @@
     <string name="wear_err_no_phone">لا يوجد هاتف</string>
     <string name="wear_err_no_response">لا رد</string>
     <string name="wear_err_failed">فشل</string>
+    <string name="wear_update_phone_charging">حدّث ZeekrMate على هاتفك للتحقّق من منفذ الشحن والكابل.</string>
 </resources>

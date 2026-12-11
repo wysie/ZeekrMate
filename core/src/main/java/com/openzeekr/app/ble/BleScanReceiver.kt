@@ -63,6 +63,10 @@ class BleScanReceiver : BroadcastReceiver() {
                 ble.onPresenceFound()
                 // Keep the range hint for the phone to use when the watch returns the link.
                 if (!config.canConnectFromPresence(WearLinkArbiter.linkSuspended.value)) return
+                if (deps.parkedInKeyExclusion.value) {
+                    deps.recheckHomeOnEncounter()
+                    return
+                }
                 when (ble.state.value) {
                     DkBleManager.State.CONNECTING, DkBleManager.State.CONNECTED, DkBleManager.State.SESSION_READY -> {
                         // The scan now stays armed during a session, so it can report the car while we're

@@ -6,12 +6,14 @@ internal class ApproachArrival {
     private val returnSignal = SignalDwell(durationMs = RETURN_DWELL_MS, maxGapMs = RETURN_GAP_MS)
     private val departureSignal = SignalDwell(durationMs = 5_000, maxGapMs = 4_500)
     private var lastDistantAt: Long? = null
-    private var unlockedVin: String? = null
+    var unlockedVin: String? = null
+        private set
     private var unlockSentAt = 0L
     private var lastLockAt = 0L
     val unlockedByApproach get() = unlockedVin != null
-    var waitingForDeparture = false
+    var waitingForDepartureVin: String? = null
         private set
+    val waitingForDeparture get() = waitingForDepartureVin != null
     private var confirmingReturn = false
     private var acted = false
     private var retryUntil = 0L
@@ -25,7 +27,7 @@ internal class ApproachArrival {
 
     fun onDeparture() {
         unlockedVin = null
-        waitingForDeparture = false
+        waitingForDepartureVin = null
         acted = false
         clearRange()
         cancelRetry()
@@ -46,7 +48,7 @@ internal class ApproachArrival {
         val alreadyAway = lastDistantAt?.let { now - it in 0L..RETURN_GAP_MS } == true
         onDeparture()
         lastLockAt = lockedAt
-        waitingForDeparture = !alreadyAway
+        waitingForDepartureVin = vin.takeUnless { alreadyAway }
         return true
     }
 

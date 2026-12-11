@@ -230,6 +230,7 @@ class ForceUnlockActivity : ComponentActivity() {
             val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
             val wl = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "openzeekr:forceunlock")?.apply { setReferenceCounted(false) }
             runCatching { wl?.acquire(WAKE_MS) }
+            val manualKey = deps.ble.useManualKey()
             try {
                 if (!deps.ble.hasCredential) { Logx.w("forceunlock", "no digital key provisioned"); return@launch }
                 deps.ble.resetHandshakeBackoff()   // user-initiated: don't let a prior backoff delay us
@@ -242,6 +243,7 @@ class ForceUnlockActivity : ComponentActivity() {
             } catch (t: Throwable) {
                 Logx.w("forceunlock", "combo ${if (unlock) "unlock" else "lock"} failed: ${t.message}")
             } finally {
+                manualKey.close()
                 runCatching { if (wl?.isHeld == true) wl.release() }
             }
         }

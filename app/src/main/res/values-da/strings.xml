@@ -917,4 +917,12 @@
     <string name="settings_clip_config">ZeekrMate-konfiguration</string>
     <string name="nav_scroll_left_cd">Rul faner til venstre</string>
     <string name="nav_scroll_right_cd">Rul faner til højre</string>
+    <string name="charge_state_changed">Tjek ladeporten og kablet. Bilen kunne ikke bekræfte, at handlingen er tilgængelig.</string>
+    <string name="aa_peer_projection">Projektionscertifikat · %1$s</string>
+    <string name="aa_peer_setup">Certifikat til trådløs opsætning · %1$s</string>
+    <string name="aa_peer_review">Sammenlign SHA-256-fingeraftrykket med en betroet kopi til den parrede hovedenhed. Hvis de stemmer overens, kan du godkende certifikatet og oprette forbindelse igen.</string>
+    <string name="aa_peer_saved">Betroet SHA-256-fingeraftryk</string>
+    <string name="aa_peer_changed">Forbindelsen blev blokeret. Hovedenheden viste et andet fingeraftryk. Kontrollér det, før du glemmer det gamle certifikat og opretter forbindelse igen.</string>
+    <string name="aa_peer_forget">Glem betroet certifikat</string>
+    <string name="aa_peer_approve">Godkend verificeret certifikat</string>
 </resources>

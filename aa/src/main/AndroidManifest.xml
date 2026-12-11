@@ -25,7 +25,6 @@
     <!-- Wake + show the Wi-Fi enabler activity over the lock screen when the BT
          handshake happens while the phone is locked and backgrounded. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <uses-permission android:name="android.permission.TURN_SCREEN_ON" />
     <uses-permission android:name="android.permission.DISABLE_KEYGUARD" />
 
     <!-- Android 12+ -->

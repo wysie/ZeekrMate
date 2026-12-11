@@ -916,4 +916,12 @@
     <string name="settings_clip_config">ZeekrMate-määritykset</string>
     <string name="nav_scroll_left_cd">Vieritä välilehtiä vasemmalle</string>
     <string name="nav_scroll_right_cd">Vieritä välilehtiä oikealle</string>
+    <string name="charge_state_changed">Tarkista latausportti ja kaapeli. Auto ei pystynyt vahvistamaan, että toiminto on käytettävissä.</string>
+    <string name="aa_peer_projection">Projisoinnin varmenne · %1$s</string>
+    <string name="aa_peer_setup">Langattoman määrityksen varmenne · %1$s</string>
+    <string name="aa_peer_review">Vertaa SHA-256-sormenjälkeä pariliitetyn auton tietoviihdejärjestelmän luotettavaan kopioon. Jos ne täsmäävät, hyväksy varmenne ja yhdistä uudelleen.</string>
+    <string name="aa_peer_saved">Luotettu SHA-256-sormenjälki</string>
+    <string name="aa_peer_changed">Yhteys estettiin. Laite esitti eri sormenjäljen. Tarkista se ennen vanhan varmenteen poistamista ja yhteyden muodostamista uudelleen.</string>
+    <string name="aa_peer_forget">Unohda luotettu varmenne</string>
+    <string name="aa_peer_approve">Hyväksy tarkistettu varmenne</string>
 </resources>

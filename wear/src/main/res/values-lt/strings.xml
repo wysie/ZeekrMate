@@ -41,6 +41,7 @@
     <string name="wear_cabin">Salone %1$s</string>
     <string name="wear_on">Įjungta</string>
     <string name="wear_off">Išjungta</string>
+    <string name="wear_climate_unknown">Nežinoma</string>
     <string name="wear_start">Paleisti</string>
     <string name="wear_stop">Stabdyti</string>
     <string name="wear_cooler_cd">Vėsiau</string>
@@ -67,4 +68,5 @@
     <string name="wear_err_no_phone">nėra telefono</string>
     <string name="wear_err_no_response">nėra atsakymo</string>
     <string name="wear_err_failed">nepavyko</string>
+    <string name="wear_update_phone_charging">Atnaujinkite „ZeekrMate“ telefone, kad galėtumėte patikrinti įkrovimo lizdą ir laidą.</string>
 </resources>

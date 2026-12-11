@@ -544,7 +544,11 @@ public class MainTaskService extends Service implements ServiceThreadPair {
     private int counter=0;
     private float temp=20f;
     @Override
-    public void onTcpConnected(Socket socket) {
+    public void onTcpConnected(Socket socket, BluetoothDevice peer) {
+        if (!peer.equals(targetDevice)) {
+            try { socket.close(); } catch (java.io.IOException ignored) {}
+            return;
+        }
         // New car session: forget the previous car's cluster/sensor ids before anything
         // (cluster supervisor, translator) can act on them. Re-learned from this car's SDR.
         io.aawireless.wirelessaamanipulator.hud.ClusterInfo.reset();
@@ -563,7 +567,7 @@ public class MainTaskService extends Service implements ServiceThreadPair {
             startCarSide();                           // fresh CarSimulator (reconnects gearhead 5277 / binds 6288)
         }
 
-        PhoneSimulator phoneSim = new PhoneSimulator(MainTaskService.this, socket, t);
+        PhoneSimulator phoneSim = new PhoneSimulator(MainTaskService.this, socket, t, peer);
         phone = phoneSim;
         phoneSim.start(); // AASimulator no longer self-starts; start AFTER inoutstream is set
         startHud();

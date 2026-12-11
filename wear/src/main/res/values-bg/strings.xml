@@ -41,6 +41,7 @@
     <string name="wear_cabin">Купе %1$s</string>
     <string name="wear_on">Вкл.</string>
     <string name="wear_off">Изкл.</string>
+    <string name="wear_climate_unknown">Неизвестно</string>
     <string name="wear_start">Пусни</string>
     <string name="wear_stop">Спри</string>
     <string name="wear_cooler_cd">По-хладно</string>
@@ -67,4 +68,5 @@
     <string name="wear_err_no_phone">няма телефон</string>
     <string name="wear_err_no_response">няма отговор</string>
     <string name="wear_err_failed">неуспешно</string>
+    <string name="wear_update_phone_charging">Актуализирайте ZeekrMate на телефона си, за да проверите порта за зареждане и кабела.</string>
 </resources>

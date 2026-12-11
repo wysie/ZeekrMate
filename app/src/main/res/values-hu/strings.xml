@@ -916,4 +916,12 @@
     <string name="settings_clip_config">ZeekrMate konfiguráció</string>
     <string name="nav_scroll_left_cd">Lapok görgetése balra</string>
     <string name="nav_scroll_right_cd">Lapok görgetése jobbra</string>
+    <string name="charge_state_changed">Ellenőrizd a töltőcsatlakozót és a kábelt. Az autó nem tudta megerősíteni, hogy a művelet elérhető.</string>
+    <string name="aa_peer_projection">Kivetítési tanúsítvány · %1$s</string>
+    <string name="aa_peer_setup">Vezeték nélküli beállítási tanúsítvány · %1$s</string>
+    <string name="aa_peer_review">Hasonlítsd össze az SHA-256 ujjlenyomatot a párosított fejegységhez tartozó megbízható másolattal. Ha egyeznek, fogadd el a tanúsítványt, és csatlakozz újra.</string>
+    <string name="aa_peer_saved">Megbízható SHA-256 ujjlenyomat</string>
+    <string name="aa_peer_changed">A kapcsolat letiltva. A fejegység eltérő ujjlenyomatot küldött. Ellenőrizd, mielőtt törlöd a korábbi tanúsítványt, és újracsatlakozol.</string>
+    <string name="aa_peer_forget">Megbízható tanúsítvány elfelejtése</string>
+    <string name="aa_peer_approve">Ellenőrzött tanúsítvány elfogadása</string>
 </resources>

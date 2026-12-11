@@ -47,9 +47,10 @@ class SentryAutoArmer(
      * unless the phone is inside an exclusion zone. [trigger] is only for logging (e.g. "walk-away",
      * "manual lock"). Safe to call fire-and-forget.
      */
-    suspend fun armIfLockedOutsideZones(trigger: String) {
+    suspend fun armIfLockedOutsideZones(trigger: String, expectedVin: String? = null) {
         val cfg = store.current()
         if (!cfg.autoSentryOnLock) return
+        if (expectedVin != null && cfg.vin != expectedVin) return
         if (cfg.vin.isBlank()) { Logx.d("sentry", "auto-arm ($trigger): no VIN - skip"); return }
 
         val loc = currentLocation()

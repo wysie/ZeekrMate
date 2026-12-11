@@ -184,6 +184,12 @@ session. Screen-off approach is handled by a **hardware-offloaded presence scan*
 (zero-CPU wake, filtered on the car's advertised service UUID + manufacturer data),
 so the phone can wake and connect as you walk up without draining the battery.
 
+## Android Auto head-unit certificates
+
+On the first projection attempt, open **Settings → Android Auto** in ZeekrMate. Match the displayed SHA-256 fingerprint to a trusted copy for your paired head unit, tap **Trust verified certificate**, then reconnect. Units that also use TLS for wireless setup have a separate certificate entry for that channel.
+
+ZeekrMate checks the Bluetooth bond and the approved certificate on each new connection. A changed certificate blocks reconnection. After independently verifying a replacement, forget the old certificate, reconnect to review the new one, and approve it.
+
 ## Project structure
 
 ```

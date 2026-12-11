@@ -41,6 +41,7 @@
     <string name="wear_cabin">Kabina %1$s</string>
     <string name="wear_on">Zap.</string>
     <string name="wear_off">Vyp.</string>
+    <string name="wear_climate_unknown">Neznámá</string>
     <string name="wear_start">Spustit</string>
     <string name="wear_stop">Zastavit</string>
     <string name="wear_cooler_cd">Chladněji</string>
@@ -67,4 +68,5 @@
     <string name="wear_err_no_phone">bez telefonu</string>
     <string name="wear_err_no_response">bez odpovědi</string>
     <string name="wear_err_failed">selhalo</string>
+    <string name="wear_update_phone_charging">Chcete-li zkontrolovat nabíjecí port a kabel, aktualizujte ZeekrMate v telefonu.</string>
 </resources>

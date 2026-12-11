@@ -3,6 +3,24 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.21
+
+### Home exclusion zones
+
+When ZeekrMate knows your car is parked at Home or in another proximity exclusion zone, it disconnects the background Bluetooth key and stops advertising it. Walking past the car should leave the locks alone. Manual Lock and Unlock remain available. The app remembers the parked location across restarts. Outside a zone, or when the location is unknown, your configured proximity rules apply.
+
+### Vehicle controls
+
+- Closing the charge port requires a confirmed disconnected cable. If the reading is missing, the phone, widget and watch offer a refresh.
+- Remote parking waits for the vehicle to confirm a start, continuation or pause. Movement controls expire if feedback stops, and Stop remains available.
+- Incomplete trip data is reported during CSV export. Schedule and charge-limit reads check the vehicle service result before displaying it.
+- The widget restores its address when location sharing resumes. Climate controls preserve unknown A/C power readings.
+
+### Wear OS and Android Auto
+
+- The watch checks the selected vehicle and refreshes stale charging data before acting. Older phone versions get an update hint when charging status is ambiguous.
+- Android Auto Enhancement now asks you to approve the paired head unit’s certificate in Settings. Compare its fingerprint with a trusted copy before approving. A changed certificate requires fresh approval.
+
 ## ZeekrMate 0.4.20 · 2026-12-10
 
 ### Climate, charging and schedules

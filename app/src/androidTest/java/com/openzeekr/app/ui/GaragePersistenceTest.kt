@@ -49,6 +49,15 @@ class GaragePersistenceTest {
         } finally { pool.shutdownNow() }
     }
 
+    @Test fun switchingToAnUnnamedCarDoesNotCopyPreviousNickname() {
+        val store = reopen()
+        store.update { it.copy(vin = "A", carNickname = "Hulk", vehicles = listOf(VehicleRef("A", "Hulk"), VehicleRef("B"))) }
+        store.setActiveVehicle("B")
+        assertEquals("", reopen().current().carNickname)
+        store.setActiveVehicle("A")
+        assertEquals("Hulk", reopen().current().carNickname)
+    }
+
     @Test fun finalRevokedShareStaysClearedAfterReload() {
         val store = reopen()
         store.update { it.copy(accessToken = "fixture", userId = "test-user", accountUuid = "test-account",

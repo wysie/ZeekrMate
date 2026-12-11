@@ -697,6 +697,7 @@ class RealDkSession(
         }
         // (0x0121 VSTATUS_SYNC and the calib CON responses are ACKed above, before the pending return.)
         // unsolicited (status / RPA challenge / result): hand the tail (after nSeq||ts) to the app
+        if (body.size < 6 && (cmdId == DkProtocol.CMD_V2A_RPA_STATUS || cmdId == DkProtocol.CMD_V2A_RPA_SYNC)) return
         val tail = if (body.size >= 6) body.copyOfRange(6, body.size) else body
         appHandler?.invoke(cmdId, tail)
     }

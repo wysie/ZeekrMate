@@ -917,4 +917,12 @@
     <string name="settings_clip_config">Cumraíocht ZeekrMate</string>
     <string name="nav_scroll_left_cd">Scrollaigh na cluaisíní ar chlé</string>
     <string name="nav_scroll_right_cd">Scrollaigh na cluaisíní ar dheis</string>
+    <string name="charge_state_changed">Seiceáil an port luchtaithe agus an cábla. Níor dheimhnigh an carr go bhfuil an gníomh seo ar fáil.</string>
+    <string name="aa_peer_projection">Teastas teilgin · %1$s</string>
+    <string name="aa_peer_setup">Teastas socraithe gan sreang · %1$s</string>
+    <string name="aa_peer_review">Cuir an méarlorg SHA-256 seo i gcomparáid le cóip iontaofa don aonad péireáilte. Más ionann iad, ceadaigh an teastas agus ceangail arís.</string>
+    <string name="aa_peer_saved">Méarlorg iontaofa SHA-256</string>
+    <string name="aa_peer_changed">Cuireadh bac ar an nasc. Thaispeáin an t-aonad méarlorg eile. Fíoraigh é sula mbaineann tú an seanteastas agus sula nascann tú arís.</string>
+    <string name="aa_peer_forget">Déan dearmad ar an teastas iontaofa</string>
+    <string name="aa_peer_approve">Cuir muinín sa teastas fíoraithe</string>
 </resources>

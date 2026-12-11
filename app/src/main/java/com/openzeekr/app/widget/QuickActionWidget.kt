@@ -437,7 +437,11 @@ class WidgetRefreshCallback : ActionCallback {
             }
         } else {
             val result = WidgetVehicle.refresh(context, deps, selection)
-            if (result == WidgetRefreshResult.UPDATED) "" else context.getString(R.string.widget_refresh_failed)
+            when (result) {
+                WidgetRefreshResult.UPDATED -> ""
+                WidgetRefreshResult.LOCATION_PENDING -> context.getString(R.string.widget_retrying_location)
+                else -> context.getString(R.string.widget_refresh_failed)
+            }
         }
         if (WidgetSelection.from(deps.config.current()) != selection) return
         updateFeedback(context, glanceId, selection, message, lifetimeMs = ERROR_FEEDBACK_MAX_AGE_MS)

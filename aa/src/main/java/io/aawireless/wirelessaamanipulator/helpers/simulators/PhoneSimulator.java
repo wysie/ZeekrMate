@@ -4,11 +4,8 @@ package io.aawireless.wirelessaamanipulator.helpers.simulators;
 import static io.aawireless.wirelessaamanipulator.helpers.messageprocessors.EnergyModelTranslator.sensorChannel;
 
 import android.content.Context;
-import android.os.ParcelFileDescriptor;
 import android.util.Log;
 
-import java.net.InetSocketAddress;
-import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -20,6 +17,8 @@ import io.aawireless.wirelessaamanipulator.helpers.AAStarter;
 import io.aawireless.wirelessaamanipulator.helpers.Util;
 import io.aawireless.wirelessaamanipulator.helpers.messageprocessors.EnergyModelTranslator;
 import io.aawireless.wirelessaamanipulator.helpers.ssl.CertProvider;
+import io.aawireless.wirelessaamanipulator.helpers.ssl.ProjectionPeerStore;
+import io.aawireless.wirelessaamanipulator.helpers.ssl.ProjectionPeerTrust;
 import io.aawireless.wirelessaamanipulator.helpers.ssl.NioSSL;
 import io.aawireless.wirelessaamanipulator.helpers.ssl.sslEngineBuilder;
 import io.aawireless.wirelessaamanipulator.helpers.streams.InOutStream;
@@ -32,56 +31,19 @@ public class PhoneSimulator extends AASimulator{
 
 
     private static final String TAG = "PhoneSimulator";
-    /** Listening socket (6299), held so stopself() can unblock a thread parked in accept(). */
-    private volatile ServerSocket serverSocket;
+    private final android.bluetooth.BluetoothDevice peer;
 
-    public PhoneSimulator(MainTaskService other, Socket socket, EnergyModelTranslator t) {
-        super(other,  "PhoneToCar",t);
-        inoutstream=new InOutStream(socket);
+    public PhoneSimulator(MainTaskService other, Socket socket, EnergyModelTranslator translator, android.bluetooth.BluetoothDevice peer) {
+        super(other, "PhoneToCar", translator);
+        this.peer = peer;
+        inoutstream = new InOutStream(socket);
         inoutstream.setNamedstring(TAG);
-    }
-
-    public PhoneSimulator(MainTaskService other, ParcelFileDescriptor mFileDescriptor, EnergyModelTranslator t) {
-        super(other,  "PhoneToCar",t);
-        inoutstream=new InOutStream(mFileDescriptor);
-        inoutstream.setNamedstring(TAG);
-    }
-
-    public PhoneSimulator(MainTaskService other,  EnergyModelTranslator t) {
-        super(other,  "PhoneToCar",t);
-    }
-
-    @Override
-    public void stopself() {
-        // accept() ignores interrupt(): close the 6299 listening socket so a thread waiting for the
-        // car to connect (Stop pressed before a session starts) unblocks. run()'s finally
-        // double-closes harmlessly.
-        try { if (serverSocket != null) serverSocket.close(); } catch (Exception ignored) {}
-        super.stopself();
     }
 
     @Override
     public void run() {
         super.run();
-        serverSocket = null;
         try {
-
-            if (inoutstream==null)
-            {
-                serverSocket = new ServerSocket();
-                serverSocket.setReuseAddress(true);
-                Log.d(TAG,"PhoneSimulator listening on port 6299");
-                serverSocket.bind(new InetSocketAddress(6299));
-                java.net.Socket socket = serverSocket.accept();
-
-
-
-
-                Log.d(TAG,"phoneSimulator accepted connection, socket is: "+socket);
-                inoutstream=new InOutStream(socket);
-                inoutstream.setNamedstring(TAG);
-
-            }
             //Need to do phone handshake and polling.
 
 
@@ -143,7 +105,8 @@ public class PhoneSimulator extends AASimulator{
             // The car rejects the static bundled keystore; it expects the genuine AA cert.
             // Falls back to res/raw/keystore.pkcs12 only if extraction is impossible.
             java.security.KeyStore aaKeyStore = CertProvider.getKeyStore(other.getContext());
-            SSLEngine engine = sslEngineBuilder.Builder(other.getContext(), aaKeyStore);
+            SSLEngine engine = sslEngineBuilder.engine(aaKeyStore,
+                    ProjectionPeerTrust.headUnit(other.getContext(), peer, ProjectionPeerStore.Channel.PROJECTION), false);
             /*
              * Start TLS (PHONE is client) - matches the C++ "huSslEngine->doHandshake()"
              *
@@ -198,7 +161,6 @@ public class PhoneSimulator extends AASimulator{
             Log.w(TAG, "PhoneSimulator terminating due to: " + e, e);
         } finally {
             ready = false;
-            try { if (serverSocket != null) serverSocket.close(); } catch (Exception ignored) {}
             try { if (inoutstream != null) inoutstream.close(); } catch (Exception ignored) {}
             other.onSimulatorEnded(this);   // car side gone -> ByeBye gearhead's head unit server
             Log.d(TAG, "PhoneSimulator thread exiting");

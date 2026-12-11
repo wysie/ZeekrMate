@@ -1,5 +1,7 @@
 package com.openzeekr.app.wear
 
+import com.openzeekr.app.net.model.ChargeAction
+import com.openzeekr.app.net.model.availableChargeAction
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
@@ -26,15 +28,15 @@ data class WearVehicleSnapshot(
     val locked: Boolean? = null,
     val soc: Int? = null,
     val rangeKm: Int? = null,
-    val charging: Boolean = false,
-    val pluggedIn: Boolean = false,
+    val charging: Boolean? = null,
+    val pluggedIn: Boolean? = null,
     /** Charge-port flap open. */
     val portOpen: Boolean = false,
     /** Older phones omit this flag and can only positively identify an open port. */
     val portStateKnown: Boolean? = null,
     val chargeKw: Double? = null,
     /** A/C / pre-climate currently running (drives the climate toggle). */
-    val acOn: Boolean = false,
+    val acOn: Boolean? = null,
     /** Cabin interior temperature (°C), for the climate card. */
     val insideTempC: Double? = null,
     val updatedAt: Long = 0L,
@@ -49,13 +51,40 @@ data class WearVehicleSnapshot(
     val carName: String? = null,
     val vehicle: WearVehicleId? = null,
     val tempUnit: String = "c",
+    val protocolVersion: Int = 1,
+    val requestId: String? = null,
+    /** Vehicle report time for the lock reading. A phone refresh alone cannot date a lock change. */
+    val lockReportedAt: Long? = null,
+    /** Actual lid reading, even when a legacy watch must hide the lid control. */
+    val reportedPortOpen: Boolean? = null,
 ) {
-    fun encode(): String = JSON.encodeToString(this)
+    val chargeControl: WearControl?
+        get() = when (availableChargeAction(charging, pluggedIn, portOpen.takeIf { portStateKnown == true })) {
+            ChargeAction.STOP -> WearControl.CHARGE_STOP
+            ChargeAction.START -> WearControl.CHARGE_START
+            ChargeAction.OPEN_PORT -> WearControl.CHARGE_PORT_OPEN
+            ChargeAction.CLOSE_PORT -> WearControl.CHARGE_PORT_CLOSE
+            null -> null
+        }
+
+    fun encode(): String = JSON.encodeToString(copy(protocolVersion = CURRENT_VERSION,
+        // Older watches rely on the lid flag alone to decide whether to offer Close.
+        reportedPortOpen = portOpen.takeIf { portStateKnown == true },
+        portStateKnown = portStateKnown == true && pluggedIn != null && charging != null))
 
     companion object {
-        private val JSON = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        const val CURRENT_VERSION = 3
+        private val JSON = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
         fun decode(s: String): WearVehicleSnapshot =
-            runCatching { JSON.decodeFromString<WearVehicleSnapshot>(s) }.getOrDefault(WearVehicleSnapshot())
+            runCatching { JSON.decodeFromString<WearVehicleSnapshot>(s) }.getOrDefault(WearVehicleSnapshot()).let {
+                // Legacy phones encoded both Off and an omitted power flag as false.
+                it.copy(
+                    acOn = it.acOn.takeUnless { value -> it.protocolVersion < 2 && value == false },
+                    portStateKnown = if (it.protocolVersion >= 3 && it.reportedPortOpen != null) true else it.portStateKnown,
+                    charging = it.charging.takeUnless { value -> it.protocolVersion < 3 && value == false },
+                    pluggedIn = it.pluggedIn.takeUnless { value -> it.protocolVersion < 3 && value == false },
+                )
+            }
     }
 }
 
@@ -75,6 +104,20 @@ enum class WearControl {
 @Serializable
 data class WearVehicleId(val account: String, val vin: String)
 
+/** A Bluetooth receipt is authoritative until the same car reports a later lock state. */
+data class WatchLockReading(val vin: String, val locked: Boolean, val at: Long) {
+    fun reconcile(snapshot: WearVehicleSnapshot?): WatchLockReading {
+        if (snapshot?.vehicle?.vin != vin) return this
+        val state = snapshot.locked ?: return this
+        val time = snapshot.lockReportedAt ?: return this
+        return if (time > at) WatchLockReading(vin, state, time) else this
+    }
+}
+
+/** A standalone watch identifies its vehicle from its local key. A connected watch must match the phone selection. */
+fun watchLockTargetVin(standalone: Boolean, selectedVin: String?, keyVin: String?): String? =
+    keyVin?.takeIf { it.isNotBlank() && (standalone || it == selectedVin) }
+
 @Serializable
 data class WearControlRequest(val id: String, val vehicle: WearVehicleId, val control: WearControl, val arg: String? = null) {
     fun targets(account: String, vin: String) =
@@ -84,12 +127,15 @@ data class WearControlRequest(val id: String, val vehicle: WearVehicleId, val co
 @Serializable
 data class WearControlReply(val id: String, val message: String)
 
-class WearControlReplies {
-    private val pending = ConcurrentHashMap<Pair<String, String>, CompletableDeferred<String>>()
+@Serializable
+data class WearSnapshotQuery(val id: String, val refreshClimate: Boolean = false, val refreshCharging: Boolean = false)
 
-    suspend fun await(node: String, id: String, timeoutMs: Long, send: () -> Unit): String? {
+open class WearReplies<T> {
+    private val pending = ConcurrentHashMap<Pair<String, String>, CompletableDeferred<T>>()
+
+    suspend fun await(node: String, id: String, timeoutMs: Long, send: () -> Unit): T? {
         val key = node to id
-        val waiter = CompletableDeferred<String>()
+        val waiter = CompletableDeferred<T>()
         check(pending.putIfAbsent(key, waiter) == null)
         return try {
             send()
@@ -99,7 +145,9 @@ class WearControlReplies {
         }
     }
 
-    fun receive(node: String, reply: WearControlReply) {
-        pending[node to reply.id]?.complete(reply.message)
-    }
+    fun receive(node: String, id: String, value: T): Boolean = pending[node to id]?.complete(value) == true
+}
+
+class WearControlReplies : WearReplies<String>() {
+    fun receive(node: String, reply: WearControlReply) = receive(node, reply.id, reply.message)
 }

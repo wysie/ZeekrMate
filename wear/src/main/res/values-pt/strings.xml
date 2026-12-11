@@ -41,6 +41,7 @@
     <string name="wear_cabin">Habitáculo %1$s</string>
     <string name="wear_on">Ligado</string>
     <string name="wear_off">Desligado</string>
+    <string name="wear_climate_unknown">Desconhecida</string>
     <string name="wear_start">Iniciar</string>
     <string name="wear_stop">Parar</string>
     <string name="wear_cooler_cd">Mais frio</string>
@@ -67,4 +68,5 @@
     <string name="wear_err_no_phone">sem telemóvel</string>
     <string name="wear_err_no_response">sem resposta</string>
     <string name="wear_err_failed">falhou</string>
+    <string name="wear_update_phone_charging">Atualize o ZeekrMate no telemóvel para verificar a porta de carregamento e o cabo.</string>
 </resources>

@@ -41,6 +41,7 @@
     <string name="wear_cabin">Kupé %1$s</string>
     <string name="wear_on">På</string>
     <string name="wear_off">Av</string>
+    <string name="wear_climate_unknown">Okänd</string>
     <string name="wear_start">Starta</string>
     <string name="wear_stop">Stoppa</string>
     <string name="wear_cooler_cd">Kallare</string>
@@ -67,4 +68,5 @@
     <string name="wear_err_no_phone">ingen telefon</string>
     <string name="wear_err_no_response">inget svar</string>
     <string name="wear_err_failed">misslyckades</string>
+    <string name="wear_update_phone_charging">Uppdatera ZeekrMate på telefonen för att kontrollera ladduttaget och kabeln.</string>
 </resources>

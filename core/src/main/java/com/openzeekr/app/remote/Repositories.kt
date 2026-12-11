@@ -76,8 +76,13 @@ fun sentryMessage(t: Throwable): String =
     else t.message ?: t.javaClass.simpleName
 
 private inline fun <T> sentryGuarded(block: () -> T): CallResult<T> =
-    runCatching { CallResult.Ok(block()) }
-        .getOrElse { CallResult.Err(sentryMessage(it)) }
+    try {
+        CallResult.Ok(block())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        CallResult.Err(sentryMessage(failure), transient = failure.isTransientNetworkFailure())
+    }
 
 class AuthRepository(private val store: ConfigStore, private val client: ApiClient) {
 
@@ -162,7 +167,15 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
                 val cfg = store.current()
                 require(cfg.vin.isNotBlank()) { "Select a vehicle and try again." }
                 require(vehicle == null || vehicle.vin == cfg.vin) { "Selected vehicle changed" }
-                val target = if (cmd.securityControl != null) VehicleRequest(cfg.vin) else vehicle
+                val target = if (cmd.securityControl != null || cmd == Command.SET_CHARGE_CURRENT) VehicleRequest(cfg.vin) else vehicle
+                if (cmd == Command.SET_CHARGE_CURRENT) {
+                    val amps = cmd.toRequest(extraParams = extraParams).setting.serviceParameters
+                        .singleOrNull { it.key == "rcs.ac.current" }?.value?.toIntOrNull()
+                    val bounds = (capabilities(cfg.vin) as? CallResult.Ok)?.value?.acCurrentRange
+                    require(cfg.devMode && bounds != null && amps != null && amps in bounds) {
+                        "This charging current is unavailable for the selected car."
+                    }
+                }
                 cmd.securityControl?.let { feature ->
                     require(!feature.ownerOnly || cfg.isOwner) { "Only the vehicle owner can use this control." }
                     val equipment = (capabilities(cfg.vin) as? CallResult.Ok)?.value
@@ -185,7 +198,12 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
                     // Charging (limit / start / stop) is its OWN service — ms-charge-manage, NOT
                     // ms-remote-control. Same body shape; different path. Routing RCS through
                     // ms-remote-control was the "charge setting returns error". (Captured 2026-09-16.)
-                    val resp = client.api.sendChargeControl(cmd.toRequest(extraParams = extraParams), vehicle)
+                    if (cmd == Command.SET_CHARGE_CURRENT) {
+                        val current = store.current()
+                        require(current.devMode && current.vin == cfg.vin && current.userId == cfg.userId &&
+                            current.accountUuid == cfg.accountUuid) { "Vehicle or account changed. Try again." }
+                    }
+                    val resp = client.api.sendChargeControl(cmd.toRequest(extraParams = extraParams), target)
                     resp.commandAcknowledgement(cmd.serviceId)
                 } else if (cmd.usesSystemB) {
                     // Flat body, PUT /remote-control/vehicle/telematics/{vin}, ecarx success sentinel.
@@ -219,8 +237,9 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
      *  heartbeated (online), so this read is fresh. */
     private suspend fun isCarLocked(vehicle: VehicleRequest?): Boolean? =
         runCatching {
-            client.api.vehicleStatus(vehicle = vehicle).data
-                ?.let { VehicleStatus.parse(it) }
+            client.api.vehicleStatus(vehicle = vehicle).also {
+                it.requireVehicleAcceptance("Vehicle status is unavailable.")
+            }.data?.let { VehicleStatus.parse(it) }
                 ?.additionalVehicleStatus?.drivingSafetyStatus?.centralLockingStatus
         }.getOrNull()?.let { when (it) { "1" -> true; "0" -> false; else -> null } }
 
@@ -285,6 +304,7 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
         guarded {
             require(vin.isNotBlank() && store.current().vin == vin) { "Selected vehicle changed" }
             val response = client.api.chargeLimit(VehicleRequest(vin))
+            response.requireVehicleAcceptance("Charge limit unavailable")
             parseChargeLimitTenths(response.data) ?: error(response.message ?: "Charge limit unavailable")
         }
     }
@@ -377,9 +397,10 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
             if (store.reconcileGarage(refs, account))
                 com.openzeekr.app.util.Logx.d("veh", "active car gone (share ended) -> repointed to …${store.current().vin.takeLast(4)}")
             val activeVin = store.current().vin
-            val info = all.firstOrNull { it.vin == activeVin } ?: all.firstOrNull()
+            if (vin.isNotBlank() && vin != activeVin) return@guarded null
+            val info = all.firstOrNull { it.vin == activeVin } ?: return@guarded null
             com.openzeekr.app.util.Logx.d("veh",
-                "vehicleInfo active vin=…${activeVin.takeLast(4)} -> model=${info?.model} color=${info?.colorName} " +
+                "vehicleInfo active vin=…${activeVin.takeLast(4)} -> model=${info.model} color=${info.colorName} " +
                 "(of ${all.size} car(s): ${all.joinToString { "${it.model}/…${it.vin?.takeLast(4)}" }})")
             // The TSP vehicle-list is unreliable for BOTH identity fields: colorName is often null / a
             // material name that doesn't match a palette paint, and it carries no human model name (only an
@@ -387,18 +408,22 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
             // the car. The AUTHORITATIVE source for both is the azure config endpoint: data.exDecoration.
             // featureName ("Mystic Lilac"/"Tech Grey") and data.seriesName ("Zeekr 7GT EU"/"Zeekr 001 ...").
             // Prefer config values and keep the vehicle-list paint names and codes as additional candidates.
-            val colored = if (info != null && activeVin.isNotBlank()) {
-                val cfg = vehicleConfigInfo(activeVin)
-                val paints = (cfg?.paintValues.orEmpty() + listOfNotNull(info.colorName) + info.alternatePaintValues).distinct()
-                info.copy(
-                    colorName = paints.firstOrNull(),
-                    alternatePaintValues = paints.drop(1),
-                    model = cfg?.seriesName?.ifBlank { null } ?: info.model,
-                    rightHandDrive = cfg?.rightHandDrive,
-                    grilleFinish = cfg?.grilleFinish ?: info.grilleFinish,
-                )
-            } else info
-            colored?.also { if (it.isOwner != store.current().isOwner) store.update { c -> c.copy(isOwner = it.isOwner) } }
+            val cfg = vehicleConfigInfo(activeVin)
+            val paints = (cfg?.paintValues.orEmpty() + listOfNotNull(info.colorName) + info.alternatePaintValues).distinct()
+            val colored = info.copy(
+                colorName = paints.firstOrNull(),
+                alternatePaintValues = paints.drop(1),
+                model = cfg?.seriesName?.ifBlank { null } ?: info.model,
+                rightHandDrive = cfg?.rightHandDrive,
+                grilleFinish = cfg?.grilleFinish ?: info.grilleFinish,
+            )
+            // Garage reconciliation already persisted the selected vehicle's role. A detail
+            // request can finish after a switch or sign-out and must never change it.
+            val selected = store.current()
+            colored.takeIf {
+                selected.accessToken.isNotBlank() && selected.userId == account.userId &&
+                    selected.accountUuid == account.accountUuid && selected.baseUrl == account.baseUrl && selected.vin == activeVin
+            }
         }
     }
 
@@ -1039,7 +1064,11 @@ class JourneyRepository(private val store: ConfigStore, private val client: ApiC
     /** The GPS track for a single trip (optional detail). */
     suspend fun trackpoints(reportTime: Long, tripId: Int): CallResult<List<com.openzeekr.app.net.model.JourneyTrackpoint>> =
         withContext(Dispatchers.IO) {
-            guarded { com.openzeekr.app.net.model.Journey.parseTrackpoints(client.api.journeyTrackpoints(reportTime, tripId).data) }
+            guarded {
+                val response = client.api.journeyTrackpoints(reportTime, tripId)
+                response.requireVehicleAcceptance("Trip coordinates are unavailable.")
+                com.openzeekr.app.net.model.Journey.parseTrackpoints(requireNotNull(response.data) { "Trip coordinates are unavailable." })
+            }
         }
 }
 
@@ -1056,13 +1085,15 @@ class SentryRepository(private val store: ConfigStore, private val client: ApiCl
                     "pageNo" to "1",
                     "pageSize" to "999",
                 )
-                client.api.sentryEvents(params).data?.items ?: emptyList()
+                val response = client.api.sentryEvents(params)
+                response.requireVehicleAcceptance("Sentry events are unavailable.")
+                requireNotNull(response.data?.items) { "The service omitted the Sentry event list." }
             }
         }
 
     /** Ask the car to upload specific event clips to the cloud first. */
     suspend fun requestUpload(ids: List<Long>): CallResult<Unit> = withContext(Dispatchers.IO) {
-        sentryGuarded { client.api.sentryRequestUpload(SentryUploadReq(ids)); Unit }
+        sentryGuarded { client.api.sentryRequestUpload(SentryUploadReq(ids)).requireVehicleAcceptance() }
     }
 
     /**
@@ -1075,7 +1106,7 @@ class SentryRepository(private val store: ConfigStore, private val client: ApiCl
             try {
                 var url = videoUrlFor(id, startMs, endMs)
                 if (url == null) {
-                    client.api.sentryRequestUpload(SentryUploadReq(listOf(id)))
+                    client.api.sentryRequestUpload(SentryUploadReq(listOf(id))).requireVehicleAcceptance()
                     var tries = 0
                     while (url == null && tries < 40) {   // ~2 min at 3s
                         kotlinx.coroutines.delay(3000); tries++
@@ -1083,23 +1114,29 @@ class SentryRepository(private val store: ConfigStore, private val client: ApiCl
                     }
                 }
                 url?.let { CallResult.Ok(it) } ?: CallResult.Err("clip not ready after upload (timed out)")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 CallResult.Err(sentryMessage(e))
             }
         }
 
     private suspend fun videoUrlFor(id: Long, startMs: Long, endMs: Long): String? =
-        (events(startMs, endMs) as? CallResult.Ok)?.value
-            ?.firstOrNull { it.id == id }?.alarmVideoUrl
+        when (val result = events(startMs, endMs)) {
+            is CallResult.Err -> error(result.message)
+            is CallResult.Ok -> result.value.firstOrNull { it.id == id }?.alarmVideoUrl
+        }
 
     /** Obtain RTC join params for a live view. Rendering still needs the RTC
      *  provider SDK behind the returned appId (not yet identified). */
     suspend fun liveToken(roomId: String): CallResult<String> = withContext(Dispatchers.IO) {
         sentryGuarded {
             val cfg = store.current()
-            val tok = client.api.sentryLiveToken(SentryLiveTokenReq(roomId, cfg.deviceIdentifier)).data
-            client.api.sentryLaunchLive(cfg.vin)
-            tok?.accessToken ?: error("no live token")
+            val response = client.api.sentryLiveToken(SentryLiveTokenReq(roomId, cfg.deviceIdentifier))
+            response.requireVehicleAcceptance("Live view is unavailable.")
+            val token = response.data?.accessToken?.takeIf { it.isNotBlank() } ?: error("Live view is unavailable.")
+            client.api.sentryLaunchLive(cfg.vin).requireVehicleAcceptance("Live view could not start.")
+            token
         }
     }
 }
@@ -1162,13 +1199,16 @@ class ScheduleRepository(private val store: ConfigStore, private val client: Api
         guarded {
             requireSelectedVehicle(vin)
             runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
-            val response = client.api.getChargingPlan(VehicleRequest(vin))
-            requireSelectedVehicle(vin)
-            response.requireVehicleAcceptance("Charge schedule read failed")
-            // Cars with no saved window can return an empty plan object. An absent payload
-            // provides no basis for overwriting the stored window or conditioning flags.
-            requireNotNull(response.data) { "The car hasn’t reported its charging schedule." }
+            readChargePlan(VehicleRequest(vin))
         }
+    }
+
+    private suspend fun readChargePlan(vehicle: VehicleRequest): ChargingPlanV1 {
+        requireSelectedVehicle(vehicle.vin)
+        val response = client.api.getChargingPlan(vehicle)
+        requireSelectedVehicle(vehicle.vin)
+        response.requireVehicleAcceptance("Charge schedule read failed")
+        return requireNotNull(response.data) { "The car hasn’t reported its charging schedule." }
     }
 
     /** Submit a window once, then wait briefly for the exact setting to appear in the read-back. */
@@ -1191,7 +1231,7 @@ class ScheduleRepository(private val store: ConfigStore, private val client: Api
                 error(response.msg ?: response.message ?: "Charge schedule write failed (code=${response.code})")
             }
             val confirmed = withTimeoutOrNull(CHARGE_CONFIRMATION_TIMEOUT_MS) {
-                awaitChargePlan(request) { client.api.getChargingPlan(vehicle).data }
+                awaitChargePlan(request) { readChargePlan(vehicle) }
             }
             requireSelectedVehicle(vin)
             ChargePlanConfirmation(request, confirmed)
@@ -1219,26 +1259,26 @@ class ScheduleRepository(private val store: ConfigStore, private val client: Api
         departuresMutex.withLock { !pendingDepartureSlots[vin].isNullOrEmpty() }
 
     /** List the current departure schedules (may be empty). */
-    suspend fun departures(vin: String, refreshSession: Boolean = true, requireList: Boolean = false): CallResult<List<BookingTravelSetting>> =
+    suspend fun departures(vin: String, refreshSession: Boolean = true): CallResult<List<BookingTravelSetting>> =
         withContext(Dispatchers.IO) {
             guarded {
                 require(vin.isNotBlank() && vin == store.current().vin) { "Selected vehicle changed" }
                 departuresMutex.withLock {
                     requireSelectedVehicle(vin)
                     if (refreshSession) runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
-                    readDepartures(VehicleRequest(vin), requireList)
+                    readDepartures(VehicleRequest(vin))
                 }
             }
         }
 
-    private suspend fun readDepartures(vehicle: VehicleRequest, requireList: Boolean = false): List<BookingTravelSetting> {
+    private suspend fun readDepartures(vehicle: VehicleRequest): List<BookingTravelSetting> {
         val response = client.api.getTravelPlans(vehicle)
         response.requireVehicleAcceptance("Departure schedule list unavailable")
         require(response.success == true || response.code == "000000" || (response.code == null && response.data != null)) {
             response.msg ?: response.message ?: "Departure schedule list unavailable"
         }
-        if (requireList) requireNotNull(response.data) { "Departure schedule list unavailable" }
-        val visible = response.data.orEmpty().filter { it.displaySts == 1 }
+        val list = requireNotNull(response.data) { "Departure schedule list unavailable" }
+        val visible = list.filter { it.displaySts == 1 }
         pendingDepartureSlots[vehicle.vin]?.removeAll(visible.map { it.btId }.toSet())
         return visible
     }
@@ -1269,7 +1309,7 @@ class ScheduleRepository(private val store: ConfigStore, private val client: Api
                     val vehicle = VehicleRequest(vin)
                     val pending = pendingDepartureSlots.getOrPut(vin) { mutableSetOf() }
                     val target = if (command == CMD_CREATE) {
-                        val slot = nextDepartureSlot(readDepartures(vehicle, requireList = true), pending)
+                        val slot = nextDepartureSlot(readDepartures(vehicle), pending)
                             ?: error("All five departure schedule slots are in use or pending")
                         // A queued create may be absent from read-back. Reserve its slot before the POST
                         // so a lost response cannot cause the next create to reuse it in this session.
@@ -1299,7 +1339,7 @@ class ScheduleRepository(private val store: ConfigStore, private val client: Api
                     for (gap in listOf(500L, 1_000L, 2_000L, 3_000L, 4_000L)) {
                         delay(gap)
                         requireSelectedVehicle(vin)
-                        val read = departures(vin, refreshSession = false, requireList = true)
+                        val read = departures(vin, refreshSession = false)
                         if (read !is CallResult.Ok) continue
                         val slot = read.value.firstOrNull { it.btId == expected.btId }
                         if (if (command == CMD_DELETE) slot == null else slot?.matchesDeparture(expected) == true) return@withTimeoutOrNull true

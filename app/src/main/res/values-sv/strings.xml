@@ -917,4 +917,12 @@
     <string name="settings_clip_config">ZeekrMate-konfiguration</string>
     <string name="nav_scroll_left_cd">Rulla flikar åt vänster</string>
     <string name="nav_scroll_right_cd">Rulla flikar åt höger</string>
+    <string name="charge_state_changed">Kontrollera ladduttaget och kabeln. Bilen kunde inte bekräfta att åtgärden är tillgänglig.</string>
+    <string name="aa_peer_projection">Projektionscertifikat · %1$s</string>
+    <string name="aa_peer_setup">Certifikat för trådlös konfiguration · %1$s</string>
+    <string name="aa_peer_review">Jämför SHA-256-fingeravtrycket med en betrodd kopia för den parkopplade huvudenheten. Om de stämmer överens kan du godkänna certifikatet och ansluta igen.</string>
+    <string name="aa_peer_saved">Betrott SHA-256-fingeravtryck</string>
+    <string name="aa_peer_changed">Anslutningen blockerades. Huvudenheten visade ett annat fingeravtryck. Kontrollera det innan du tar bort det tidigare certifikatet och ansluter igen.</string>
+    <string name="aa_peer_forget">Glöm betrott certifikat</string>
+    <string name="aa_peer_approve">Lita på verifierat certifikat</string>
 </resources>

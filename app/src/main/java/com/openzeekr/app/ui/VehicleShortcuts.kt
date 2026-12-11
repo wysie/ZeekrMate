@@ -82,11 +82,12 @@ internal fun vehicleControls(ctx: Context, selection: WidgetSelection, report: W
             opensSheet = ac == null, tone = if (ac == true) ControlTone.ACTIVE else ControlTone.IDLE))
         val portSupport = WidgetVehicle.portControl(ctx, selection)
         if (portSupport == true || (portSupport == null && port != null)) {
+            val closeAllowed = report?.canClosePort == true
             add(QuickControl(VehicleShortcut.PORT, if (port == true) R.drawable.ic_widget_charge else R.drawable.ic_widget_charge_closed,
                 text(when (port) { true -> R.string.widget_charge_open; false -> R.string.widget_port_closed; null -> R.string.vehicle_status_unknown }),
-                text(when (port) { true -> R.string.widget_close_charge_port; false -> R.string.widget_open_charge_port; null -> R.string.vehicle_charge_port }),
-                port, command = when (port) { true -> Command.CHARGE_LID_CLOSE; false -> Command.CHARGE_LID_OPEN; null -> null },
-                opensSheet = port == null, tone = if (port == true) ControlTone.WARNING else ControlTone.IDLE))
+                text(when (port) { true -> if (closeAllowed) R.string.widget_close_charge_port else R.string.vehicle_charge_port; false -> R.string.widget_open_charge_port; null -> R.string.vehicle_charge_port }),
+                port, command = when (port) { true -> Command.CHARGE_LID_CLOSE.takeIf { closeAllowed }; false -> Command.CHARGE_LID_OPEN; null -> null },
+                opensSheet = port == null || (port && !closeAllowed), tone = if (port == true) ControlTone.WARNING else ControlTone.IDLE))
         }
         add(QuickControl(VehicleShortcut.TRUNK, if (trunk == TrunkStatus.OPEN) R.drawable.ic_widget_trunk_open else R.drawable.ic_widget_trunk,
             text(R.string.vehicle_trunk) + " · " + text(trunk.label),

@@ -53,6 +53,7 @@ object WearKeyProtocol {
 
     /** Watch → phone: "send me the current vehicle snapshot (SOC / charging / lock / reachability)." */
     const val PATH_SNAPSHOT_QUERY = "/openzeekr/snapshot-query"
+    const val REFRESH_CLIMATE = "refresh-climate"
 
     /** Phone → watch: a [WearVehicleSnapshot] as JSON. */
     const val PATH_SNAPSHOT = "/openzeekr/snapshot"

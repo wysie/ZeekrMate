@@ -916,4 +916,12 @@
     <string name="settings_clip_config">ZeekrMate konfigūracija</string>
     <string name="nav_scroll_left_cd">Slinkti skirtukus kairėn</string>
     <string name="nav_scroll_right_cd">Slinkti skirtukus dešinėn</string>
+    <string name="charge_state_changed">Patikrinkite įkrovimo lizdą ir laidą. Automobilis nepatvirtino, kad šį veiksmą galima atlikti.</string>
+    <string name="aa_peer_projection">Projekcijos sertifikatas · %1$s</string>
+    <string name="aa_peer_setup">Belaidės sąrankos sertifikatas · %1$s</string>
+    <string name="aa_peer_review">Palyginkite šį SHA-256 kontrolinį kodą su patikima susieto įrenginio kopija. Jei jis sutampa, patvirtinkite sertifikatą ir prisijunkite iš naujo.</string>
+    <string name="aa_peer_saved">Patikimas SHA-256 kontrolinis kodas</string>
+    <string name="aa_peer_changed">Ryšys užblokuotas. Įrenginys pateikė kitokį kontrolinį kodą. Patikrinkite jį prieš pašalindami ankstesnį sertifikatą ir vėl prisijungdami.</string>
+    <string name="aa_peer_forget">Pašalinti patikimą sertifikatą</string>
+    <string name="aa_peer_approve">Pasitikėti patikrintu sertifikatu</string>
 </resources>

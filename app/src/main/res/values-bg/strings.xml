@@ -916,4 +916,12 @@
     <string name="settings_clip_config">Конфигурация на ZeekrMate</string>
     <string name="nav_scroll_left_cd">Превъртане на разделите наляво</string>
     <string name="nav_scroll_right_cd">Превъртане на разделите надясно</string>
+    <string name="charge_state_changed">Проверете порта за зареждане и кабела. Автомобилът не потвърди, че действието е достъпно.</string>
+    <string name="aa_peer_projection">Сертификат за прожектиране · %1$s</string>
+    <string name="aa_peer_setup">Сертификат за безжична настройка · %1$s</string>
+    <string name="aa_peer_review">Сравнете SHA-256 отпечатъка с доверено копие за сдвоеното устройство. Ако съвпада, одобрете сертификата и се свържете отново.</string>
+    <string name="aa_peer_saved">Доверен SHA-256 отпечатък</string>
+    <string name="aa_peer_changed">Връзката е блокирана. Устройството представи друг отпечатък. Проверете го, преди да забравите стария сертификат и да се свържете отново.</string>
+    <string name="aa_peer_forget">Забравяне на доверения сертификат</string>
+    <string name="aa_peer_approve">Одобряване на проверения сертификат</string>
 </resources>
