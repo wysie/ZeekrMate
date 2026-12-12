@@ -49,7 +49,7 @@ public class PhoneSimulator extends AASimulator{
 
 
             byte[] data = inoutstream.readraw();
-            Log.w(TAG, "Read car hello: " + Util.bytesToHex(data));
+            Log.w(TAG, "Car hello received (" + data.length + " bytes)");
 
 
 
@@ -96,7 +96,7 @@ public class PhoneSimulator extends AASimulator{
             vr.putShort(statusSuccess);
 
             byte[] versionResponse = vr.array();
-            Log.w(TAG, "Send phone hello (VersionResponse): " + Util.bytesToHex(versionResponse));
+            Log.w(TAG, "Sending phone hello (" + versionResponse.length + " bytes)");
             inoutstream.write(versionResponse);
 
 
@@ -135,7 +135,7 @@ public class PhoneSimulator extends AASimulator{
             }
             other.handshakeready();
             Log.d(TAG,"Phone connected to CAR, starting reading data from car");
-            while (MainTaskService.running  && !isInterrupted()) {
+            while (other.isProjectionRunning()  && !isInterrupted()) {
                 AAMessage message = new AAMessage(inoutstream.readraw(), ssl);
                 sessionLive = true;   // the car is talking encrypted -> a ByeBye will be understood
                 if (consumeOwnByeByeResponse(message)) continue;   // answer to OUR ByeBye: don't relay

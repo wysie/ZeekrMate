@@ -2,8 +2,6 @@ package com.openzeekr.app.ble
 
 import android.content.Context
 import android.util.Base64
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequestBuilder
@@ -125,7 +123,8 @@ class DkIdentity private constructor(private val prefs: android.content.SharedPr
     /** Wipe provisioned material (keep the keypair+deviceId) to re-provision. */
     fun clearProvisioned() {
         prefs.edit().remove(K_CERT).remove(K_DKID).remove(K_BOOKID)
-            .remove(K_DIGKEY).remove(K_CMAC).remove(K_COEF).apply()
+            .remove(K_DIGKEY).remove(K_CMAC).remove(K_COEF)
+            .remove(K_VIN).remove(K_COEFBIG).remove(K_MOBILECODE).apply()
     }
 
     /** Full wipe — removes EVERYTHING, including the keypair + deviceId, so the phone holds NO key
@@ -172,14 +171,11 @@ class DkIdentity private constructor(private val prefs: android.content.SharedPr
             INSTANCE ?: build(context.applicationContext).also { INSTANCE = it }
         }
 
-        private fun build(appCtx: Context): DkIdentity {
-            val masterKey = MasterKey.Builder(appCtx).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
-            val prefs = EncryptedSharedPreferences.create(
-                appCtx, FILE, masterKey,
-                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-            )
-            return DkIdentity(prefs)
-        }
+        private fun build(appCtx: Context): DkIdentity =
+            com.openzeekr.app.config.SecurePreferences.open(appCtx, FILE) { prefs ->
+                // Read every encrypted entry once so key loss is handled inside the recovery boundary.
+                prefs.all
+                DkIdentity(prefs)
+            }
     }
 }

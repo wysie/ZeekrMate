@@ -1,6 +1,5 @@
 package io.aawireless.wirelessaamanipulator.connectors;
 
-import static io.aawireless.wirelessaamanipulator.services.MainTaskService.running;
 
 import android.Manifest;
 import android.bluetooth.BluetoothDevice;
@@ -218,8 +217,6 @@ public class CarHandshakeClient extends Thread {
                             Log.w(TAG, "Reader EOF (car closed RFCOMM)");
                             break;
                         }
-                        // Raw dump: shows whether the car bursts multiple frames in one read
-                        Log.d(TAG, "<< raw " + n + "B: " + toHex(tmp, 0, n));
                         parser.feed(tmp, 0, n);
                     }
                 } catch (IOException e) {
@@ -397,8 +394,7 @@ public class CarHandshakeClient extends Thread {
 
         // Unconditional inbound frame log - NEVER swallow a message silently.
         Log.d(TAG, "<< [" + via + "] frame id=" + messageId
-                + " len=" + (payload != null ? payload.length : 0)
-                + " hex=" + toHex(payload, 0, payload != null ? payload.length : 0));
+                + " len=" + (payload != null ? payload.length : 0));
 
         try {
             switch (messageId) {
@@ -475,8 +471,8 @@ public class CarHandshakeClient extends Thread {
                     lastSsid = ssid;
                     lastKey  = key;
 
-                    callbacks.onWifiCredentials(ssid, key);
-                    Log.d(TAG, "Learned WifiInfoResponse: ssid=" + ssid + " keyLen=" + (key != null ? key.length() : 0));
+                    callbacks.onWifiConfigurationReceived();
+                    Log.d(TAG, "Received projection Wi-Fi configuration");
                     // NOT on this reader thread: the join can take 10 s+ (the car's AP comes up
                     // slowly) and meanwhile nobody would read RFCOMM - unanswered pings / an
                     // unread WifiStartRequest made the Peugeot drop the BT link after ~10 s.
@@ -785,7 +781,6 @@ public class CarHandshakeClient extends Thread {
                         Log.w(TAG, "WPP TCP: car closed the control channel");
                         break;
                     }
-                    Log.d(TAG, "<< [TCP] raw " + n + "B: " + toHex(tmp, 0, n));
                     parser.feed(tmp, 0, n);
                 }
             } catch (IOException e) {
@@ -996,8 +991,7 @@ public class CarHandshakeClient extends Thread {
         bos.write(payload);
 
         byte[] frame = bos.toByteArray();
-        Log.d(TAG, ">> frame id=" + messageId + " len=" + length
-                + " hex=" + toHex(frame, 0, frame.length));
+        Log.d(TAG, ">> frame id=" + messageId + " len=" + length);
 
         out.write(frame);
         out.flush();
@@ -1055,19 +1049,6 @@ public class CarHandshakeClient extends Thread {
             if ((x & 0x80) == 0) return new long[]{v, i};
             shift += 7;
         }
-    }
-
-    /** Hex dump helper for frame-level debugging (capped to keep logcat sane). */
-    private static String toHex(byte[] b, int off, int len) {
-        if (b == null) return "null";
-        int max = Math.min(len, 512); // BT handshake frames are small; 128 cut the Peugeot's 136B id=4
-        StringBuilder sb = new StringBuilder(max * 3 + 8);
-        for (int i = 0; i < max; i++) {
-            sb.append(String.format("%02X", b[off + i]));
-            if (i < max - 1) sb.append(' ');
-        }
-        if (len > max) sb.append(" …(").append(len).append("B total)");
-        return sb.toString();
     }
 
     // ---- Frame parser ----

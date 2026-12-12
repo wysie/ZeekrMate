@@ -38,6 +38,12 @@ private const val TAG = "OZWearKey"
  */
 class PhoneKeySyncService : WearableListenerService() {
     override fun onMessageReceived(event: MessageEvent) {
+        WatchMessages(applicationContext).handle(event)
+    }
+}
+
+private class WatchMessages(private val context: android.content.Context) {
+    fun handle(event: MessageEvent) {
         Log.i(TAG, "phone got message path=${event.path} from ${event.sourceNodeId}")
         when (event.path) {
             WearKeyProtocol.PATH_REQUEST -> sendKey(event.sourceNodeId)
@@ -61,16 +67,16 @@ class PhoneKeySyncService : WearableListenerService() {
         val request = runCatching { Json.decodeFromString<WearControlRequest>(body) }.getOrNull()
         if (request == null) {
             // Older watches cannot identify the displayed vehicle. Their reply format is plain text.
-            val message = getString(R.string.watch_update_for_controls)
+            val message = context.getString(R.string.watch_update_for_controls)
             send(nodeId, WearKeyProtocol.PATH_CONTROL_ACK, "control|err|$message".toByteArray())
             return
         }
         fun reply(message: String) = send(nodeId, WearKeyProtocol.PATH_CONTROL_ACK,
             Json.encodeToString(WearControlReply(request.id, message)).toByteArray())
-        val deps = (application as? DepsHolder)?.deps ?: return reply(getString(R.string.result_no_status))
+        val deps = (context as? DepsHolder)?.deps ?: return reply(context.getString(R.string.result_no_status))
         val selection = WidgetSelection.from(deps.config.current())
         if (selection == null || !request.targets(selection.account, selection.vin)) {
-            reply(getString(R.string.result_vehicle_changed))
+            reply(context.getString(R.string.result_vehicle_changed))
             sendSnapshot(nodeId)
             return
         }
@@ -81,7 +87,7 @@ class PhoneKeySyncService : WearableListenerService() {
         // dot-decimal (the car rejects a locale comma), so format with Locale.US. arg = target °C.
         val (cmd, extra) = when (control) {
             WearControl.CLIMATE_ON -> {
-                val tc = arg?.toDoubleOrNull()?.takeIf(CabinSetpoint::supports) ?: return reply(getString(R.string.result_unconfirmed))
+                val tc = arg?.toDoubleOrNull()?.takeIf(CabinSetpoint::supports) ?: return reply(context.getString(R.string.result_unconfirmed))
                 Command.CLIMATE_ZAF to listOf(
                     ServiceParameter("AC", "true"),
                     ServiceParameter("AC.temp", String.format(java.util.Locale.US, "%.1f", tc)),
@@ -96,10 +102,10 @@ class PhoneKeySyncService : WearableListenerService() {
             WearControl.FLASH_HORN -> Command.FLASH_HORN to emptyList<ServiceParameter>()
         }
         deps.appScope.launch {
-            val result = runVehicleAction(applicationContext, deps, selection, cmd, extra, verifyChargingAction = true)
+            val result = runVehicleAction(context, deps, selection, cmd, extra, verifyChargingAction = true)
             reply(when (result) {
                 is CallResult.Err -> result.message
-                is CallResult.Ok -> getString(result.value)
+                is CallResult.Ok -> context.getString(result.value)
             })
             delay(1_500)
             sendSnapshot(nodeId)
@@ -108,7 +114,7 @@ class PhoneKeySyncService : WearableListenerService() {
 
     /** Fetch expired readings once across overlapping watch queries. */
     private fun sendSnapshot(nodeId: String, refreshClimate: Boolean = false, requestId: String? = null, refreshCharging: Boolean = false) {
-        val deps = (application as? DepsHolder)?.deps ?: return
+        val deps = (context as? DepsHolder)?.deps ?: return
         deps.appScope.launch {
             WidgetSelection.from(deps.config.current())?.let { deps.vehicleState.refreshForWatch(it.vin, refreshClimate, refreshCharging) }
             send(nodeId, WearKeyProtocol.PATH_SNAPSHOT, buildSnapshot(deps).copy(requestId = requestId).encode().toByteArray(Charsets.UTF_8))
@@ -118,9 +124,9 @@ class PhoneKeySyncService : WearableListenerService() {
     /** Send the picture of the user's car (see [WearCarPicture]). Stays silent when there is none to send:
      *  the watch then keeps the picture it has, or shows the page without one. */
     private fun sendCarPicture(nodeId: String, knownId: String) {
-        val deps = (application as? DepsHolder)?.deps ?: return
+        val deps = (context as? DepsHolder)?.deps ?: return
         deps.appScope.launch {
-            val bytes = runCatching { WearCarPicture.reply(applicationContext, deps, knownId.trim()) }.getOrNull() ?: return@launch
+            val bytes = com.openzeekr.app.util.catchingFailure { WearCarPicture.reply(context, deps, knownId.trim()) }.getOrNull() ?: return@launch
             send(nodeId, WearKeyProtocol.PATH_CAR, bytes)
         }
     }
@@ -159,7 +165,7 @@ class PhoneKeySyncService : WearableListenerService() {
     }
 
     private fun sendKey(nodeId: String) {
-        val blob = DkIdentity.get(this).exportCredentialBlob()
+        val blob = DkIdentity.get(context).exportCredentialBlob()
         if (blob == null) Log.w(TAG, "phone has no provisioned key to share")
         else Log.i(TAG, "phone sharing key (${blob.size} fields)")
         val json = if (blob != null) Json.encodeToString(blob) else "{}"
@@ -168,7 +174,7 @@ class PhoneKeySyncService : WearableListenerService() {
 
     /** Tell the watch whether we're holding the car link and whether proximity is running. */
     private fun sendStatus(nodeId: String) {
-        val deps = (application as? DepsHolder)?.deps
+        val deps = (context as? DepsHolder)?.deps
         val state = deps?.ble?.state?.value
         val connected = !WearLinkArbiter.linkSuspended.value &&
             (state == DkBleManager.State.CONNECTED || state == DkBleManager.State.SESSION_READY)
@@ -181,7 +187,7 @@ class PhoneKeySyncService : WearableListenerService() {
     /** Stand our keep-alive down, actively drop the session, let the car free the peer slot,
      *  then ack so the watch connects into a clean radio. */
     private fun pauseForWatch(nodeId: String) {
-        val deps = (application as? DepsHolder)?.deps
+        val deps = (context as? DepsHolder)?.deps
         WearLinkArbiter.suspendForWatch()
         if (deps == null) { send(nodeId, WearKeyProtocol.PATH_PAUSED, ByteArray(0)); return }
         deps.appScope.launch(Dispatchers.Main) {
@@ -201,7 +207,7 @@ class PhoneKeySyncService : WearableListenerService() {
     }
 
     private fun send(nodeId: String, path: String, data: ByteArray) {
-        Wearable.getMessageClient(this).sendMessage(nodeId, path, data)
+        Wearable.getMessageClient(context).sendMessage(nodeId, path, data)
             .addOnSuccessListener { Log.i(TAG, "sent $path (${data.size}B) to $nodeId") }
             .addOnFailureListener { e -> Log.w(TAG, "send $path failed", e) }
     }

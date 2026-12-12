@@ -1,9 +1,9 @@
 package com.openzeekr.app.ble
 
+import com.openzeekr.app.util.catchingFailure
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
 import com.openzeekr.app.config.ConfigStore
-import com.openzeekr.app.net.HeaderInterceptor
-import com.openzeekr.app.net.SignInterceptor
+import com.openzeekr.app.net.ApiClient
 import com.openzeekr.app.net.VehicleRequest
 import com.openzeekr.app.util.Logx
 import kotlinx.coroutines.Dispatchers
@@ -15,7 +15,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.http.Body
 import retrofit2.http.GET
@@ -42,6 +41,7 @@ class DkProvisioning(
     private val store: ConfigStore,
     private val identity: DkIdentity,
     private val ble: DkBleManager,
+    private val transport: okhttp3.Call.Factory = ApiClient.get(store).transport,
 ) {
     enum class Step { IDLE, CERT, KEY_LIST, BIND, KEY_INFO, DONE, ERROR }
     data class State(val step: Step = Step.IDLE, val message: String? = null)
@@ -59,29 +59,16 @@ class DkProvisioning(
     // encodeDefaults=true so request bodies include ALL fields the stock app sends (e.g. key-list
     // sends {deviceId, dkType, signature, type} — with defaults dropped we were omitting dkType/type).
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; isLenient = true }
-    private val api: DkApi by lazy {
-        // BODY-level logging into the on-device log so cert/key-list request +
-        // response bodies (incl. any 4xx error body) are visible - but only while debug
-        // logging is on. With it off the level is NONE, so the sensitive cert/key material
-        // is never even formatted into a string. Built via HttpLog so sensitive headers are
-        // redacted and body values (digitalKey, signature, cmacKeyCert, …) are scrubbed to "***".
-        val httpLog = com.openzeekr.app.net.HttpLog.interceptor()
-        val ok = OkHttpClient.Builder()
-            .addInterceptor(HeaderInterceptor(store))
-            .addInterceptor(SignInterceptor(store))
-            .addInterceptor { chain ->
-                httpLog.level = if (Logx.isHttpEnabled) okhttp3.logging.HttpLoggingInterceptor.Level.BASIC
-                    else okhttp3.logging.HttpLoggingInterceptor.Level.NONE
-                chain.proceed(chain.request())
-            }
-            .addInterceptor(httpLog)
-            .build()
-        Retrofit.Builder()
-            .baseUrl(store.current().baseUrl.trimEnd('/') + "/")
-            .client(ok)
-            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
-            .build().create(DkApi::class.java)
-    }
+    private var endpoint: String? = null
+    private var service: DkApi? = null
+    private val api: DkApi
+        @Synchronized get() {
+            val url = store.current().baseUrl.trimEnd('/') + "/"
+            service?.takeIf { url == endpoint }?.let { return it }
+            return Retrofit.Builder().baseUrl(url).callFactory(transport)
+                .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+                .build().create(DkApi::class.java).also { endpoint = url; service = it }
+        }
 
     private fun ok(code: String?) = code == "000000"
 
@@ -93,13 +80,12 @@ class DkProvisioning(
      * ready to establish().
      */
     suspend fun provision(owner: Boolean = false): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+        catchingFailure {
             val cfg = store.current()
             Logx.d("provision", "=== provision start (owner=$owner) ===")
             val userId = cfg.userId.ifBlank { error("account userId missing (log in first)") }
             val vin = cfg.vin.ifBlank { error("VIN not set (fetch after login)") }
             val deviceId = identity.deviceId
-            Logx.d("provision", "userId=$userId vin=$vin deviceId=$deviceId")
             val sig = { identity.signDkMessage(userId, vin) }   // userId+deviceId+vin, re-signed per call
 
             // 1. enrol our cert. The account allows only ONE active device/app at a time; if the
@@ -153,7 +139,7 @@ class DkProvisioning(
                 Logx.w("provision", "step 2b BROKEN key dkId=${broken.dkId} dkStatus=${broken.dkStatus} " +
                     "(minted on an unsupported phone model) — remove-one-key + re-mint")
                 _state.value = State(Step.BIND)
-                runCatching {
+                catchingFailure {
                     val rm = api.removeOneKey(RemoveKeyReq(deviceId = deviceId, dkId = broken.dkId, signature = sig()))
                     Logx.d("provision", "step 2b remove-one-key -> ${rm.code}")
                 }.onFailure { Logx.w("provision", "step 2b remove-one-key failed: ${it.message} (re-minting anyway)") }
@@ -268,7 +254,7 @@ class DkProvisioning(
             //    carries coefBigParam/coefSmallParam/mobileCode, but if it came back blank we fall back
             //    to these so the car can still range this phone for walk-away auto-lock. Best-effort;
             //    stock sends ONLY mobileBrand + mobileModel, NO coefHash — match that shape.
-            val demarcate = runCatching {
+            val demarcate = catchingFailure {
                 val pc = api.phoneCoef(
                     com.openzeekr.app.net.ZeekrConst.XCHANGER_DEVICE_MANUFACTURE,
                     com.openzeekr.app.net.ZeekrConst.XCHANGER_DEVICE_MODEL, null)
@@ -343,7 +329,7 @@ class DkProvisioning(
         val deadline = System.currentTimeMillis() + timeoutMs
         var last = Int.MIN_VALUE
         while (System.currentTimeMillis() < deadline) {
-            val r = runCatching { api.loopKeyStatus(dkId = dkId, syncType = 1) }
+            val r = catchingFailure { api.loopKeyStatus(dkId = dkId, syncType = 1) }
                 .onFailure { Logx.w("provision", "loop-key-status error: ${it.message}") }
                 .getOrNull()
             val st = r?.data?.dkStatus ?: -1
@@ -362,7 +348,7 @@ class DkProvisioning(
      */
     suspend fun removeKey(): Result<String?> = withContext(Dispatchers.IO) {
         keyRemoval.withLock {
-            runCatching {
+            catchingFailure {
                 val cfg = store.current()
                 val credential = identity.credential()
                 if (credential != null && credential.cloudDkId.isNotBlank()) {
@@ -403,7 +389,7 @@ class DkProvisioning(
      * what password the car hands out, not which radios are available. Redeem on an iPhone.
      */
     suspend fun fetchCccPairingCode(): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
+        catchingFailure {
             val r = api.pairingCode()
             if (!ok(r.code)) error("pairing-code: ${r.code} ${r.msg}")
             r.data?.phonePassword?.takeIf { it.isNotBlank() }
@@ -418,15 +404,15 @@ class DkProvisioning(
      * (no account/VIN, request failed, or no matching key). Best-effort, never throws.
      */
     suspend fun passiveState(): Pair<Boolean, Boolean>? = withContext(Dispatchers.IO) {
-        runCatching {
+        catchingFailure {
             val cfg = store.current()
             val deviceId = identity.deviceId
-            if (cfg.userId.isBlank() || cfg.vin.isBlank()) return@runCatching null
+            if (cfg.userId.isBlank() || cfg.vin.isBlank()) return@catchingFailure null
             val sig = identity.signDkMessage(cfg.userId, cfg.vin)
             val kl = api.keyList(KeyListReq(deviceId = deviceId, dkType = 2, signature = sig))
-            if (!ok(kl.code)) { Logx.w("provision", "passiveState: key-list ${kl.code}"); return@runCatching null }
+            if (!ok(kl.code)) { Logx.w("provision", "passiveState: key-list ${kl.code}"); return@catchingFailure null }
             val entry = kl.data?.firstOrNull { it.deviceId == deviceId } ?: kl.data?.firstOrNull()
-            ?: run { Logx.w("provision", "passiveState: no key entry"); return@runCatching null }
+            ?: run { Logx.w("provision", "passiveState: no key entry"); return@catchingFailure null }
             Logx.d("carprox", "passiveState: ${kl.data?.size ?: 0} key(s); ours dkStatus=${entry.dkStatus} " +
                 "approachUnlock=${entry.approachUnlock} walkAwayLock=${entry.walkAwayLock} " +
                 "(null = server omitted it; UI keeps the local mirror)")

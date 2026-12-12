@@ -1,5 +1,8 @@
 package com.openzeekr.app.net
 
+import okio.source
+import okio.buffer
+import com.openzeekr.app.util.catchingFailure
 import android.util.Base64
 import com.openzeekr.app.config.ConfigStore
 import com.openzeekr.app.util.Logx
@@ -59,23 +62,15 @@ class AccountLogin(private val store: ConfigStore) {
     }
 
     // user-center client: DEFAULT_HEADERS + X-HMAC-* (key = hmac_access/secret)
-    private val ucClient = OkHttpClient.Builder()
-        .addInterceptor(UcInterceptor())
-        .addInterceptor(httpLogGate)
-        .addInterceptor(httpLog)
-        .build()
-    // TSP client: LOGGED_IN_HEADERS + X-SIGNATURE (key = prod_secret) — reuses the app transport
-    private val tspClient = OkHttpClient.Builder()
-        .addInterceptor(HeaderInterceptor(store))
-        .addInterceptor(SignInterceptor(store))
-        .addInterceptor(httpLogGate)
-        .addInterceptor(httpLog)
-        .build()
-    // xchanger (ECARX DK backend) client — plain; the authCode in the body is the auth.
-    private val xchangerClient = OkHttpClient.Builder()
-        .addInterceptor(httpLogGate)
-        .addInterceptor(httpLog)
-        .build()
+    private val ucClient by lazy {
+        sharedTransport.newBuilder()
+            .addInterceptor(UcInterceptor())
+            .addInterceptor(httpLogGate)
+            .addInterceptor(httpLog)
+            .build()
+    }
+
+    private val tspClient get() = ApiClient.get(store).transport
 
     private inner class UcInterceptor : Interceptor {
         override fun intercept(chain: Interceptor.Chain): Response {
@@ -96,10 +91,9 @@ class AccountLogin(private val store: ConfigStore) {
     }
 
     suspend fun login(): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+        catchingFailure {
             val cfg = store.current().let { it.copy(email = it.email.trim()) }
-            Logx.d("login", "=== login start ===")
-            Logx.d("login", "email=${cfg.email.ifBlank { "(blank)" }} deviceId=${cfg.deviceIdentifier}")
+            Logx.d("login", "account sign-in started")
             Logx.d("login", "hmacAccessKey=${Logx.preview(cfg.hmacAccessKey)} hmacSecretKey=${Logx.preview(cfg.hmacSecretKey)}")
             Logx.d("login", "passwordPublicKey=${Logx.preview(cfg.passwordPublicKey)} prodSecret=${Logx.preview(cfg.prodSecret)}")
             Logx.d("login", "region=${cfg.regionCode} usercenter=${cfg.usercenterUrl} tsp=${cfg.baseUrl}")
@@ -153,7 +147,7 @@ class AccountLogin(private val store: ConfigStore) {
             //     switch, since ConfigStore.setRegion treats a value != the region default as a manual edit.
             //     TODO(0.2.7): the candidate field names below are INFERRED from the stock userinfo shape -
             //     confirm against a live login and prune/extend them once the real field is known.
-            runCatching {
+            catchingFailure {
                 val acctCountry = listOf("countryCode", "country", "nationCode", "registCountry", "registerCountry", "nationality")
                     .firstNotNullOfOrNull { k ->
                         info?.get(k)?.jsonPrimitive?.contentOrNull?.takeIf { it.length == 2 && it.all(Char::isLetter) }
@@ -176,7 +170,7 @@ class AccountLogin(private val store: ConfigStore) {
             //     for BLE DK. Without it the car answers 0x0102 with EEC_confirmFailed (0x1010)
             //     instead of EEC_notAuthenticated (0x1011). Uses a SECOND OAuth client
             //     (app-authorization 1009). Best-effort — never blocks TSP login.
-            runCatching {
+            catchingFailure {
                 Logx.d("login", "step 4b xchanger tspCode (client ${ZeekrConst.XCHANGER_CLIENT_ID}) …")
                 val xCodeData = exec(ucClient, Request.Builder()
                     .url("$uc${ZeekrConst.TSPCODE_URL}?tspClientId=${ZeekrConst.XCHANGER_CLIENT_ID}")
@@ -262,7 +256,7 @@ class AccountLogin(private val store: ConfigStore) {
             //     car routes its DK to, so without this openzeekr never displaces the old device.
             //     Best-effort. deviceToken is a stable dummy (we don't receive FCM pushes); the
             //     backend registers it as this account's SNS endpoint regardless.
-            runCatching {
+            catchingFailure {
                 val deviceToken = "OZ" + cfg.deviceIdentifier.replace("-", "").take(140)
                 val eqBody = buildJsonObject {
                     put("appId", "10008"); put("deviceToken", deviceToken)
@@ -290,7 +284,7 @@ class AccountLogin(private val store: ConfigStore) {
             // claims the active-device slot nor logs other devices out). We present as the same
             // Pixel 7 identity we already spoof to xchanger, so the whole login is one device.
             val loginDeviceId = "${ZeekrConst.XCHANGER_DEVICE_MANUFACTURE}-${ZeekrConst.XCHANGER_DEVICE_MODEL}-${ZeekrConst.XCHANGER_SDK_INT}-${ZeekrConst.XCHANGER_AGENT_VERSION}"
-            val bearerData = runCatching {
+            val bearerData = catchingFailure {
                 tspPost("$tsp${ZeekrConst.BEARERLOGIN_URL}", buildJsonObject {
                     put("identifier", tspCode); put("identityType", 10)
                     put("loginDeviceId", loginDeviceId)
@@ -322,7 +316,7 @@ class AccountLogin(private val store: ConfigStore) {
 
             // 6. vehicle list -> ALL cars (multi-car switcher) + set the active VIN
             Logx.d("login", "step 6/6 vehicle-list …")
-            runCatching {
+            catchingFailure {
                 val account = store.current()
                 val vehData = requireNotNull(tspGetArray("$tsp${ZeekrConst.VEHLIST_URL}")) { "Vehicle list unavailable" }
                 val all = com.openzeekr.app.net.model.VehicleGarage.confirmedList(kotlinx.serialization.json.JsonArray(vehData))
@@ -336,7 +330,7 @@ class AccountLogin(private val store: ConfigStore) {
             // 7. app online heartbeat — marks THIS device (app-instance UUID) as the account's
             //    ONLINE device in ms-app-online-manager. Stock heartbeats this continuously; being
             //    the online device is very likely what makes the vehicle route/accept its DK to us.
-            runCatching { heartbeat() }.onFailure { Logx.w("login", "step 7 app/hb failed: ${it.message}") }
+            catchingFailure { heartbeat() }.onFailure { Logx.w("login", "step 7 app/hb failed: ${it.message}") }
 
             Logx.d("login", "=== login SUCCESS ===")
             Unit
@@ -358,7 +352,7 @@ class AccountLogin(private val store: ConfigStore) {
             put("hbType", 3); put("ts", System.currentTimeMillis())
         }
         val data = tspPost("${tsp}ms-app-online-manager/api/v1.0/app/hb", body)
-        Logx.d("login", "app/hb online OK (deviceId=${cfg.appInstanceId})")
+        Logx.d("login", "app/hb online OK")
         // Optional timestamps from the official HeartbeatResultBean. They describe a report,
         // independently of the server time or the timestamp on our heartbeat request.
         val plausible = 1_000_000_000_000L..(System.currentTimeMillis() + 60_000L)
@@ -368,7 +362,7 @@ class AccountLogin(private val store: ConfigStore) {
     }
 
     /** Extract a string claim from a JWT bearer token ("Bearer <header>.<payload>.<sig>"). */
-    private fun jwtClaim(token: String, claim: String): String? = runCatching {
+    private fun jwtClaim(token: String, claim: String): String? = catchingFailure {
         val jwt = token.removePrefix("Bearer ").trim()
         val payload = jwt.split(".").getOrNull(1) ?: return null
         val decoded = String(Base64.decode(payload, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING), Charsets.UTF_8)
@@ -462,22 +456,32 @@ class AccountLogin(private val store: ConfigStore) {
             // gzip decompression - so a gzip response comes back as raw gzip bytes. The SEA gateway
             // (Server: CW / WAF) gzips every response; EU's (APISIX) does not. Gunzip it ourselves when
             // Content-Encoding says gzip, else the body is plain. Without this, JSON parse throws on SEA.
-            val raw = resp.body?.bytes() ?: ByteArray(0)
+            val stream = resp.body?.byteStream() ?: error("HTTP ${resp.code} empty body")
             val gzip = resp.header("Content-Encoding")?.contains("gzip", ignoreCase = true) == true
-            val bytes = if (gzip && raw.isNotEmpty())
-                runCatching { java.util.zip.GZIPInputStream(raw.inputStream()).readBytes() }.getOrDefault(raw)
-            else raw
+            val decoded = if (gzip) java.util.zip.GZIPInputStream(stream) else stream
+            val bytes = decoded.source().buffer().use { body ->
+                require(!body.request(MAX_RESPONSE_BYTES.toLong() + 1)) { "Account response is too large" }
+                body.readByteArray()
+            }
             val text = String(bytes, Charsets.UTF_8)
             // Scrub secret values (tokens, signatures, openId, vin, …) out of the raw response body
             // before it reaches the on-device log - same redaction policy as the OkHttp logger.
             Logx.d("http", "<- $ep HTTP ${resp.code} (${text.length}B): ${HttpLog.scrub(text).take(600)}")
             if (text.isBlank()) error("HTTP ${resp.code} empty body: ${req.url}")
-            return json.parseToJsonElement(text).jsonObject
+            val root = json.parseToJsonElement(text).jsonObject
+            if ((resp.code == 401 || root["success"]?.jsonPrimitive?.contentOrNull == "false") && client === tspClient) {
+                reportExpiredSession(store, resp.request.header("authorization"), root["code"]?.jsonPrimitive?.contentOrNull)
+            }
+            if (!resp.isSuccessful) {
+                requireSuccess(root, req.url.toString())
+                error("HTTP ${resp.code} at $ep")
+            }
+            return root
         }
     }
 
     private fun requireSuccess(root: JsonObject, url: String) {
-        val success = root["success"]?.jsonPrimitive?.let { runCatching { it.contentOrNull == "true" }.getOrDefault(false) }
+        val success = root["success"]?.jsonPrimitive?.let { catchingFailure { it.contentOrNull == "true" }.getOrDefault(false) }
             ?: false
         val code = root["code"]?.jsonPrimitive?.contentOrNull
         if (!success && code != "000000") {
@@ -509,6 +513,14 @@ class AccountLogin(private val store: ConfigStore) {
     }
 
     companion object {
+        private const val MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+        private val sharedTransport = OkHttpClient()
+        private val xchangerClient = sharedTransport.newBuilder().addInterceptor { chain ->
+            if (Logx.isHttpEnabled) {
+                HttpLog.interceptor().apply { level = okhttp3.logging.HttpLoggingInterceptor.Level.BASIC }.intercept(chain)
+            } else chain.proceed(chain.request())
+        }.build()
+
         /**
          * Does this failure look like a TSP AUTH rejection (an expired/mismatched token), as opposed to a
          * plain network/offline error? We key off the strings [requireSuccess]/[execRoot] bake into the

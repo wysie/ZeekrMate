@@ -1,5 +1,6 @@
 package com.openzeekr.app.widget
 
+import com.openzeekr.app.util.catchingFailure
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
@@ -107,7 +108,7 @@ class QuickActionWidget : GlanceAppWidget() {
 
     companion object {
         suspend fun refreshAll(context: Context) {
-            runCatching { QuickActionWidget().updateAll(context) }
+            catchingFailure { QuickActionWidget().updateAll(context) }
         }
     }
 }

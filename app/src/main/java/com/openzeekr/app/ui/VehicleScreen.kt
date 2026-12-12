@@ -746,7 +746,7 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
         }   // classic look
         VehicleConnectivitySection(
             deps, cfg,
-            Modifier.padding(horizontal = if (Brand.isStudio) 12.dp else 20.dp, vertical = 12.dp),
+            Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
         )
     }
 
@@ -1378,7 +1378,9 @@ internal fun ClimateSheet(
                     ventOn = ventilation.displayed, ventStatus = ventilation.status,
                     defrostOn = defrostOn, wheelHeatOn = steering.displayed, wheelHeatStatus = steering.status,
                     showWheelHeat = capabilities.steeringHeat,
-                    seats = listOf(driver, passenger, rearLeft, rearRight, thirdLeft, thirdRight),
+                    canLower = temp > CabinSetpoint.MIN, canRaise = temp < CabinSetpoint.MAX,
+                    seats = (if (rightHandDrive) listOf(passenger, driver) else listOf(driver, passenger)) +
+                        listOf(rearLeft, rearRight, thirdLeft, thirdRight),
                 ),
                 StudioClimateActions(
                     onPower = ::toggleOrRefresh,
@@ -2033,8 +2035,12 @@ internal fun StaticVehicleArtwork(model: CarModel, modifier: Modifier = Modifier
 @Composable
 internal fun rememberAssetBitmap(path: String): ImageBitmap? {
     val ctx = LocalContext.current
-    return remember(path) {
-        runCatching { ctx.assets.open(path).use { BitmapFactory.decodeStream(it) }.asImageBitmap() }.getOrNull()
+    return androidx.compose.runtime.key(path) {
+        androidx.compose.runtime.produceState<ImageBitmap?>(null, path) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { ctx.assets.open(path).use { BitmapFactory.decodeStream(it) }?.asImageBitmap() }.getOrNull()
+            }
+        }.value
     }
 }
 

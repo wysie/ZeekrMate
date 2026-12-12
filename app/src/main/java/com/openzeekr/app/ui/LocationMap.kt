@@ -86,7 +86,8 @@ fun CarMap(
     val styled = remember { arrayOfNulls<String>(1) }
     var mapReady by remember(style) { mutableStateOf(false) }
     var mapUnavailable by remember(style) { mutableStateOf(false) }
-    LaunchedEffect(style, mapReady, showLoadStatus) {
+    var reload by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    LaunchedEffect(style, reload, mapReady, showLoadStatus) {
         if (showLoadStatus && !mapReady) {
             delay(6_000)
             mapUnavailable = true
@@ -106,32 +107,43 @@ fun CarMap(
         mapView.onStart(); mapView.onResume()
         onDispose { mapView.onPause(); mapView.onStop(); mapView.onDestroy() }
     }
+    val lastPosition = remember(mapView) { arrayOfNulls<LatLng>(1) }
+    val marker = remember(mapView) { arrayOfNulls<org.maplibre.android.annotations.Marker>(1) }
     val preview = if (previewHeight == null) Modifier else {
         Modifier.height(if (mapReady) previewHeight else 72.dp)
     }
     Box(modifier.then(preview)) {
         AndroidView(factory = { mapView }, modifier = Modifier.matchParentSize()) { mv ->
             mv.getMapAsync { map ->
-                // The car map is a DISPLAY: gestures OFF so a touch can't pan the pin off the car.
+                // The full location page allows panning; small previews stay fixed on the vehicle.
                 map.uiSettings.setAllGesturesEnabled(interactive)
-                if (styled[0] != style) {
+                if (styled[0] != "$style/$reload") {
                     map.setStyle(style)
-                    styled[0] = style
+                    styled[0] = "$style/$reload"
                 }
-                // Recentre on every position update - the pin stays at centre, so it tracks the car.
+                // Recomposition alone should never undo a pan.
                 if (lat != null && lng != null) {
-                    map.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lng), 15.5))
+                    val point = LatLng(lat, lng)
+                    if (lastPosition[0] != point) {
+                        lastPosition[0] = point
+                        map.moveCamera(CameraUpdateFactory.newLatLngZoom(point, 15.5))
+                    }
+                    if (interactive && mapReady) {
+                        val currentMarker = marker[0]
+                        if (currentMarker == null) marker[0] = map.addMarker(org.maplibre.android.annotations.MarkerOptions().position(point))
+                        else if (currentMarker.position != point) currentMarker.position = point
+                    }
                 }
             }
         }
         if (showLoadStatus && !mapReady) {
             Box(Modifier.matchParentSize().background(Brand.surface2)) {
                 if (lat != null && lng != null) {
-                    if (mapUnavailable) Text(
-                        stringResource(R.string.design_map_unavailable), color = Brand.muted,
+                    if (mapUnavailable) androidx.compose.material3.TextButton(
+                        onClick = { mapUnavailable = false; reload++ },
                         modifier = Modifier.align(if (previewHeight != null) Alignment.Center else Alignment.BottomCenter)
-                            .padding(12.dp),
-                    ) else if (previewHeight != null) {
+                            .padding(4.dp),
+                    ) { Text(stringResource(R.string.location_retry_map)) } else if (previewHeight != null) {
                         androidx.compose.material3.CircularProgressIndicator(
                             modifier = Modifier.align(Alignment.Center).size(22.dp),
                             strokeWidth = 2.dp,
@@ -140,7 +152,13 @@ fun CarMap(
                 }
             }
         }
-        if (lat != null && lng != null && (previewHeight == null || mapReady)) {
+        if (interactive && mapReady && lat != null && lng != null) {
+            androidx.compose.material3.FilledIconButton(
+                onClick = { mapView.getMapAsync { it.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lng), 15.5)) } },
+                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+            ) { Icon(Icons.Filled.LocationOn, stringResource(R.string.location_recenter)) }
+        }
+        if (!interactive && lat != null && lng != null && (previewHeight == null || mapReady)) {
             // Pin: tip sits at the map centre (offset up by half its height).
             Icon(
                 Icons.Filled.LocationOn, contentDescription = stringResource(R.string.map_cd_car_location),
@@ -169,6 +187,8 @@ fun ZonePickerMap(
         MapLibre.getInstance(ctx)
         MapView(ctx).apply { onCreate(null) }
     }
+    val style = if (Brand.isDark) OPENFREEMAP_DARK_STYLE else OPENFREEMAP_STYLE
+    val appliedStyle = remember { arrayOfNulls<String>(1) }
     val inited = remember { booleanArrayOf(false) }
     var metersPerPixel by remember { mutableStateOf(0.0) }
     DisposableEffect(Unit) {
@@ -178,10 +198,13 @@ fun ZonePickerMap(
     Box(modifier) {
         AndroidView(factory = { mapView }, modifier = Modifier.matchParentSize()) { mv ->
             mv.getMapAsync { map ->
+                if (appliedStyle[0] != style) {
+                    appliedStyle[0] = style
+                    map.setStyle(style)
+                }
                 if (inited[0]) return@getMapAsync
                 inited[0] = true
                 map.uiSettings.setAllGesturesEnabled(true)
-                map.setStyle(OPENFREEMAP_STYLE)
                 val hasStart = initialLat != null && initialLng != null
                 map.moveCamera(
                     CameraUpdateFactory.newLatLngZoom(

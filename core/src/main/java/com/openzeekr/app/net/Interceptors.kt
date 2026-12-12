@@ -1,5 +1,7 @@
 package com.openzeekr.app.net
 
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import com.openzeekr.app.config.ConfigStore
 import com.openzeekr.app.util.Logx
 import okhttp3.Interceptor
@@ -23,18 +25,21 @@ class KickoutInterceptor(private val store: ConfigStore) : Interceptor {
         val resp = chain.proceed(chain.request())
         if (resp.code == 401) {
             val body = runCatching { resp.peekBody(1024).string() }.getOrNull()
-            if (body?.contains("079021") == true) {
-                Logx.w("session", "079021 account logged in elsewhere — signing out")
-                if (store.current().accessToken.isNotBlank()) store.update { it.copy(accessToken = "") }
-                SessionSignal.loggedInElsewhere.value = true
-            } else if (body?.contains("079012") == true) {
-                Logx.w("session", "079012 token expired — clearing session, prompting re-login")
-                if (store.current().accessToken.isNotBlank()) store.update { it.copy(accessToken = "") }
-                SessionSignal.sessionExpired.value = true
-            }
+            val code = body?.let { runCatching {
+                kotlinx.serialization.json.Json.parseToJsonElement(it).jsonObject["code"]?.jsonPrimitive?.content
+            }.getOrNull() }
+            reportExpiredSession(store, chain.request().header("authorization"), code)
         }
         return resp
     }
+}
+
+internal fun reportExpiredSession(store: ConfigStore, requestToken: String?, code: String?) {
+    if (code != "079021" && code != "079012") return
+    if (!store.expireSession(requestToken.orEmpty())) return
+    if (code == "079021") SessionSignal.loggedInElsewhere.value = true
+    else SessionSignal.sessionExpired.value = true
+    Logx.w("session", "Vehicle service session ended ($code)")
 }
 
 /**

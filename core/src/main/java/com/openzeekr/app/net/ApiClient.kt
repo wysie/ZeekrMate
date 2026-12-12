@@ -22,23 +22,24 @@ class ApiClient private constructor(private val store: ConfigStore) {
     // (Kotlin initializes properties top-to-bottom; build() uses `json`.)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false; isLenient = true }
 
+    internal val transport = buildTransport()
+
     @Volatile private var retrofit: Retrofit = build()
     @Volatile var api: TspApi = retrofit.create(TspApi::class.java)
         private set
 
-    private fun build(): Retrofit {
+    private fun buildTransport(): OkHttpClient {
         // Route OkHttp logging into the on-device log (Logx) at BASIC level: the request line +
         // response status/size only, NOT the per-header dump. In a tester log the full header dump was
         // ~91% of all lines and evicted the BLE/prox diagnostics from the capped ring buffer, so we drop
         // it here; the app's own scrubbed summary lines (status/net/login) carry the meaningful detail.
         // The level is flipped to NONE when HTTP logging is off, so nothing is even formatted then.
         val logging = HttpLog.interceptor()
-        val ok = OkHttpClient.Builder()
+        return OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
-            // Watches every response for the 079021 "logged in elsewhere" kick-out.
-            .addInterceptor(KickoutInterceptor(store))
             .addInterceptor(HeaderInterceptor(store))
+            .addInterceptor(KickoutInterceptor(store))
             .addInterceptor(SignInterceptor(store))
             // Signs the overseas-app inbox host with its own HMAC AK/SK (the two above
             // passthrough for that host); no-op for every other request.
@@ -56,10 +57,13 @@ class ApiClient private constructor(private val store: ConfigStore) {
             }
             .build()
 
+    }
+
+    private fun build(): Retrofit {
         val base = store.current().baseUrl.trimEnd('/') + "/"
         return Retrofit.Builder()
             .baseUrl(base)
-            .client(ok)
+            .client(transport)
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
             .build()
     }
@@ -111,7 +115,7 @@ object HttpLog {
         "access_token", "refresh_token", "accessToken", "refreshToken", "id_token", "tokenValue", "tokenName", "token",
         "password", "passwd", "pwd",
         "signature", "sign", "appSecret", "secret",
-        "openId", "deviceIdentifier", "deviceId",
+        "openId", "deviceIdentifier", "deviceId", "email", "userId", "uuid", "bleMac", "authCode",
         "cmacKey", "digitalKey", "privateKey", "priKey", "csr", "cert",
         "phoneNumber", "mobile", "vin",
         "sk", "ak",

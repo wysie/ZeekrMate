@@ -209,6 +209,7 @@ internal fun AppRoot(
     // top bar with an unread badge; opening it takes over the screen.
     var showInbox by remember { mutableStateOf(false) }
     val activeSelection = WidgetSelection.from(cfg)
+    var securitySheet by remember(activeSelection) { mutableStateOf<com.openzeekr.app.WidgetSheetRequest?>(null) }
     val equipment by deps.capabilities.state.collectAsState()
     val findModes = WidgetVehicle.findCarModes(context, activeSelection, equipment.forVehicle(cfg.vin))
     LaunchedEffect(activeSelection) { if (activeSelection != null) deps.capabilities.ensureLoaded() }
@@ -351,6 +352,7 @@ internal fun AppRoot(
                             Spacer(Modifier.width(11.dp))
                         }
                         val multiCar = cfg.vehicles.size > 1
+                        val showVehicleMenu = studio || multiCar
                         Column(Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 // Car name - a tappable dropdown when the account has more than one car.
@@ -359,16 +361,20 @@ internal fun AppRoot(
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                        modifier = if (multiCar) Modifier.clickable { showCarMenu = true } else Modifier,
+                                        modifier = if (showVehicleMenu) Modifier.clickable { showCarMenu = true } else Modifier,
                                     ) {
                                         Text(carName, fontWeight = FontWeight.Bold, fontSize = if (studio) 25.sp else 18.sp, fontFamily = Brand.display,
                                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                                             modifier = if (studio) Modifier.weight(1f, fill = false) else Modifier)
-                                        if (multiCar) Icon(Icons.Filled.ArrowDropDown, stringResource(R.string.nav_switch_car_cd),
+                                        if (showVehicleMenu) Icon(Icons.Filled.ArrowDropDown, stringResource(R.string.nav_switch_car_cd),
                                             tint = if (studio) Brand.text else Brand.accent, modifier = Modifier.size(22.dp))
                                     }
                                     DropdownMenu(expanded = showCarMenu, onDismissRequest = { showCarMenu = false }) {
-                                        cfg.vehicles.forEach { v ->
+                                        if (studio) DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.nav_rename_car_cd)) },
+                                            onClick = { showCarMenu = false; renaming = true },
+                                        )
+                                        if (multiCar) cfg.vehicles.forEach { v ->
                                             val active = v.vin == cfg.vin
                                             val label = v.name.ifBlank { stringResource(R.string.nav_vin_masked, v.vin.takeLast(4)) }
                                             val prefix = if (active) stringResource(R.string.nav_active_prefix) else stringResource(R.string.nav_inactive_prefix)
@@ -388,7 +394,7 @@ internal fun AppRoot(
                                         }
                                     }
                                 }
-                                IconButton(
+                                if (!studio) IconButton(
                                     onClick = { renaming = true },
                                     modifier = Modifier.size(48.dp),
                                 ) {
@@ -445,44 +451,54 @@ internal fun AppRoot(
             ) { pad ->
                 Box(Modifier.fillMaxSize().padding(pad), contentAlignment = Alignment.TopCenter) {
                     val m = Modifier.widthIn(max = 704.dp).fillMaxSize()
-                    when (page) {
-                        Tab.VEHICLE -> VehicleScreen(deps, snackbar, vehicleInfo, m, widgetSheet, consumeWidgetSheet,
-                            onFind = { findCarSelection = activeSelection?.key })
-                        Tab.PARKING -> ParkingScreen(
-                            deps, m, findEnabled = activeSelection != null && findModes.isNotEmpty(), finding = findingCar,
-                            onFind = { findCarSelection = activeSelection?.key },
-                        )
-                        Tab.SECURITY -> SecurityScreen(deps, snackbar, m, onOpenDigitalKey = { selectedTab = Tab.KEY })
-                        Tab.SCHEDULE -> key(cfg.vin) { ScheduleScreen(deps, snackbar, m) }
-                        Tab.KEY -> androidx.compose.foundation.layout.Box(m) {
-                            SetupScreen(
-                                provisioning = deps.provisioning,
-                                ble = deps.ble,
-                                config = deps.config,
-                                calib = deps.calibTest,
-                                sentryAutoArm = deps.sentryAutoArm,
-                                isProvisioned = { deps.dkIdentity.isProvisioned },
-                                dkId = remember(provisioned) { runCatching { deps.dkIdentity.credential()?.dkId }.getOrNull() },
-                                onRemoveKey = {
-                                    // Revoke cloud-side (car forgets it) + wipe ALL local material + purge the watch.
-                                    scope.launch {
-                                        deps.provisioning.removeKey().onSuccess { removedId ->
-                                            com.openzeekr.app.wear.PhoneKeyPush.purgeWatches(pushCtx, removedId)
-                                            snackbar(pushCtx.getString(R.string.setup_key_removed))
-                                        }.onFailure { snackbar(it.message ?: pushCtx.getString(R.string.result_unconfirmed)) }
-                                    }
-                                },
-                                snackbar = snackbar,
+                    VehicleTabContent(cfg.userId, cfg.vin, page.name) {
+                        when (page) {
+                            Tab.VEHICLE -> VehicleScreen(deps, snackbar, vehicleInfo, m, widgetSheet ?: securitySheet, {
+                                if (widgetSheet != null) consumeWidgetSheet()
+                                securitySheet = null
+                            },
+                                onFind = { findCarSelection = activeSelection?.key })
+                            Tab.PARKING -> ParkingScreen(
+                                deps, m, findEnabled = activeSelection != null && findModes.isNotEmpty(), finding = findingCar,
+                                onFind = { findCarSelection = activeSelection?.key },
+                            )
+                            Tab.SECURITY -> SecurityScreen(deps, snackbar, m, onOpenLock = {
+                                activeSelection?.let {
+                                    securitySheet = com.openzeekr.app.WidgetSheetRequest(it.key, VehicleShortcut.LOCK.name)
+                                    selectedTab = Tab.VEHICLE
+                                }
+                            }, onOpenDigitalKey = { selectedTab = Tab.KEY })
+                            Tab.SCHEDULE -> key(cfg.vin) { ScheduleScreen(deps, snackbar, m) }
+                            Tab.KEY -> androidx.compose.foundation.layout.Box(m) {
+                                SetupScreen(
+                                    provisioning = deps.provisioning,
+                                    ble = deps.ble,
+                                    config = deps.config,
+                                    calib = deps.calibTest,
+                                    sentryAutoArm = deps.sentryAutoArm,
+                                    isProvisioned = { deps.dkIdentity.isProvisioned },
+                                    dkId = remember(provisioned) { runCatching { deps.dkIdentity.credential()?.dkId }.getOrNull() },
+                                    onRemoveKey = {
+                                        // Revoke cloud-side (car forgets it) + wipe ALL local material + purge the watch.
+                                        scope.launch {
+                                            deps.provisioning.removeKey().onSuccess { removedId ->
+                                                com.openzeekr.app.wear.PhoneKeyPush.purgeWatches(pushCtx, removedId)
+                                                snackbar(pushCtx.getString(R.string.setup_key_removed))
+                                            }.onFailure { snackbar(it.message ?: pushCtx.getString(R.string.result_unconfirmed)) }
+                                        }
+                                    },
+                                    snackbar = snackbar,
+                                )
+                            }
+                            Tab.UPDATES -> OtaScreen(deps, m)
+                            Tab.ANDROID_AUTO -> AndroidAutoScreen(deps, m)
+                            Tab.SETTINGS -> SettingsScreen(
+                                deps, m, vehicleInfo,
+                                onShowAppUpdate = { showUpdateManually = true },
+                                onOpenAndroidAuto = { selectedTab = Tab.ANDROID_AUTO },
+                                onOpenVehicleUpdates = if (canOpenVehicleUpdates) { { selectedTab = Tab.UPDATES } } else null,
                             )
                         }
-                        Tab.UPDATES -> OtaScreen(deps, m)
-                        Tab.ANDROID_AUTO -> AndroidAutoScreen(deps, m)
-                        Tab.SETTINGS -> SettingsScreen(
-                            deps, m, vehicleInfo,
-                            onShowAppUpdate = { showUpdateManually = true },
-                            onOpenAndroidAuto = { selectedTab = Tab.ANDROID_AUTO },
-                            onOpenVehicleUpdates = if (canOpenVehicleUpdates) { { selectedTab = Tab.UPDATES } } else null,
-                        )
                     }
                 }
             }
@@ -660,6 +676,13 @@ internal fun AppRoot(
 
 /** Donate/support link, shared by the one-time "hello" support note here and the Settings donate row. */
 internal const val REVOLUT_URL = "https://revolut.me/emilimpd"
+
+@Composable
+internal fun VehicleTabContent(userId: String, vin: String, tab: String, content: @Composable () -> Unit) {
+    key(userId, vin) {
+        androidx.compose.runtime.saveable.rememberSaveableStateHolder().SaveableStateProvider(tab, content)
+    }
+}
 
 /** Share end/expiry epoch (ms, or seconds) -> short local date. Tolerates seconds-precision values. */
 private fun formatShareDate(epoch: Long): String {

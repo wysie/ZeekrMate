@@ -305,7 +305,7 @@ private fun LoginStep(deps: Deps, studio: OnbStudioNav? = null) {
     }
     // On a login failure, let the tester send us the captured login HTTP log as a file so we
     // can see the exact request/headers/response (e.g. which access key + host was used).
-    val shareLog: () -> Unit = { shareMsg = shareEncryptedLog(ctx) }
+    val shareLog: () -> Unit = { scope.launch { shareMsg = shareEncryptedLog(ctx) } }
 
     if (studio != null) {
         StudioOnbLogin(

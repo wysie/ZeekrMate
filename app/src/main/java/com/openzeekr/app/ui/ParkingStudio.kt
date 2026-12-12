@@ -141,7 +141,13 @@ internal fun StudioLocationPage(
                 icon = Icons.Filled.Navigation, enabled = known, onClick = onNavigate)
             if (known) {
                 CarMap(lat, lng, Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small),
-                    darkMap = Brand.isDark, showLoadStatus = true, previewHeight = mapHeight)
+                    interactive = true, darkMap = Brand.isDark, showLoadStatus = true, previewHeight = mapHeight)
+            }
+            (s.address ?: coords)?.let { label ->
+                val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                androidx.compose.material3.TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(label)) }) {
+                    Text(stringResource(R.string.location_copy_address))
+                }
             }
             if (s.devMode) {
                 RemoteParkingCard(

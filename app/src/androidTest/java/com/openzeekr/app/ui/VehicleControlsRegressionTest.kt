@@ -11,6 +11,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -35,6 +37,33 @@ class VehicleControlsRegressionTest {
             }
         }
         compose.waitForIdle()
+    }
+
+    @Test fun rightHandDriveSeatLayoutSupportsLargeTextInLightMode() = verifySeats(true, "studio_light", 1.5f)
+    @Test fun leftHandDriveSeatLayoutInDarkMode() = verifySeats(false, "studio_dark", 1f)
+
+    private fun verifySeats(rightHandDrive: Boolean, theme: String, fontScale: Float) {
+        val positions = setOf("main_driver_seat", "copilot_seat", "second_row_left")
+        compose.setContent {
+            val density = androidx.compose.ui.platform.LocalDensity.current.density
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density, fontScale)
+            ) {
+                OpenZeekrTheme(theme) {
+                    ClimateSheet(climate = ClimateStatusVo(preClimateActive = false), tempUnit = "f",
+                        initialTemp = 28.5, capabilities = ClimateCapabilities(positions, positions),
+                        rightHandDrive = rightHandDrive, onRefresh = {}, onTempChange = {},
+                        onCmd = { _, _ -> error("A layout change must not operate the car") }, onDismiss = {})
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("Raise the temperature").assertIsNotEnabled()
+        compose.onNodeWithText(com.openzeekr.app.config.Units.temp(28.5, "f")).assertExists()
+        val driver = compose.onNodeWithText("Driver seat").performScrollTo().fetchSemanticsNode().boundsInRoot
+        val passenger = compose.onNodeWithText("Passenger seat").fetchSemanticsNode().boundsInRoot
+        assertEquals(rightHandDrive, driver.left > passenger.left)
+        compose.onNodeWithText("Second-row left").assertExists()
+        compose.onNodeWithText("Second-row right").assertDoesNotExist()
     }
 
     @Test fun studioRefreshesUnknownPowerWithoutStartingClimate() = checkPartialClimate("studio_dark")

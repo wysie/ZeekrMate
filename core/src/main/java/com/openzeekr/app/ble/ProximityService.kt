@@ -77,7 +77,13 @@ class ProximityService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startInForeground()
+        try {
+            startInForeground()
+        } catch (denied: SecurityException) {
+            Logx.w("svc", "Bluetooth service permission unavailable")
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         val deps = (application as? DepsHolder)?.deps ?: return START_STICKY
 
         // Presence signals delivered by BleScanReceiver (offloaded scan woke us).
@@ -481,7 +487,12 @@ class ProximityService : Service() {
             override fun onReceive(c: Context?, i: Intent?) {
                 if (i?.action != BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED) return
                 if (i.getIntExtra(BluetoothProfile.EXTRA_STATE, -1) != BluetoothProfile.STATE_DISCONNECTED) return
-                if (deps.motion.source == MotionMonitor.Source.SIGMOTION && deps.proximity.isUnlocked) {
+                @Suppress("DEPRECATION")
+                val device = i.getParcelableExtra<android.bluetooth.BluetoothDevice>(android.bluetooth.BluetoothDevice.EXTRA_DEVICE)
+                val carAudio = try {
+                    device?.bluetoothClass?.deviceClass == android.bluetooth.BluetoothClass.Device.AUDIO_VIDEO_CAR_AUDIO
+                } catch (denied: SecurityException) { false }
+                if (carAudio && deps.motion.source == MotionMonitor.Source.SIGMOTION && deps.proximity.isUnlocked) {
                     Logx.d("svc", "car BT (HFP) disconnected while unlocked - sig-active (car exit)")
                     enterSigActive(deps, lowLatency = false, "car-bt-disconnect")
                 }

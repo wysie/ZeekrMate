@@ -8,6 +8,7 @@ import io.aawireless.wirelessaamanipulator.helpers.AAMessage;
 import io.aawireless.wirelessaamanipulator.helpers.ssl.NioSSL;
 
 public interface ServiceThreadPair {
+    boolean isProjectionRunning();
     public abstract void pushToPhone(AAMessage data);
     public abstract void pushToCar(AAMessage data);
     /** Send an (encrypted) message to the real car, fragmenting large payloads. */

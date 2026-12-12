@@ -1,5 +1,6 @@
 package com.openzeekr.app.remote
 
+import com.openzeekr.app.util.catchingFailure
 import android.util.Base64
 import com.openzeekr.app.config.ConfigStore
 import com.openzeekr.app.net.ApiClient
@@ -186,7 +187,7 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
                 // device. Stock heartbeats app/hb continuously; refresh our online
                 // status right before the command so the TSP doesn't reject execution
                 // (037005 "execution failed, please try again"). Best-effort.
-                runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
+                catchingFailure { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
                 // Issue #41: some commands (e.g. Sentry) the car silently ignores unless it is LOCKED,
                 // yet the cloud still 200s - so the app used to report a false "done". Block only when the
                 // car is POSITIVELY unlocked; an unknown/unavailable lock state fails open (we don't want a
@@ -236,7 +237,7 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
      *  blocks only on a definite `false`, so a status failure fails open. Assumes [send] already
      *  heartbeated (online), so this read is fresh. */
     private suspend fun isCarLocked(vehicle: VehicleRequest?): Boolean? =
-        runCatching {
+        catchingFailure {
             client.api.vehicleStatus(vehicle = vehicle).also {
                 it.requireVehicleAcceptance("Vehicle status is unavailable.")
             }.data?.let { VehicleStatus.parse(it) }
@@ -318,7 +319,7 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
     suspend fun status(vin: String = store.current().vin): CallResult<VehicleStatusBean> = withContext(Dispatchers.IO) {
         guarded {
             require(vin.isNotBlank() && store.current().vin == vin) { "Selected vehicle changed" }
-            runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
+            catchingFailure { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
             val resp = client.api.vehicleStatus(vehicle = VehicleRequest(vin))
             resp.requireVehicleAcceptance("Vehicle status is unavailable.")
             val obj = resp.data ?: error(resp.message ?: "status failed (code=${resp.code})")
@@ -438,10 +439,10 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
      */
     private suspend fun vehicleConfigInfo(vin: String): VehicleConfigInfo? {
         configCache[vin]?.let { return it }
-        val info = runCatching {
+        val info = catchingFailure {
             val url = "${store.current().azureHost}/overseas-app/ucd/service/vehicle/config/$vin"
             val data = client.api.vehicleConfig(url).data as? kotlinx.serialization.json.JsonObject
-                ?: return@runCatching null
+                ?: return@catchingFailure null
             fun str(v: kotlinx.serialization.json.JsonElement?) =
                 (v as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.trim().orEmpty()
             val exterior = data["exDecoration"] as? kotlinx.serialization.json.JsonObject
@@ -868,7 +869,7 @@ class InboxRepository(private val store: ConfigStore, private val client: ApiCli
     suspend fun readSummary(): CallResult<InboxReadSummary> = withContext(Dispatchers.IO) {
         guarded {
             require(store.current().overseasReady) { NOT_CONFIGURED }
-            runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
+            catchingFailure { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
             fetchSummary()
         }
     }
@@ -986,7 +987,7 @@ class JourneyRepository(private val store: ConfigStore, private val client: ApiC
         guarded {
             val cfg = store.current()
             require(vin.isNotBlank() && cfg.vin == vin) { "Select a vehicle and try again." }
-            runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
+            catchingFailure { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
             val resp = client.api.journalLogOnOff(
                 com.openzeekr.app.net.model.RemoteControlRequest(
                     command = if (on) "start" else "stop",
@@ -1032,7 +1033,7 @@ class JourneyRepository(private val store: ConfigStore, private val client: ApiC
             )
             var last: Throwable? = null
             repeat(attempts) { attempt ->
-                val r = runCatching { client.api.journeyTrips(body) }
+                val r = catchingFailure { client.api.journeyTrips(body) }
                 if (r.isSuccess) {
                     val response = r.getOrThrow()
                     response.requireVehicleAcceptance("Journey history is unavailable.")
@@ -1198,7 +1199,7 @@ class ScheduleRepository(private val store: ConfigStore, private val client: Api
     suspend fun chargePlan(vin: String): CallResult<ChargingPlanV1> = withContext(Dispatchers.IO) {
         guarded {
             requireSelectedVehicle(vin)
-            runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
+            catchingFailure { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
             readChargePlan(VehicleRequest(vin))
         }
     }
@@ -1224,7 +1225,7 @@ class ScheduleRepository(private val store: ConfigStore, private val client: Api
             requireSelectedVehicle(vin)
             val vehicle = VehicleRequest(vin)
             val request = chargePlanRequest(enabled, startTime, endTime, keepCharging, previous)
-            runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
+            catchingFailure { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
             val response = client.api.setChargingPlan(request, vehicle)
             response.requireVehicleAcceptance("The car didn’t accept the charging schedule.")
             if (response.success != true && response.code != "000000" && response.sessionId == null && response.data == null) {
@@ -1265,7 +1266,7 @@ class ScheduleRepository(private val store: ConfigStore, private val client: Api
                 require(vin.isNotBlank() && vin == store.current().vin) { "Selected vehicle changed" }
                 departuresMutex.withLock {
                     requireSelectedVehicle(vin)
-                    if (refreshSession) runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
+                    if (refreshSession) catchingFailure { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
                     readDepartures(VehicleRequest(vin))
                 }
             }
@@ -1305,7 +1306,7 @@ class ScheduleRepository(private val store: ConfigStore, private val client: Api
             guarded {
                 require(vin.isNotBlank() && vin == store.current().vin) { "Selected vehicle changed" }
                 val expected = departuresMutex.withLock {
-                    runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
+                    catchingFailure { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
                     val vehicle = VehicleRequest(vin)
                     val pending = pendingDepartureSlots.getOrPut(vin) { mutableSetOf() }
                     val target = if (command == CMD_CREATE) {

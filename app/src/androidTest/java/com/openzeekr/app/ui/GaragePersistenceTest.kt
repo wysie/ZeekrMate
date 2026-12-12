@@ -9,13 +9,14 @@ import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GaragePersistenceTest {
-    private val context = InstrumentationRegistry.getInstrumentation().context
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val name = "garage-test-" + UUID.randomUUID()
     private val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)
 
@@ -24,6 +25,85 @@ class GaragePersistenceTest {
         .apply { isAccessible = true }.newInstance(prefs)
 
     @After fun cleanUp() { context.deleteSharedPreferences(name) }
+
+    @Test fun overseasConfigurationSurvivesReopeningAndFillsOnlyMissingDefaults() {
+        val store = reopen()
+        store.update { it.copy(countryCode = "SG", baseUrl = "https://unit.invalid/",
+            overseasAccessKey = "custom-access", overseasSecretKey = "custom-secret", inboxAuthSecret = "custom-inbox",
+            hmacAccessKey = "custom-hmac", vinKey = "") }
+        val saved = reopen().current()
+        assertEquals("SG", saved.countryCode)
+        assertEquals("https://unit.invalid/", saved.baseUrl)
+        assertEquals("custom-access", saved.overseasAccessKey)
+        assertEquals("custom-secret", saved.overseasSecretKey)
+        assertEquals("custom-inbox", saved.inboxAuthSecret)
+        assertEquals("custom-hmac", saved.hmacAccessKey)
+        assertTrue(saved.vinKey == com.openzeekr.app.config.SecretsConfig.fromBuildDefaults().vinKey)
+    }
+
+    @Test fun digitalKeyLookupUsesNewRegionWithoutAProcessRestart() = kotlinx.coroutines.runBlocking {
+        val store = reopen()
+        val hosts = mutableListOf<String>()
+        val transport = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            hosts += chain.request().url.host
+            okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(200).message("fixture")
+                .body("""{"code":"000000","data":{"phonePassword":"fixture"}}""".toResponseBody())
+                .build()
+        }.build()
+        val provisioning = com.openzeekr.app.ble.DkProvisioning(store,
+            com.openzeekr.app.ble.DkIdentity.get(context), com.openzeekr.app.ble.DkBleManager.get(context), transport)
+        for (host in listOf("one.invalid", "two.invalid")) {
+            store.update { it.copy(baseUrl = "https://$host/") }
+            assertEquals("fixture", provisioning.fetchCccPairingCode().getOrThrow())
+        }
+        assertEquals(listOf("one.invalid", "two.invalid"), hosts)
+    }
+
+    @Test fun expiryOfOldSessionCannotSignOutReplacementSession() {
+        val store = reopen()
+        store.update { it.copy(accessToken = "new-fixture", azureToken = "azure", xchangerToken = "exchange") }
+        assertTrue(!store.expireSession("old-fixture"))
+        assertEquals("new-fixture", store.current().accessToken)
+        assertTrue(store.expireSession("new-fixture"))
+        val saved = reopen().current()
+        assertTrue(listOf(saved.accessToken, saved.azureToken, saved.xchangerToken).all { it.isBlank() })
+    }
+
+    @Test fun unreadableProtectedFixtureReopensEmptyAndKeepsOldFile() {
+        val files = mutableSetOf<String>()
+        val isolated = object : android.content.ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(key: String, mode: Int): SharedPreferences {
+                files.add(key)
+                return context.getSharedPreferences("$name-$key", mode)
+            }
+        }
+        val build = ConfigStore.Companion::class.java.getDeclaredMethod("build", Context::class.java)
+            .apply { isAccessible = true }
+        fun open() = build.invoke(ConfigStore.Companion, isolated) as ConfigStore
+        val original = "openzeekr_secure_config"
+        try {
+            open().update { it.copy(accessToken = "fixture-session", carNickname = "fixture-original") }
+            val oldFile = isolated.getSharedPreferences(original, Context.MODE_PRIVATE)
+            val entry = oldFile.all.keys.single { !it.startsWith("__androidx_security_crypto_") }
+            // Damage one authenticated value in this test-only file without touching any master key.
+            val bytes = android.util.Base64.decode(oldFile.getString(entry, null), android.util.Base64.DEFAULT)
+            bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
+            val damaged = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+            assertTrue(oldFile.edit().putString(entry, damaged).commit())
+            val recovered = open()
+            assertTrue(recovered.current().accessToken.isEmpty())
+            assertTrue(com.openzeekr.app.config.SecurePreferences.needsNotice(isolated))
+            assertTrue(damaged == oldFile.getString(entry, null))
+            recovered.update { it.copy(carNickname = "fixture-new") }
+            assertEquals("fixture-new", open().current().carNickname)
+        } finally {
+            val keys = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            files.filter { it.startsWith(original + "_") }.forEach { keys.deleteEntry(it) }
+            files.forEach { context.deleteSharedPreferences("$name-$it") }
+        }
+    }
 
     @Test fun parallelEditsSurviveReload() {
         val store = reopen()

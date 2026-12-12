@@ -32,6 +32,9 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,6 +78,7 @@ internal class StudioClimateState(
     val wheelHeatStatus: String,
     val showWheelHeat: Boolean,
     val seats: List<StudioSeat>,
+    val canLower: Boolean, val canRaise: Boolean,
 )
 
 internal class StudioClimateActions(
@@ -135,10 +139,10 @@ internal fun StudioClimate(s: StudioClimateState, a: StudioClimateActions) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.vehicle_set_temperature), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold,
                     color = Brand.text, modifier = Modifier.weight(1f))
-                StepSquare(stringResource(R.string.vehicle_step_minus), stringResource(R.string.vehicle_temp_lower_cd), a.onTempDown)
+                StepSquare(stringResource(R.string.vehicle_step_minus), stringResource(R.string.vehicle_temp_lower_cd), s.canLower, a.onTempDown)
                 Text(s.setTemp, fontFamily = Brand.display, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Brand.text,
                     textAlign = TextAlign.Center, maxLines = 1, modifier = Modifier.defaultMinSize(minWidth = 84.dp))
-                StepSquare(stringResource(R.string.vehicle_step_plus), stringResource(R.string.vehicle_temp_raise_cd), a.onTempUp)
+                StepSquare(stringResource(R.string.vehicle_step_plus), stringResource(R.string.vehicle_temp_raise_cd), s.canRaise, a.onTempUp)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Preset(Icons.Filled.AcUnit, stringResource(R.string.vehicle_rapid_cool), s.rapidCool, Brand.accent, Brand.onAccent, Modifier.weight(1f), a.onRapidCool)
@@ -151,7 +155,7 @@ internal fun StudioClimate(s: StudioClimateState, a: StudioClimateActions) {
                 Icon(Icons.Filled.Air, null, tint = tint, modifier = Modifier.size(22.dp))
             }
             ToggleTile(stringResource(R.string.vehicle_defrost), s.defrostOn, Modifier.weight(1f), a.onDefrost) { tint ->
-                Icon(Icons.Filled.AcUnit, null, tint = tint, modifier = Modifier.size(22.dp))
+                Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_windscreen_defrost), null, tint = tint, modifier = Modifier.size(22.dp))
             }
             if (s.showWheelHeat) ToggleTile(stringResource(R.string.vehicle_wheel_heat), s.wheelHeatOn,
                 Modifier.weight(1f), a.onWheelHeat, s.wheelHeatStatus) { tint ->
@@ -174,10 +178,30 @@ internal fun StudioClimate(s: StudioClimateState, a: StudioClimateActions) {
                     color = Brand.text, modifier = Modifier.weight(1f))
                 Text(stringResource(R.string.vehicle_seats_hint), fontSize = 12.sp, color = Brand.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            seats.chunked(2).forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    row.forEach { seat -> SeatTile(seat, Modifier.weight(1f)) }
-                    repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
+            val hasHeat = seats.any { it.showHeat }
+            val hasVent = seats.any { it.showCool }
+            var ventSelected by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+            val vent = hasVent && (ventSelected || !hasHeat)
+            if (hasHeat && hasVent) StudioSegmented(
+                listOf(stringResource(R.string.vehicle_seat_heat), stringResource(R.string.vehicle_label_vent)),
+                selected = if (vent) 1 else 0, onSelect = { ventSelected = it == 1 },
+            )
+            val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
+            s.seats.chunked(2).forEach { row ->
+                if (row.any { if (vent) it.showCool else it.showHeat }) {
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            row.forEach { seat ->
+                                if (if (vent) seat.showCool else seat.showHeat) {
+                                    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides direction) {
+                                        SeatTile(seat, vent, Modifier.weight(1f))
+                                    }
+                                } else Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -185,10 +209,10 @@ internal fun StudioClimate(s: StudioClimateState, a: StudioClimateActions) {
 }
 
 @Composable
-private fun StepSquare(symbol: String, description: String, onClick: () -> Unit) {
+private fun StepSquare(symbol: String, description: String, enabled: Boolean, onClick: () -> Unit) {
     Box(
-        Modifier.size(44.dp).clip(MaterialTheme.shapes.small).background(Brand.surface2)
-            .clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = description },
+        Modifier.size(48.dp).clip(MaterialTheme.shapes.small).background(Brand.surface2)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) { Text(symbol, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = Brand.text) }
 }
@@ -197,7 +221,7 @@ private fun StepSquare(symbol: String, description: String, onClick: () -> Unit)
 private fun Preset(icon: ImageVector, label: String, active: Boolean, color: Color, onColor: Color, modifier: Modifier, onClick: () -> Unit) {
     val shape = MaterialTheme.shapes.small
     Row(
-        modifier.heightIn(min = 44.dp).clip(shape).background(if (active) color else Color.Transparent).border(1.5.dp, color, shape)
+        modifier.heightIn(min = 48.dp).clip(shape).background(if (active) color else Color.Transparent).border(1.5.dp, color, shape)
             .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
@@ -230,18 +254,16 @@ private fun ToggleTile(
 }
 
 @Composable
-private fun SeatTile(seat: StudioSeat, modifier: Modifier) {
+private fun SeatTile(seat: StudioSeat, vent: Boolean, modifier: Modifier) {
     Column(
         modifier.clip(MaterialTheme.shapes.small).background(Brand.surface2).padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 6.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(seat.label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (seat.showHeat) SeatLevelRow(Icons.Filled.Whatshot, stringResource(R.string.vehicle_seat_heat), seat.control.heat, seat.control.heatRequested, Brand.energy, seat.control.cycleHeat)
-        if (seat.control.heatRequested || seat.control.coolRequested) {
-            Text(stringResource(R.string.result_checking), fontSize = 10.sp, color = Brand.muted)
-        }
-        // Ventilated seats only where the car has them.
-        if (seat.showCool) SeatLevelRow(Icons.Filled.Air, stringResource(R.string.vehicle_label_vent), seat.control.cool, seat.control.coolRequested, Brand.accent, seat.control.cycleCool)
+        if (vent) SeatLevelRow(Icons.Filled.Air, stringResource(R.string.vehicle_label_vent), seat.control.cool,
+            seat.control.coolRequested, Brand.accent, seat.control.cycleCool)
+        else SeatLevelRow(Icons.Filled.Whatshot, stringResource(R.string.vehicle_seat_heat), seat.control.heat,
+            seat.control.heatRequested, Brand.energy, seat.control.cycleHeat)
     }
 }
 
@@ -251,7 +273,7 @@ private fun SeatLevelRow(icon: ImageVector, label: String, level: Int?, requeste
     val tint = if ((level ?: 0) > 0) color else Brand.muted
     val levelText = climateLevelLabel(level, requested)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(MaterialTheme.shapes.small)
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(MaterialTheme.shapes.small)
             .clickable(role = Role.Button, onClick = onClick).semantics { stateDescription = levelText },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -260,7 +282,8 @@ private fun SeatLevelRow(icon: ImageVector, label: String, level: Int?, requeste
         AutoSizeText(label, color = tint, maxFontSize = 12.5.sp, minFontSize = 9.sp, fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Start, modifier = Modifier.weight(1f))
         Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            if (level == null) Text(stringResource(R.string.vehicle_dash), color = Brand.muted)
+            if (requested) androidx.compose.material3.CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            else if (level == null) Text(stringResource(R.string.vehicle_dash), color = Brand.muted)
             else repeat(3) { i ->
                 Box(Modifier.size(width = 14.dp, height = 6.dp).clip(RoundedCornerShape(3.dp)).background(if (i < level) color else Brand.surface3))
             }

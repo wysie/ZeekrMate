@@ -1,5 +1,6 @@
 package com.openzeekr.app
 
+import com.openzeekr.app.util.catchingFailure
 import android.app.Activity
 import android.app.Application
 import android.net.ConnectivityManager
@@ -78,7 +79,7 @@ class App : Application(), DepsHolder {
                 val config = deps.config.current()
                 if (config.accessToken.isNotBlank()) {
                     val selection = WidgetSelection.from(config)
-                    val r = runCatching { AccountLogin(deps.config).heartbeat() }
+                    val r = catchingFailure { AccountLogin(deps.config).heartbeat() }
                     if (r.isSuccess) {
                         val current = deps.config.current()
                         if (selection != null && selection == WidgetSelection.from(current) && config.baseUrl == current.baseUrl) {

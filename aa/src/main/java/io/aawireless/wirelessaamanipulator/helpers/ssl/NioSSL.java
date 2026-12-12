@@ -7,11 +7,8 @@ import android.util.Log;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.nio.channels.Selector;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.io.ByteArrayOutputStream;
 
-import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
 import javax.net.ssl.SSLEngineResult;
 import javax.net.ssl.SSLException;
@@ -20,41 +17,14 @@ import io.aawireless.wirelessaamanipulator.helpers.streams.InOutStream;
 
 public class NioSSL extends NioSslPeer {
 
-    private String TAG = "AAGateWay";
-    private final ExecutorService decryptThread = Executors.newSingleThreadExecutor();
-
-    /**
-     * Declares if the server is active to serve and create new connections.
-     */
-    private boolean active;
-
-    /**
-     * The context will be initialized with a specific SSL/TLS protocol and will then be used
-     * to create {@link SSLEngine} classes for each new connection that arrives to the server.
-     */
-    private SSLContext context;
-
-    /**
-     * A part of Java NIO that will be used to serve all connections to the server in one thread.
-     */
-    private Selector selector;
     private final SSLEngine engine;
-
-
-    /**
-     * Server is designed to apply an SSL/TLS protocol and listen to an IP address and port.
-     *
-     * @throws Exception
-     */
-
 
     public NioSSL(SSLEngine engine, InOutStream stream, boolean client, String tag) throws Exception {
         this.engine = engine;
         this.inoutStram = stream;
         if (this.engine.getUseClientMode() != client) throw new IllegalStateException("Unexpected TLS role.");
         this.engine.beginHandshake();
-        this.TAG=tag;
-        Log.d(TAG, "Begin handshake");
+        Log.d(tag, "Begin handshake");
 
         if (!doHandshake(this.engine, tag) || engine.isInboundDone() || engine.isOutboundDone()) {
             throw new javax.net.ssl.SSLHandshakeException("Projection handshake did not complete.");
@@ -62,58 +32,38 @@ public class NioSSL extends NioSslPeer {
         engine.getSession().getPeerCertificates(); // Fails closed if the session has no authenticated peer.
     }
 
-    /**
-     * Release this TLS engine. Marks the {@link SSLEngine} closed (freeing its native SSL
-     * context promptly instead of waiting for GC) and closes the NIO selector if one was ever
-     * opened. The underlying transport ({@link InOutStream}) is owned and closed by the
-     * simulator, not here. Safe to call more than once and from any thread.
-     */
-    public void close() {
-        try { engine.closeOutbound(); } catch (Exception ignored) {}
-        try { if (selector != null) selector.close(); } catch (Exception ignored) {}
+    /** The simulator owns the transport and closes it separately. */
+    public synchronized void close() {
+        engine.closeOutbound();
     }
-
 
     public synchronized byte[] decrypt(byte[] encoded_data, int pos, int i) throws IOException {
 
-        ByteBuffer inData=ByteBuffer.allocate(i);
-        inData.put(encoded_data, pos, i);
-        inData.flip();
-
-        //peerNetData.clear();
-        // peerNetData.put(encoded_data, pos, i);
-        // peerNetData.flip();
-
-        byte[] response = null;
-        while (inData.hasRemaining()) {
+        // readraw() has assembled one complete length-delimited projection frame.
+        ByteBuffer input = ByteBuffer.wrap(encoded_data, pos, i).slice();
+        ByteArrayOutputStream output = new ByteArrayOutputStream(i);
+        while (input.hasRemaining()) {
             peerAppData.clear();
-            SSLEngineResult result = engine.unwrap(inData, peerAppData);
-
+            SSLEngineResult result = engine.unwrap(input, peerAppData);
+            peerAppData.flip();
+            byte[] part = new byte[peerAppData.remaining()];
+            peerAppData.get(part);
+            output.write(part);
             switch (result.getStatus()) {
                 case OK:
-                    peerAppData.flip();
-                    response = new byte[peerAppData.remaining()];
-                    peerAppData.get(response);
-
+                    if (result.bytesConsumed() == 0 && result.bytesProduced() == 0)
+                        throw new SSLException("Projection TLS reader made no progress");
                     break;
                 case BUFFER_OVERFLOW:
-                    Log.d(TAG, "Buffer overflow, we need more network data");
                     peerAppData = enlargeApplicationBuffer(engine, peerAppData);
                     break;
                 case BUFFER_UNDERFLOW:
-                    inData = handleBufferUnderflow(engine, inData);
-                    break;
+                    throw new SSLException("Incomplete TLS record in projection frame");
                 case CLOSED:
-                    Log.d("AA_GATEWAY_SERVER", "Client wants to close connection...");
-                    // closeConnection(socketChannel, engine);
-                    Log.d("AA_GATEWAY_SERVER", "Goodbye client!");
-                    return response;
-                default:
-                    throw new IllegalStateException("Invalid SSL status: " + result.getStatus());
+                    throw new SSLException("Projection TLS connection closed");
             }
         }
-
-        return response;
+        return output.toByteArray();
     }
 
 
@@ -129,33 +79,27 @@ public class NioSSL extends NioSslPeer {
         }
         myAppData.flip();
 
-        while (true) {
+        ByteArrayOutputStream output = new ByteArrayOutputStream(myAppData.remaining());
+        do {
             myNetData.clear();
-
             SSLEngineResult result = engine.wrap(myAppData, myNetData);
-
+            myNetData.flip();
+            byte[] part = new byte[myNetData.remaining()];
+            myNetData.get(part);
+            output.write(part);
             switch (result.getStatus()) {
-                case OK: {
-                    myNetData.flip();
-                    byte[] out = new byte[myNetData.remaining()];
-                    myNetData.get(out);
-                    return out; // ✅ return TLS ciphertext bytes
-                }
-
+                case OK:
+                    if (myAppData.hasRemaining() && result.bytesConsumed() == 0)
+                        throw new SSLException("Projection TLS writer made no progress");
+                    break;
                 case BUFFER_OVERFLOW:
                     myNetData = enlargePacketBuffer(engine, myNetData);
-                    continue; // retry wrap
-
-                case BUFFER_UNDERFLOW:
-                    throw new SSLException("Buffer underflow after wrap (unexpected).");
-
-                case CLOSED:
-                    throw new SSLException("SSLEngine closed during wrap.");
-
+                    continue;
                 default:
-                    throw new IllegalStateException("Invalid SSL status: " + result.getStatus());
+                    throw new SSLException("Could not encrypt projection frame: " + result.getStatus());
             }
-        }
+        } while (myAppData.hasRemaining());
+        return output.toByteArray();
     }
 
 

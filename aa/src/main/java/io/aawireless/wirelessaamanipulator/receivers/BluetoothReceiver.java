@@ -60,6 +60,29 @@ public class BluetoothReceiver extends BroadcastReceiver {
         // Bluetooth device, so without this guard an old phone would crash on any BT connection.)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return;
 
+        onSupportedDevice(context, intent);
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    void onSupportedDevice(Context context, Intent intent) {
+        if (context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            ACL_CONNECTED_ADDRS.clear();
+            ourDevice = null;
+            return;
+        }
+        try {
+            handleBroadcast(context, intent);
+        } catch (SecurityException denied) {
+            ACL_CONNECTED_ADDRS.clear();
+            ourDevice = null;
+            Log.w(TAG, "Bluetooth permission unavailable");
+        }
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
+    private void handleBroadcast(Context context, Intent intent) {
         // Master on/off gate: the Android Auto Enhancement feature is opt-in (default off). The
         // host app stores it in the same AA_SETTINGS prefs store under "aa_enabled". When off, do
         // nothing at all - no projection service is ever started.

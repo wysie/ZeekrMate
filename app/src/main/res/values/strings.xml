@@ -1214,4 +1214,8 @@
     <string name="aa_peer_changed">Connection blocked. The head unit presented this different fingerprint. Verify it before forgetting the previous certificate and reconnecting.</string>
     <string name="aa_peer_forget">Forget trusted certificate</string>
     <string name="aa_peer_approve">Trust verified certificate</string>
+    <string name="location_copy_address">Copy location</string>
+    <string name="location_retry_map">Map unavailable · Retry</string>
+    <string name="location_recenter">Centre map on car</string>
+    <string name="storage_recovery_notice">Android could no longer read some protected data on this phone. Sign in again if prompted. If your digital key is missing, open Digital Key to set it up again.</string>
 </resources>

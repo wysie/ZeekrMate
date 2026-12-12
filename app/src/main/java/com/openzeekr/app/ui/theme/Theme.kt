@@ -331,7 +331,7 @@ fun OpenZeekrTheme(themeKey: String = ThemeKeys.DEFAULT, content: @Composable ()
     }
 
     val base = LocalDensity.current
-    val clamped = if (base.fontScale > MAX_FONT_SCALE) Density(base.density, MAX_FONT_SCALE) else base
+    val clamped = if (p.style != AppStyle.STUDIO && base.fontScale > MAX_FONT_SCALE) Density(base.density, MAX_FONT_SCALE) else base
     CompositionLocalProvider(LocalDensity provides clamped) {
         MaterialTheme(
             colorScheme = when (p) { ClassicDark -> ClassicScheme; StudioDark -> StudioDarkScheme; else -> StudioLightScheme },

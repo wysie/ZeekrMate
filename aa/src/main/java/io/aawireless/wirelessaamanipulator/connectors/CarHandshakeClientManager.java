@@ -43,6 +43,13 @@ public final class CarHandshakeClientManager {
         }
     }
 
+    /** A new service must not reuse the closing service's handshake callbacks. */
+    public static void detach(CarHandshakeClient closing) {
+        synchronized (LOCK) {
+            if (current == closing) current = null;
+        }
+    }
+
     /** Stops the currently running client (if any). */
     public static void shutdown() {
         synchronized (LOCK) {

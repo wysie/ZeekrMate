@@ -52,6 +52,16 @@ class MainActivity : ComponentActivity() {
         setContent {
             val cfg by deps.config.config.collectAsState()
             OpenZeekrTheme(cfg.theme) {
+                val recovery = com.openzeekr.app.config.SecurePreferences
+                var showRecovery by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(recovery.needsNotice(this)) }
+                if (showRecovery) {
+                    val dismiss = { recovery.acknowledge(this); showRecovery = false }
+                    androidx.compose.material3.AlertDialog(onDismissRequest = dismiss,
+                        text = { androidx.compose.material3.Text(getString(R.string.storage_recovery_notice)) },
+                        confirmButton = { androidx.compose.material3.TextButton(onClick = dismiss) {
+                            androidx.compose.material3.Text(getString(android.R.string.ok))
+                        } })
+                }
                 // The system bars are transparent and the app draws behind them, so their icons must suit the
                 // APP's ground (which may differ from the phone's own light/dark setting), and the system must
                 // not lay its own contrast scrim over our bottom bar.

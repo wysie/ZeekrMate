@@ -1,5 +1,6 @@
 package com.openzeekr.app.ble
 
+import com.openzeekr.app.util.catchingFailure
 import com.openzeekr.app.util.Logx
 
 /**
@@ -37,7 +38,7 @@ class DkLockController(
     private suspend fun actuate(ctrl: Byte, label: String, expectedVin: String?): Boolean {
         Logx.d("lock", "$label requested")
         if (!ensureSession()) { Logx.w("lock", "$label: no live session (refresh failed)"); return false }
-        var r = runCatching { session.control(ctrl, ACK_TIMEOUT_MS, expectedVin) }.getOrElse { ControlResult.WRITE_FAILED }
+        var r = catchingFailure { session.control(ctrl, ACK_TIMEOUT_MS, expectedVin) }.getOrElse { ControlResult.WRITE_FAILED }
         Logx.d("lock", "$label -> $r")
         if (r == ControlResult.CONFIRMED) return true
         if (r == ControlResult.REJECTED) { Logx.w("lock", "$label rejected by the car"); return false }
@@ -45,7 +46,7 @@ class DkLockController(
         // the GATT stayed up). Rebuild a fresh session and retry once.
         Logx.w("lock", "$label $r - refreshing the DK session and retrying once")
         if (!refresh()) { Logx.w("lock", "$label: session refresh failed"); return false }
-        r = runCatching { session.control(ctrl, ACK_TIMEOUT_MS, expectedVin) }.getOrElse { ControlResult.WRITE_FAILED }
+        r = catchingFailure { session.control(ctrl, ACK_TIMEOUT_MS, expectedVin) }.getOrElse { ControlResult.WRITE_FAILED }
         Logx.d("lock", "$label (after refresh) -> $r")
         return r == ControlResult.CONFIRMED
     }
@@ -54,7 +55,7 @@ class DkLockController(
      *  else fall back to a full refresh (fresh link + handshake). Returns whether a session is up. */
     private suspend fun ensureSession(): Boolean {
         if (session.isEstablished) return true
-        runCatching { session.establish() }
+        catchingFailure { session.establish() }
             .onSuccess { return true }
             .onFailure { Logx.w("lock", "establish failed: ${it.message} - refreshing") }
         return refresh()

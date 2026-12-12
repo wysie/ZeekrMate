@@ -22,7 +22,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -93,7 +92,6 @@ internal class StudioScheduleActions(
     val onSaveCharge: () -> Unit,
     val onRetryCharge: () -> Unit,
     val onToggleDeparture: (BookingTravelSetting, Boolean) -> Unit,
-    val onDeleteDeparture: (BookingTravelSetting) -> Unit,
     val onAddDeparture: () -> Unit,
     val onEditDeparture: (BookingTravelSetting) -> Unit,
 )
@@ -116,7 +114,7 @@ internal fun StudioSchedule(
                 else -> s.departures.forEach { d ->
                     StudioDeparture(
                         departureView(d), enabled = !s.departuresSaving,
-                        onToggle = { on -> a.onToggleDeparture(d, on) }, onDelete = { a.onDeleteDeparture(d) },
+                        onToggle = { on -> a.onToggleDeparture(d, on) },
                         onEdit = { a.onEditDeparture(d) },
                     )
                 }
@@ -177,9 +175,9 @@ internal fun StudioSchedule(
     }
 }
 
-/** The edit target, enable switch and delete action have independent touch targets. */
+/** The edit target and enable switch have independent touch targets. */
 @Composable
-private fun StudioDeparture(v: DepartureView, enabled: Boolean, onToggle: (Boolean) -> Unit, onDelete: () -> Unit, onEdit: () -> Unit) {
+private fun StudioDeparture(v: DepartureView, enabled: Boolean, onToggle: (Boolean) -> Unit, onEdit: () -> Unit) {
     val warmUp = listOfNotNull(
         stringResource(R.string.vehicle_climate).takeIf { v.climate },
         stringResource(R.string.sched_seat_ventilation).takeIf { v.ventilation },
@@ -215,9 +213,7 @@ private fun StudioDeparture(v: DepartureView, enabled: Boolean, onToggle: (Boole
             checked = v.enabled, onCheckedChange = onToggle, enabled = enabled, colors = brandSwitchColors(),
             modifier = Modifier.semantics { contentDescription = switchLabel },
         )
-        androidx.compose.material3.IconButton(onClick = onDelete, enabled = enabled) {
-            Icon(Icons.Filled.DeleteOutline, stringResource(R.string.design_delete_departure, v.name), tint = Brand.muted)
-        }
+
     }
 }
 
@@ -286,7 +282,7 @@ private fun StudioLoadingRow() {
 
 /** Studio layout for the shared departure editor. */
 @Composable
-internal fun StudioDepartureDialog(
+internal fun StudioDepartureSheet(
     title: String, saveLabel: String,
     name: String, onName: (String) -> Unit,
     /** "HH:mm". */
@@ -297,32 +293,16 @@ internal fun StudioDepartureDialog(
     comfortFields: @Composable () -> Unit,
     canSave: Boolean, onSave: () -> Unit, onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title, fontFamily = Brand.display, fontWeight = FontWeight.SemiBold) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                StudioTextField(name, onName, stringResource(R.string.sched_name))
-                StudioRow(stringResource(R.string.sched_departure_time), onClick = onPickTime) {
-                    Text(time, fontFamily = Brand.display, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Brand.accent,
-                        maxLines = 1, softWrap = false)
-                }
-                DepartureRepeatPicker(cycle, onCycle, dayLabels, days, onToggleDay)
-                comfortFields()
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = canSave, onClick = onSave,
-                colors = ButtonDefaults.textButtonColors(contentColor = Brand.accent, disabledContentColor = Brand.faint)) {
-                Text(saveLabel, fontWeight = FontWeight.SemiBold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, colors = ButtonDefaults.textButtonColors(contentColor = Brand.muted)) {
-                Text(stringResource(R.string.sched_cancel))
-            }
-        },
-    )
+    StudioSheet(onDismiss, title) {
+        StudioTextField(name, onName, stringResource(R.string.sched_name))
+        StudioRow(stringResource(R.string.sched_departure_time), onClick = onPickTime) {
+            Text(time, fontFamily = Brand.display, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Brand.accent)
+        }
+        DepartureRepeatPicker(cycle, onCycle, dayLabels, days, onToggleDay)
+        comfortFields()
+        StudioButton(saveLabel, Modifier.fillMaxWidth(), enabled = canSave, onClick = onSave)
+        StudioButton(stringResource(R.string.sched_cancel), Modifier.fillMaxWidth(), StudioButtonStyle.Outline, onClick = onDismiss)
+    }
 }
 
 /** Both layouts share the Once/Cycle selector and the weekday picker. */
@@ -353,7 +333,7 @@ internal fun DepartureRepeatPicker(
 private fun DayToggle(label: String, on: Boolean, onToggle: () -> Unit) {
     val shape = MaterialTheme.shapes.small
     Box(
-        Modifier.defaultMinSize(minWidth = 44.dp, minHeight = 44.dp).clip(shape)
+        Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp).clip(shape)
             .background(if (on) Brand.tint(Brand.accent) else Brand.surface2)
             .border(1.dp, if (on) Brand.accent else Color.Transparent, shape)
             .toggleable(value = on, role = Role.Checkbox, onValueChange = { onToggle() }).padding(horizontal = 10.dp),

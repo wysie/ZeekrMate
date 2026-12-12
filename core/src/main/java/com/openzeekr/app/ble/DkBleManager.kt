@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -369,7 +370,7 @@ class DkBleManager(base: Context) : DkTransport {
         lastError = null
         connectingFromCache = true
         advBroadcastRnd = lastRnd
-        Logx.d("ble", "reconnectLast -> ${dev.address} (no scan, rnd=${lastRnd?.joinToString("") { "%02x".format(it) } ?: "?"})")
+        Logx.d("ble", "reconnectLast -> ${dev.address} (no scan, advert available=${lastRnd != null})")
         _state.value = State.CONNECTING
         connectDevice(dev)
         return true
@@ -440,7 +441,7 @@ class DkBleManager(base: Context) : DkTransport {
             }
         lastDevice = r.device; lastRnd = rnd; lastMatchMs = System.currentTimeMillis()
         Logx.d("ble", "presence: primed ${r.device.address} rssi=${r.rssi} " +
-            "rnd=${rnd.joinToString("") { "%02x".format(it) }} from offloaded result (no scan needed)")
+            "from offloaded result (no scan needed)")
         return true
     }
 
@@ -484,15 +485,13 @@ class DkBleManager(base: Context) : DkTransport {
                 } ?: "none"
                 Logx.d("ble", "adv $addr rssi=${result.rssi} name=${name ?: "?"} " +
                     "uuids=${uuids?.joinToString { it.uuid.toString() } ?: "none"} svcData=[$svcData] mfr=[$mfrIds] " +
-                    // Full raw advert bytes - lets us derive the hardware ScanFilter (company id +
-                    // constant/masked bytes) for the PendingIntent offloaded screen-off scan.
-                    "raw=${rec?.bytes?.joinToString("") { "%02x".format(it) } ?: ""}")
+                    "size=${rec?.bytes?.size ?: 0}")
             }
             // The DK broadcast-random rides a separate manufacturer-data PDU; capture it per-MAC
             // from every advert so it's ready whichever PDU triggers the name match.
             if (rndByMac[addr] == null) parseBroadcastRnd(rec?.bytes)?.let {
                 rndByMac[addr] = it
-                Logx.d("ble", "broadcastRnd[$addr]=${it.joinToString("") { b -> "%02x".format(b) }}")
+                Logx.d("ble", "received broadcast data")
             }
             // Software match (the foreground scan is unfiltered): any ONE of these = our car.
             // Loosened from startsWith("Zeekr") to contains, and added service-data + DK mfr id, so a
@@ -518,7 +517,7 @@ class DkBleManager(base: Context) : DkTransport {
                 advBroadcastRnd = rnd
                 lastDevice = dev; lastRnd = rnd   // cache for a scan-free forced reconnect
                 lastMatchMs = System.currentTimeMillis(); connectingFromCache = false
-                Logx.d("ble", "match by $why rnd=${rnd.joinToString("") { "%02x".format(it) }} -> connecting $addr")
+                Logx.d("ble", "match by $why -> connecting $addr")
                 stopScanInternal(scanner)
                 _state.value = State.CONNECTING
                 connectDevice(dev)
@@ -847,13 +846,9 @@ class DkBleManager(base: Context) : DkTransport {
         disconnect()
         delay(800) // let the stack settle and the car release the stale session before reconnecting
         if (!reconnectLast()) connect(null)
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            if (_state.value == State.SESSION_READY) { Logx.d("ble", "refreshSession: SESSION_READY"); return true }
-            delay(200)
-        }
-        Logx.w("ble", "refreshSession: timed out in ${_state.value}")
-        return _state.value == State.SESSION_READY
+        val result = withTimeoutOrNull(timeoutMs) { state.first { it == State.SESSION_READY || it == State.ERROR } }
+        if (result != State.SESSION_READY) Logx.w("ble", "refreshSession ended in ${_state.value}")
+        return result == State.SESSION_READY
     }
 
     // ---------------- GATT callbacks ----------------
@@ -906,6 +901,7 @@ class DkBleManager(base: Context) : DkTransport {
 
         @SuppressLint("MissingPermission")
         override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
+            if (g !== gatt) return
             maxChunk = (mtu - 3).coerceAtLeast(20)
             Logx.d("ble", "mtu=$mtu maxChunk=$maxChunk -> discoverServices")
             g.discoverServices()
@@ -926,14 +922,17 @@ class DkBleManager(base: Context) : DkTransport {
         }
 
         override fun onCharacteristicWrite(g: BluetoothGatt, ch: BluetoothGattCharacteristic, status: Int) {
+            if (g !== gatt) return
             writeAck?.complete(status == BluetoothGatt.GATT_SUCCESS)
         }
 
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
+            if (g !== gatt) return
             notifyStep?.complete(status == BluetoothGatt.GATT_SUCCESS)
         }
 
         override fun onReadRemoteRssi(g: BluetoothGatt, rssi: Int, status: Int) {
+            if (g !== gatt) return
             rssiReadPending = false   // the read answered (success or not) -> link is alive
             if (status == BluetoothGatt.GATT_SUCCESS) lastRemoteRssi = rssi
         }
@@ -941,10 +940,12 @@ class DkBleManager(base: Context) : DkTransport {
         // API < 33
         @Deprecated("Deprecated in API 33")
         override fun onCharacteristicChanged(g: BluetoothGatt, ch: BluetoothGattCharacteristic) {
+            if (g !== gatt) return
             @Suppress("DEPRECATION") onNotify(ch.uuid, ch.value ?: ByteArray(0))
         }
         // API >= 33
         override fun onCharacteristicChanged(g: BluetoothGatt, ch: BluetoothGattCharacteristic, value: ByteArray) {
+            if (g !== gatt) return
             onNotify(ch.uuid, value)
         }
     }
@@ -991,7 +992,7 @@ class DkBleManager(base: Context) : DkTransport {
             // Count consecutive handshake failures and, past a threshold, back off AUTO reconnects for a
             // growing window so a car that won't complete the DK handshake can't cause an endless
             // connect/stall/drop/reconnect thrash. A user-initiated connect clears this (resetHandshakeBackoff).
-            handshakeFailStreak++
+            handshakeFailStreak = (handshakeFailStreak + 1).coerceAtMost(HANDSHAKE_FAIL_THRESHOLD + 2)
             // A cached reconnect whose broadcast-random went stale connects fine but stalls at 0x0101
             // (no 0x0102). Drop the cache so the next attempt scans for the car's current advert.
             if (connectingFromCache) { lastDevice = null; lastRnd = null; connectingFromCache = false }
@@ -1119,11 +1120,10 @@ class DkBleManager(base: Context) : DkTransport {
             val f = DkFrame.decode(frameBytes)
             lastInboundMs = System.currentTimeMillis() // the car is talking = activity
             runCatching { onInboundActivity?.invoke() }
-            Logx.d("ble", "<- frame cmd=0x${f.cmdId.toString(16)} ${DkProtocol.name(f.cmdId)} body=${f.body.size}B " +
-                "hex=${f.body.take(64).joinToString("") { "%02x".format(it) }}")
+            Logx.d("ble", "<- frame cmd=0x${f.cmdId.toString(16)} ${DkProtocol.name(f.cmdId)} body=${f.body.size}B")
             inboundHandler?.invoke(f.cmdId, f.body)
         } catch (e: DkFrameException) {
-            Logx.w("ble", "bad inbound frame: ${e.message} raw=${frameBytes.take(48).joinToString("") { "%02x".format(it) }}")
+            Logx.w("ble", "bad inbound frame: ${e.message} (${frameBytes.size} bytes)")
         }
     }
 
@@ -1193,7 +1193,12 @@ class DkBleManager(base: Context) : DkTransport {
                 Logx.d("ble", "beacon: advertising (mfr=0x%04x data=%s)".format(
                     BEACON_MFR_ID, BEACON_MFR_DATA.joinToString("") { "%02x".format(it) }))
             }
-            override fun onStartFailure(errorCode: Int) { Logx.w("ble", "beacon: start failed err=$errorCode") }
+            override fun onStartFailure(errorCode: Int) {
+                synchronized(this@DkBleManager) {
+                    if (beaconCallback === this) { beaconCallback = null; beaconAdvertiser = null }
+                }
+                Logx.w("ble", "beacon: start failed err=$errorCode")
+            }
         }
         beaconAdvertiser = adv
         beaconCallback = cb

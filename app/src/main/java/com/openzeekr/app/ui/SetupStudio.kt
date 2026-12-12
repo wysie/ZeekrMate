@@ -122,7 +122,7 @@ internal fun StudioKeyPage(
     carSide: @Composable () -> Unit,
 ) {
     StudioPage {
-        StudioPageHeader(stringResource(R.string.nav_tab_key), stringResource(R.string.setup_studio_subtitle)) { KeyStatusPill(s) }
+        KeyStatusPill(s)
 
         if (s.ready && !s.busy) KeyActiveCard(s, a) else KeyProvisionCard(s, a)
         if (s.ready) KeyLinkCard(s, a)

@@ -205,7 +205,7 @@ public class AAMessage {
     @NonNull
     @Override
     public String toString() {
-        return "Channel: " + channel + ", flag: " + flag + ", messageid: " + messageID + ", data: " + Util.bytesToHex(data);
+        return "Channel: " + channel + ", flag: " + flag + ", messageid: " + messageID + ", bytes: " + (data == null ? 0 : data.length);
     }
 
 

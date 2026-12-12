@@ -60,7 +60,9 @@ public class MainTaskService extends Service implements ServiceThreadPair {
     private volatile String targetAddress;
     private volatile CarHandshakeClient handshakeThread;
 
-    public static boolean running = false;
+    public volatile boolean running = false;
+
+    @Override public boolean isProjectionRunning() { return running; }
     /** Guards against launching the car side + AA broadcast twice if the car re-sends
      *  WifiInfoResponse (id=3). Reset in onDestroy. */
     private volatile boolean carLaunched = false;
@@ -188,9 +190,9 @@ public class MainTaskService extends Service implements ServiceThreadPair {
                     handshakeThread=CarHandshakeClientManager.startOrSwitch(targetDevice, this, new HandshakeCallbacks() {
 
                         @Override
-                        public void onWifiCredentials(String ssid, String key) {
-                            Log.d(TAG, "WiFi creds: " + ssid);
-                            updateNotification("WiFi creds received: " + ssid+", pass: "+key);
+                        public void onWifiConfigurationReceived() {
+                            if (shuttingDown) return;
+                            updateNotification("Projection Wi-Fi configuration received");
                             running=true;
                             updateLocation();
 
@@ -207,6 +209,7 @@ public class MainTaskService extends Service implements ServiceThreadPair {
 
                         @Override
                         public void onWifiConnected(Network network) {
+                            if (shuttingDown) return;
                             wifiNetwork = network;
                             Log.d(TAG, "WiFi connected. network=" + network);
                             updateNotification("WiFi connected");
@@ -216,6 +219,7 @@ public class MainTaskService extends Service implements ServiceThreadPair {
 
                         @Override
                         public void onCarWifiLost() {
+                            if (shuttingDown) return;
                             // The car AP dropped: proactively full-close the gearhead (5277) link so
                             // its stuck pump hits EOF and its accept-loop frees (the FIN/RST cascades
                             // through gearhead's shared socketpair fd). Capture the field locally to
@@ -229,6 +233,7 @@ public class MainTaskService extends Service implements ServiceThreadPair {
 
                         @Override
                         public void onDeviceEndpoint(String ip, int port) {
+                            if (shuttingDown) return;
                             Log.d(TAG, "Device endpoint: " + ip + ":" + port);
                             updateNotification("Device endpoint: " + ip + ":" + port);
 
@@ -239,6 +244,7 @@ public class MainTaskService extends Service implements ServiceThreadPair {
 
                         @Override
                         public void onBootstrapComplete() {
+                            if (shuttingDown) return;
                             Log.d(TAG, "Bootstrap complete!");
                             updateNotification("Connected (bootstrap complete)");
                             // Start your real comms here, using tcpSocket + wifiNetwork
@@ -247,6 +253,7 @@ public class MainTaskService extends Service implements ServiceThreadPair {
 
                         @Override
                         public void onError(Throwable t) {
+                            if (shuttingDown) return;
                             Log.e(TAG, "Handshake error", t);
                             updateNotification("Error: " + t.getMessage());
                             stopSelf();
@@ -373,7 +380,7 @@ public class MainTaskService extends Service implements ServiceThreadPair {
         }
         carSSL = null; phoneSSL = null;
 
-        // Allow the car side to be rebuilt by a car-driven re-handshake (id=3 -> onWifiCredentials
+        // Allow the car side to be rebuilt by a car-driven re-handshake (id=3 -> onWifiConfigurationReceived
         // -> startCarSide), and let a re-sent WifiStartRequest (id=1) open a fresh projection socket.
         carLaunched = false;
         CarHandshakeClient hs = handshakeThread;
@@ -400,53 +407,13 @@ public class MainTaskService extends Service implements ServiceThreadPair {
 
         stopHud();   // stop cluster video + Waze poller + HUD state so nothing is sent during the ByeBye
 
-        // Say ByeBye on BOTH links (in parallel, bounded) BEFORE dropping `running`: the read loops
-        // must still be running to receive the ByeByeResponse. byeByeAndClose() also closes each
-        // link's stream/socket, shuts down its per-link writer executor, and interrupts the
-        // simulator thread, so the 6288/6299 ServerSockets are closed by the read loops' own
-        // finally blocks once they exit.
-        java.util.List<Thread> byes = new java.util.ArrayList<>();
-        for (final AASimulator sim : new AASimulator[]{car, phone}) {
-            if (sim == null) continue;
-            Thread t = new Thread(() -> sim.byeByeAndClose(
-                    io.aawireless.wirelessaamanipulator.proto.ByeByeReason.USER_SELECTION, BYEBYE_WAIT_MS),
-                    "aa-byebye-" + sim.getName());
-            t.start();
-            byes.add(t);
-        }
-        long deadline = System.currentTimeMillis() + BYEBYE_WAIT_MS + 1500;
-        for (Thread t : byes) {
-            try { t.join(Math.max(1, deadline - System.currentTimeMillis())); }
-            catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
-        }
-        running=false;
-
-        // Break the simulator read loops for good (running=false + an explicit interrupt) and drop
-        // the references so the simulators and their buffers can be collected.
-        for (AASimulator sim : new AASimulator[]{car, phone}) {
-            if (sim != null) { try { sim.stopself(); } catch (Exception ignored) {} }
-        }
-
-        // Close the two TLS engines (releases each SSLEngine's native context promptly; the
-        // underlying sockets were already closed by byeByeAndClose above).
-        for (NioSSL ssl : new NioSSL[]{carSSL, phoneSSL}) {
-            if (ssl != null) { try { ssl.close(); } catch (Exception ignored) {} }
-        }
-        carSSL = null; phoneSSL = null;
-        car = null; phone = null;
-
-        // Full teardown (this runs for a real BT disconnect via the ACL-gone branch in
-        // onSimulatorEnded -> stopSelf, and for any other stop). shutdown() -> requestStop() ->
-        // releaseWifi(), which disconnects the WifiConnector and NULLS the cached wifiNetwork. That
-        // is deliberate: the car's Wi-Fi Network must be dropped on a genuine BT disconnect so the
-        // NEXT session (a fresh CarHandshakeClient from startOrSwitch) requests a brand-new Network
-        // object rather than reusing a stale one (the stale-network theory for wedged DHU / EPERM
-        // bind). The keep-RFCOMM projection-drop path does NOT reach here, so it keeps the Wi-Fi.
-        try {
-            if (handshakeThread != null) handshakeThread.shutdown();
-        }
-        catch (Exception e){}
-        handshakeThread = null;
+        // Only this service's links are captured. A replacement service owns a separate
+        // running flag and can never be stopped by the previous service's delayed cleanup.
+        final AASimulator[] links = {car, phone};
+        final NioSSL[] engines = {carSSL, phoneSSL};
+        final CarHandshakeClient handshake = handshakeThread;
+        CarHandshakeClientManager.detach(handshake);
+        new Thread(() -> finishProjection(links, engines, handshake), "aa-projection-shutdown").start();
 
         super.onDestroy();
         // NO Process.killProcess / System.exit: MainTaskService shares the app process with
@@ -457,6 +424,32 @@ public class MainTaskService extends Service implements ServiceThreadPair {
         // is an uncaught-exception handler that writes synchronously when it fires, so there is
         // nothing buffered to flush on a normal shutdown.
     }
+
+    private void finishProjection(AASimulator[] links, NioSSL[] engines, CarHandshakeClient handshake) {
+        java.util.List<Thread> pending = new java.util.ArrayList<>();
+        for (AASimulator link : links) {
+            if (link == null) continue;
+            Thread goodbye = new Thread(() -> link.byeByeAndClose(
+                    io.aawireless.wirelessaamanipulator.proto.ByeByeReason.USER_SELECTION, BYEBYE_WAIT_MS),
+                    "aa-goodbye-" + link.getName());
+            goodbye.start();
+            pending.add(goodbye);
+        }
+        long deadline = android.os.SystemClock.elapsedRealtime() + BYEBYE_WAIT_MS + 1500;
+        try {
+            for (Thread goodbye : pending) goodbye.join(Math.max(1, deadline - android.os.SystemClock.elapsedRealtime()));
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } finally {
+            running = false;
+            for (AASimulator link : links) {
+                try { if (link != null) link.stopself(); } catch (RuntimeException e) { Log.w(TAG, "Could not stop projection link", e); }
+            }
+            for (NioSSL engine : engines) if (engine != null) engine.close();
+            if (handshake != null) handshake.shutdown();
+        }
+    }
+
 
 
 
@@ -545,7 +538,7 @@ public class MainTaskService extends Service implements ServiceThreadPair {
     private float temp=20f;
     @Override
     public void onTcpConnected(Socket socket, BluetoothDevice peer) {
-        if (!peer.equals(targetDevice)) {
+        if (shuttingDown || !peer.equals(targetDevice)) {
             try { socket.close(); } catch (java.io.IOException ignored) {}
             return;
         }
@@ -558,7 +551,7 @@ public class MainTaskService extends Service implements ServiceThreadPair {
         projectionDown.set(false);
 
         // If the car side is currently torn down (a car-driven re-start where the re-handshake did
-        // NOT come through onWifiCredentials, e.g. the car re-sent only WifiStartRequest / id=1),
+        // NOT come through onWifiConfigurationReceived, e.g. the car re-sent only WifiStartRequest / id=1),
         // rebuild it here so we have a whole fresh linked pair. On a normal cold start the car side
         // was already built in the creds callback (id=3), so car != null and we only add the phone.
         if (car == null) {
@@ -791,12 +784,12 @@ public class MainTaskService extends Service implements ServiceThreadPair {
 
     @Override
     public void setcarSSL(NioSSL ssl) {
-        this.carSSL=ssl;
+        if (shuttingDown) ssl.close(); else this.carSSL = ssl;
     }
 
     @Override
     public void setphoneSSL(NioSSL ssl) {
-        this.phoneSSL=ssl;
+        if (shuttingDown) ssl.close(); else this.phoneSSL = ssl;
     }
 
 }

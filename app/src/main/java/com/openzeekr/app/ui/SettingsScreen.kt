@@ -916,21 +916,26 @@ private fun LogViewer() {
     // or a text field will hold (they cap around ~20k chars and silently truncate, which
     // makes the encrypted blob undecryptable). A file has no such limit. On any crypto
     // failure share NOTHING - never fall back to the plaintext log.
-    fun share() { copyMsg = shareEncryptedLog(ctx) }
+    val exportScope = rememberCoroutineScope()
+    fun share() { exportScope.launch { copyMsg = shareEncryptedLog(ctx) } }
     // Clipboard copy kept as a fallback for short logs; warns that long logs truncate.
     fun copy() {
-        val blob = com.openzeekr.app.util.LogCrypto.encryptToBase64(diagnosticLog(ctx))
-        if (blob != null && blob.length > CLIPBOARD_MAX_CHARS) {
-            // A 5000-line log encrypts to ~1 MB: past the binder limit, so setText would
-            // crash (TransactionTooLargeException), and no paste target keeps it intact anyway.
-            copyMsg = ctx.getString(R.string.settings_log_too_long)
-        } else if (blob != null) {
-            clipboard.setText(AnnotatedString(blob))
-            copyMsg = if (blob.length > 19_000)
-                ctx.getString(R.string.settings_log_copied_long)
-            else ctx.getString(R.string.settings_log_copied)
-        } else {
-            copyMsg = ctx.getString(R.string.settings_log_copy_failed)
+        exportScope.launch {
+            val blob = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                com.openzeekr.app.util.LogCrypto.encryptToBase64(diagnosticLog(ctx))
+            }
+            if (blob != null && blob.length > CLIPBOARD_MAX_CHARS) {
+                // A 5000-line log encrypts to ~1 MB: past the binder limit, so setText would
+                // crash (TransactionTooLargeException), and no paste target keeps it intact anyway.
+                copyMsg = ctx.getString(R.string.settings_log_too_long)
+            } else if (blob != null) {
+                clipboard.setText(AnnotatedString(blob))
+                copyMsg = if (blob.length > 19_000)
+                    ctx.getString(R.string.settings_log_copied_long)
+                else ctx.getString(R.string.settings_log_copied)
+            } else {
+                copyMsg = ctx.getString(R.string.settings_log_copy_failed)
+            }
         }
     }
     fun clear() { Logx.clear(); copyMsg = "" }

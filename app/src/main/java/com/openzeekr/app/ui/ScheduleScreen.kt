@@ -311,7 +311,6 @@ private fun VehicleSchedule(deps: Deps, vin: String, tempUnit: String, snackbar:
                 onRetryCharge = { scope.launch { reloadCharge() } },
                 onSaveCharge = { saveCharge() },
                 onToggleDeparture = { d, on -> toggleDeparture(d, on) },
-                onDeleteDeparture = { pendingDeletion = it },
                 onAddDeparture = { showDeparturePresets = true },
                 onEditDeparture = { openDepartureEditor(it) },
             ),
@@ -382,7 +381,6 @@ private fun VehicleSchedule(deps: Deps, vin: String, tempUnit: String, snackbar:
                             setting = d,
                             enabled = !depSaving,
                             onToggle = { on -> toggleDeparture(d, on) },
-                            onDelete = { pendingDeletion = d },
                             onEdit = { openDepartureEditor(d) },
                         )
                     }
@@ -438,6 +436,7 @@ private fun VehicleSchedule(deps: Deps, vin: String, tempUnit: String, snackbar:
             equipment = equipment,
             saving = depSaving,
             error = editorError,
+            onDelete = { target -> showDepartureEditor = false; pendingDeletion = target },
             onDismiss = { if (!depSaving) showDepartureEditor = false },
             onSave = { setting ->
                 val editing = editingDeparture != null
@@ -522,7 +521,6 @@ private fun DepartureRow(
     setting: BookingTravelSetting,
     enabled: Boolean,
     onToggle: (Boolean) -> Unit,
-    onDelete: () -> Unit,
     onEdit: () -> Unit,
 ) {
     val v = departureView(setting)
@@ -552,9 +550,7 @@ private fun DepartureRow(
         IconButton(onClick = onEdit, enabled = enabled) {
             Icon(Icons.Filled.Edit, stringResource(R.string.sched_edit_departure))
         }
-        IconButton(onClick = onDelete, enabled = enabled) {
-            Icon(Icons.Filled.Delete, stringResource(R.string.sched_delete_cd))
-        }
+
     }
 }
 
@@ -563,6 +559,7 @@ private fun DepartureEditor(
     ctx: Context,
     tempUnit: String,
     existing: BookingTravelSetting?,
+    onDelete: (BookingTravelSetting) -> Unit,
     preset: DeparturePreset,
     equipment: DepartureCapabilities,
     saving: Boolean,
@@ -676,12 +673,15 @@ private fun DepartureEditor(
         DepartureSwitch(stringResource(R.string.sched_battery_maintenance), comfort.batteryMaintenance) {
             comfort = comfort.copy(batteryMaintenance = it)
         }
+        if (existing != null) TextButton(onClick = { onDelete(existing) }, enabled = !saving) {
+            Text(stringResource(R.string.sched_delete_cd), color = Brand.crit)
+        }
         if (!hasComfort) Text(stringResource(R.string.sched_pick_comfort), color = Brand.muted, fontSize = 12.sp)
         error?.let { Text(it, color = Brand.crit, fontSize = 13.sp) }
     }
 
     if (Brand.isStudio) {
-        StudioDepartureDialog(
+        StudioDepartureSheet(
             title = title, saveLabel = saveLabel,
             name = name, onName = { name = it },
             time = time.take(5), onPickTime = pickDepartureTime,

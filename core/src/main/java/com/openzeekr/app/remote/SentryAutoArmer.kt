@@ -1,5 +1,6 @@
 package com.openzeekr.app.remote
 
+import com.openzeekr.app.util.catchingFailure
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
@@ -123,14 +124,14 @@ class SentryAutoArmer(
         if (!hasLocationPermission()) { Logx.d("sentry", "location: ACCESS_FINE/COARSE_LOCATION not granted"); return null }
         val client = runCatching { LocationServices.getFusedLocationProviderClient(appCtx) }.getOrNull() ?: return null
         return withTimeoutOrNull(LOCATION_TIMEOUT_MS) {
-            val fresh = runCatching {
+            val fresh = catchingFailure {
                 val req = CurrentLocationRequest.Builder()
                     .setPriority(Priority.PRIORITY_BALANCED_POWER_ACCURACY)
                     .setMaxUpdateAgeMillis(LOCATION_MAX_AGE_MS)
                     .build()
                 awaitLocation { client.getCurrentLocation(req, null) }
             }.getOrNull()
-            fresh ?: runCatching { awaitLocation { client.lastLocation } }.getOrNull()
+            fresh ?: catchingFailure { awaitLocation { client.lastLocation } }.getOrNull()
         }
     }
 

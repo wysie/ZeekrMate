@@ -72,6 +72,54 @@ class ProjectionAuthenticationTest {
         } finally { executor.shutdownNow() }
     }
 
+    @Test fun projectionHandshakeAcceptsFragmentedRecordsAndDeliversAllApplicationBytes() {
+        val phone = Identity("fixture-phone")
+        val headUnit = Identity("fixture-head-unit")
+        val executor = Executors.newSingleThreadExecutor()
+        val trustedClient = ProjectionPeerTrust.headUnit(store, address, channel) { true }
+        val fingerprint = ProjectionPeerTrust.fingerprint(phone.cert)
+        assertThrows(java.security.cert.CertificateException::class.java) { store.check(address, channel, fingerprint) }
+        assertTrue(store.approve(ProjectionPeerStore.key(address, channel), fingerprint))
+        val payload = ByteArray(24_000) { (it % 97).toByte() }
+        try {
+            java.net.ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { listener ->
+                val peer = executor.submit {
+                    listener.accept().use { socket ->
+                        val transport = io.aawireless.wirelessaamanipulator.helpers.streams.InOutStream(socket)
+                        val engine = sslEngineBuilder.engine(headUnit.keyStore, trustedClient, false)
+                        val tls = NioSSL(engine, transport, false, "projection-test")
+                        try {
+                            val frame = transport.readraw()
+                            assertArrayEquals(payload, tls.decrypt(frame, 4, frame.size - 4))
+                        } finally { tls.close() }
+                    }
+                }
+                java.net.Socket(InetAddress.getLoopbackAddress(), listener.localPort).use { socket ->
+                    val transport = object : io.aawireless.wirelessaamanipulator.helpers.streams.InOutStream(socket) {
+                        override fun write(data: ByteArray) {
+                            // Deliver one TLS record across multiple ordinary projection handshake messages.
+                            for (offset in 6 until data.size step 127) {
+                                val n = minOf(127, data.size - offset)
+                                val frame = java.nio.ByteBuffer.allocate(n + 6)
+                                frame.put(0).put(3).putShort((n + 2).toShort()).putShort(3).put(data, offset, n)
+                                super.write(frame.array())
+                            }
+                        }
+                    }
+                    val engine = sslEngineBuilder.engine(phone.keyStore, ProjectionPeerTrust.localPhone(headUnit.cert), true)
+                    val tls = NioSSL(engine, transport, true, "projection-test")
+                    try {
+                        val ciphertext = tls.encrypt(payload, 0, 0)
+                        val frame = java.nio.ByteBuffer.allocate(ciphertext.size + 4)
+                        frame.put(0).put(0).putShort(ciphertext.size.toShort()).put(ciphertext)
+                        socket.getOutputStream().write(frame.array())
+                        peer.get(10, TimeUnit.SECONDS)
+                    } finally { tls.close() }
+                }
+            }
+        } finally { executor.shutdownNow() }
+    }
+
     @Test fun mutualTlsRequiresTheReviewedLeafForThisBondAndRole() {
         val phone = Identity("test-phone")
         val car = Identity("test-car")

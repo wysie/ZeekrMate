@@ -1,5 +1,6 @@
 package com.openzeekr.app.push
 
+import com.openzeekr.app.util.catchingFailure
 import android.content.Context
 import com.google.firebase.messaging.FirebaseMessaging
 import com.openzeekr.app.config.ConfigStore
@@ -50,7 +51,7 @@ class PushRegistrar(
     /** Fire-and-forget: fetch the current FCM token and register it, if we're able to. */
     fun registerIfLoggedIn() {
         scope.launch {
-            runCatching { register() }
+            catchingFailure { register() }
                 .onFailure { Logx.w(TAG, "register skipped/failed: ${it.message}") }
         }
     }
@@ -58,7 +59,7 @@ class PushRegistrar(
     /** Called from [com.openzeekr.app.push.ZeekrFcmService.onNewToken] when FCM rotates the token. */
     fun onNewToken(token: String) {
         scope.launch {
-            runCatching { sync(token) }
+            catchingFailure { sync(token) }
                 .onFailure { Logx.w(TAG, "onNewToken register failed: ${it.message}") }
         }
     }
@@ -66,7 +67,7 @@ class PushRegistrar(
     /** Best-effort unregister on logout so the backend stops pushing to this endpoint. */
     fun disableOnLogout() {
         scope.launch {
-            runCatching {
+            catchingFailure {
                 val token = currentFcmToken() ?: return@launch
                 post(DISABLE_PATH, disableBody(token))
             }.onFailure { Logx.w(TAG, "disable failed: ${it.message}") }
@@ -159,7 +160,7 @@ class PushRegistrar(
             .build()
 
         http.newCall(req).execute().use { resp ->
-            val respBody = runCatching { resp.body?.string() }.getOrNull().orEmpty()
+            val respBody = catchingFailure { resp.body?.string() }.getOrNull().orEmpty()
             Logx.d(TAG, "$path -> ${resp.code} ${com.openzeekr.app.net.HttpLog.scrub(respBody).take(200)}")
         }
     }
@@ -196,7 +197,7 @@ class PushRegistrar(
         /** Extract one string claim from a JWT payload segment (base64url), dependency-free. */
         private fun jwtClaim(jwt: String, claim: String): String {
             val payload = jwt.split('.').getOrNull(1) ?: return ""
-            val json = runCatching {
+            val json = catchingFailure {
                 String(android.util.Base64.decode(payload, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING))
             }.getOrNull() ?: return ""
             return Regex("\"" + Regex.escape(claim) + "\"\\s*:\\s*\"([^\"]*)\"")

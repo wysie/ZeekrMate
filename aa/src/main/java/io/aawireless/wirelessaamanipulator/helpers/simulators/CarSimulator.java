@@ -117,7 +117,7 @@ public class CarSimulator extends AASimulator{
         boolean advised = false;
         boolean advisedNoWifi = false;
         int attempt = 0;
-        while (MainTaskService.running && !isInterrupted() && System.currentTimeMillis() < deadline) {
+        while (other.isProjectionRunning() && !isInterrupted() && System.currentTimeMillis() < deadline) {
             // GATE: do NOT connect to gearhead's DHU (5277) - which kicks a projection - until the car
             // Wi-Fi is actually joined. getCarNetwork() is non-null only after a real join, so a
             // spurious / out-of-range start never reaches 5277 (no car, no gearhead kick, and so no
@@ -238,7 +238,7 @@ public class CarSimulator extends AASimulator{
             //00 03 00 06 00 01 00 04 00 01
 
             byte[] data = inoutstream.readraw();
-            Log.w(TAG, "Read phone hello: "+ Util.bytesToHex(data));
+            Log.w(TAG, "Phone hello received (" + data.length + " bytes)");
 
             Log.w(TAG, "Phone hello: ");
             ssl = new NioSSL(engine, inoutstream, true, TAG);
@@ -254,7 +254,7 @@ public class CarSimulator extends AASimulator{
                 Thread.sleep(50);
             }
             Log.d(TAG,"Phone connected to AA, starting reading data from AA");
-            while (MainTaskService.running  && !isInterrupted()) {
+            while (other.isProjectionRunning()  && !isInterrupted()) {
                 AAMessage message = new AAMessage(inoutstream.readraw(), ssl);
                 sessionLive = true;   // gearhead is talking encrypted -> a ByeBye will be understood
                 if (consumeOwnByeByeResponse(message)) continue;   // answer to OUR ByeBye: don't relay

@@ -88,7 +88,7 @@ import com.openzeekr.app.ui.theme.Brand
 import kotlinx.coroutines.launch
 
 @Composable
-fun SecurityScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = Modifier, onOpenDigitalKey: () -> Unit) {
+fun SecurityScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = Modifier, onOpenLock: () -> Unit, onOpenDigitalKey: () -> Unit) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val cfg by deps.config.config.collectAsState()
@@ -181,7 +181,7 @@ fun SecurityScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
 
     if (Brand.isStudio) {
         val reading by deps.vehicleState.snapshot.collectAsState()
-        StudioSecurity(locked = reading?.takeIf { it.vin == cfg.vin }?.locked, owner = owner,
+        StudioSecurity(onOpenLock = onOpenLock, locked = reading?.takeIf { it.vin == cfg.vin }?.locked, owner = owner,
             onJourney = { showJourney = true }, onCarSharing = { showShare = true }, onDigitalKey = onOpenDigitalKey,
             modifier = modifier, protection = protection)
     } else Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {

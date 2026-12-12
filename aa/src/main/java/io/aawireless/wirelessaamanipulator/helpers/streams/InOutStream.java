@@ -46,10 +46,7 @@ public class InOutStream  {
 
     String namedstring;
 
-    private boolean hasMore = false;
-
-    public static InOutStream currentStream = null;
-    private static ByteArrayHandler quehandler = new ByteArrayHandler();
+    private final ByteArrayHandler queued = new ByteArrayHandler();
 
     Context context;
     Socket socket;
@@ -85,7 +82,6 @@ public class InOutStream  {
             throw new RuntimeException(e);
         }
 
-        currentStream = this;
     }
 
 
@@ -130,39 +126,20 @@ public class InOutStream  {
         }
     }
 
-    private void setMore() {
-        byte[] buf = quehandler.peak(4);
-        if (buf == null) {
-            hasMore = false;
-            return;
-        }
-        short enc_len = (short) ((buf[2] & 0xFF) << 8 | (buf[3] & 0xFF));
-        if (buf[1] == 9 || buf[1] == 1)
-            enc_len += 4;
-        if (quehandler.available() >= enc_len + 4)
-            hasMore = true;
-        else
-            hasMore = false;
+    private static int bodyLength(byte[] header) {
+        int length = ((header[2] & 0xff) << 8) | (header[3] & 0xff);
+        return length + ((header[1] & 3) == FLAG_FIRST ? 4 : 0);
     }
 
-    public byte[] getNext() throws Exception, IOException, InterruptedException {
-
-        if (hasMore) {
-            byte[] buf = quehandler.peak(4);
-            short enc_len = (short) ((buf[2] & 0xFF) << 8 | (buf[3] & 0xFF));
-            if (buf[1] == 9 || buf[1] == 1)
-                enc_len += 4;
-
-            byte[] resp = quehandler.retrieve(enc_len + 4);
-            setMore();
-            return resp;
-        } else {
+    public byte[] getNext() throws IOException {
+        while (true) {
+            if (queued.available() >= 4) {
+                int length = 4 + bodyLength(queued.peak(4));
+                if (queued.available() >= length) return queued.retrieve(length);
+            }
             read();
-            setMore();
-            return getNext();
         }
     }
-
 
     public byte[] readraw() throws Exception, IOException, InterruptedException {
 
@@ -174,17 +151,14 @@ public class InOutStream  {
             readFullyTraced(hdr, 0, 4, null);
             // Unsigned: a short wrapped lengths >= 0x8000 negative, and the fixed 16 KiB
             // buffer overflowed on a FIRST frame with enc_len > 16376.
-            int enc_len = ((hdr[2] & 0xFF) << 8) | (hdr[3] & 0xFF);
-            if ((hdr[1] & 0x03) == FLAG_FIRST)
-                enc_len += 4;
-
+            int enc_len = bodyLength(hdr);
             byte[] buf = new byte[4 + enc_len];
             System.arraycopy(hdr, 0, buf, 0, 4);
             readFullyTraced(buf, 4, enc_len, hdr);
 
             if (framesRead < 3) {   // the first frames on a link are what differ between cars
                 Log.d("InOutStream", namedstring + " frame#" + framesRead + " hdr=" + Util.bytesToHex(hdr)
-                        + " len=" + buf.length + " head=" + Util.bytesToHex(Arrays.copyOf(buf, Math.min(buf.length, 48))));
+                        + " len=" + buf.length);
             }
             framesRead++;
             return buf;
@@ -210,19 +184,19 @@ public class InOutStream  {
             String what = hdr == null ? "header" : "body";
             Log.w("InOutStream", namedstring + ": " + e + " reading " + what + " (frame#" + framesRead
                     + ") got " + got + "/" + len
-                    + (hdr != null ? " hdr=" + Util.bytesToHex(hdr) : "")
-                    + " bytes=" + Util.bytesToHex(Arrays.copyOfRange(b, off, off + Math.min(got, 64))));
+                    + (hdr != null ? " hdr=" + Util.bytesToHex(hdr) : ""));
             throw e;
         }
     }
 
 
-    public void read() throws Exception, IOException, InterruptedException {
+    public void read() throws IOException {
 
 
             byte[] buf = new byte[4*16384];
             int got = instream.read(buf);
-            quehandler.append(Arrays.copyOf(buf, got));
+            if (got < 0) throw new java.io.EOFException("Projection link closed");
+            queued.append(Arrays.copyOf(buf, got));
 
     }
 

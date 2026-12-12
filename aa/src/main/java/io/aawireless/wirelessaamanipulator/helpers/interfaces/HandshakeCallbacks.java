@@ -5,7 +5,7 @@ import android.net.Network;
 import java.net.Socket;
 
 public interface HandshakeCallbacks {
-    void onWifiCredentials(String ssid, String key);
+    void onWifiConfigurationReceived();
     void onWifiConnected(Network network);
     void onDeviceEndpoint(String ip, int port);
 

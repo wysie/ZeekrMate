@@ -6,8 +6,6 @@ import java.io.IOException;
 import java.nio.BufferOverflowException;
 import java.nio.ByteBuffer;
 import java.nio.channels.SocketChannel;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 import javax.net.ssl.SSLEngine;
 import javax.net.ssl.SSLEngineResult;
@@ -75,7 +73,6 @@ public abstract class NioSslPeer {
     /**
      * Will be used to execute tasks that may emerge during handshake in parallel with the server's main thread.
      */
-    private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
 
     /**
@@ -107,183 +104,72 @@ public abstract class NioSslPeer {
      */
     boolean doHandshake(SSLEngine engine, String TAG) throws Exception {
 
-        Log.d(TAG, "About to do handshake...");
-        Log.d(TAG, engine.getHandshakeStatus().toString());
-
         SSLEngineResult result;
-        Log.d(TAG, "Line 1");
-        HandshakeStatus handshakeStatus;
-        Log.d(TAG, "Line 2");
-        // NioSslPeer's fields myAppData and peerAppData are supposed to be large enough to hold all message data the peer
-        // will send and expects to receive from the other peer respectively. Since the messages to be exchanged will usually be less
-        // than 16KB long the capacity of these fields should also be smaller. Here we initialize these two local buffers
-        // to be used for the handshake, while keeping client's buffers at the same size.
-
-        int counter = 0;
-        Log.d(TAG, "Line 3");
-
-        Log.d(TAG, "Line 4");
-
-        Log.d(TAG, "Line 5");
-
-        Log.d(TAG, "Line 6");
-
+        ByteBuffer empty = ByteBuffer.allocate(0);
         myNetData.clear();
         peerNetData.clear();
+        HandshakeStatus handshakeStatus = engine.getHandshakeStatus();
 
-        Log.d(TAG, "Line 7");
-
-        Log.d(TAG, "Line 8");
-        handshakeStatus = engine.getHandshakeStatus();
-        Log.d(TAG, "Line 9");
-        Log.d(TAG, "Before the while: " + (handshakeStatus != SSLEngineResult.HandshakeStatus.FINISHED && handshakeStatus != SSLEngineResult.HandshakeStatus.NOT_HANDSHAKING));
-
-
+        boolean needMorePeerBytes = true;
         while (handshakeStatus != SSLEngineResult.HandshakeStatus.FINISHED && handshakeStatus != SSLEngineResult.HandshakeStatus.NOT_HANDSHAKING) {
             byte[] buffer;
             Log.d(TAG, handshakeStatus.toString());
             switch (handshakeStatus) {
                 case NEED_UNWRAP:
-                    counter++;
-                    Log.d(TAG, "Got here...");
-                    buffer = inoutStram.readraw();
-                    peerAppData.clear();
-                    Log.d(TAG, "Read data amount: " + buffer.length);
-                    Log.d(TAG, "Read data: " + Util.bytesToHex(buffer));
-                    if (buffer.length < 0) {
-                        Log.d(TAG, "No data....");
-                        if (engine.isInboundDone() && engine.isOutboundDone()) {
-                            return false;
+                    if (needMorePeerBytes || peerNetData.position() == 0) {
+                        buffer = inoutStram.readraw();
+                        if (buffer == null || buffer.length <= 6) throw new SSLException("Incomplete projection handshake frame");
+                        int needed = peerNetData.position() + buffer.length - 6;
+                        if (needed > peerNetData.capacity()) {
+                            ByteBuffer grown = ByteBuffer.allocate(needed);
+                            peerNetData.flip();
+                            grown.put(peerNetData);
+                            peerNetData = grown;
                         }
-                        try {
-                            engine.closeInbound();
-                        } catch (SSLException e) {
-                            throw new Exception("This engine was forced to close inbound, without having received the proper SSL/TLS close notification message from the peer, due to end of stream.");
-                        }
-                        engine.closeOutbound();
-                        // After closeOutbound the engine will be set to WRAP state, in order to try to send a close message to the client.
-                        handshakeStatus = engine.getHandshakeStatus();
-                        break;
+                        peerNetData.put(buffer, 6, buffer.length - 6);
                     }
-
-
-                    peerNetData.put(buffer, 6, buffer.length - 6);
-                    Log.d(TAG, "before data flipped...");
                     peerNetData.flip();
-                    Log.d(TAG, "data flipped...");
-                    try {
-                        do {
-                            result = engine.unwrap(peerNetData, peerAppData);
-                            Log.d(TAG, "data unwrapped...");
-                            Log.d(TAG, "Handskes is: " + result.getHandshakeStatus().toString() + " Current Status: " + result.getStatus() + " Bytes consumed: " + result.bytesConsumed() + " bytes produce: " + result.bytesProduced());
-                        } while (peerNetData.hasRemaining() || result.bytesProduced() > 0);
-                        peerNetData.compact();
-
-
-                        Log.d(TAG, "data compacted...");
-                        handshakeStatus = result.getHandshakeStatus();
-                        Log.d(TAG, "Handshake status: " + handshakeStatus);
-                    } catch (SSLException sslException) {
-                        engine.closeOutbound();
-                        handshakeStatus = engine.getHandshakeStatus();
-                        throw new Exception("A problem was encountered while processing the data that caused the SSLEngine to abort. Will try to properly close connection..." + sslException.getMessage());
-                    }
-                    switch (result.getStatus()) {
-                        case OK:
-                            break;
-                        case BUFFER_OVERFLOW:
-                            // Will occur when peerAppData's capacity is smaller than the data derived from peerNetData's unwrap.
-                            peerAppData = enlargeApplicationBuffer(engine, peerAppData);
-                            break;
-                        case BUFFER_UNDERFLOW:
-                            // Will occur either when no data was read from the peer or when the peerNetData buffer was too small to hold all peer's data.
-                            peerNetData = handleBufferUnderflow(engine, peerNetData);
-                            break;
-                        case CLOSED:
-                            if (engine.isOutboundDone()) {
-                                return false;
-                            } else {
-                                engine.closeOutbound();
-                                handshakeStatus = engine.getHandshakeStatus();
-                                break;
-                            }
-                        default:
-                            throw new IllegalStateException("Invalid SSL status: " + result.getStatus());
-                    }
+                    peerAppData.clear();
+                    result = engine.unwrap(peerNetData, peerAppData);
+                    peerNetData.compact();
+                    handshakeStatus = result.getHandshakeStatus();
+                    needMorePeerBytes = result.getStatus() == SSLEngineResult.Status.BUFFER_UNDERFLOW;
+                    if (needMorePeerBytes && peerNetData.position() >= engine.getSession().getPacketBufferSize())
+                        throw new SSLException("Incomplete oversized projection handshake record");
+                    if (result.getStatus() == SSLEngineResult.Status.BUFFER_OVERFLOW)
+                        peerAppData = enlargeApplicationBuffer(engine, peerAppData);
+                    if (result.getStatus() == SSLEngineResult.Status.CLOSED) return false;
+                    if (result.getStatus() == SSLEngineResult.Status.OK && result.bytesConsumed() == 0 &&
+                            result.bytesProduced() == 0 && handshakeStatus == SSLEngineResult.HandshakeStatus.NEED_UNWRAP)
+                        throw new SSLException("Projection handshake made no progress");
                     break;
                 case NEED_WRAP:
                     myNetData.clear();
-                    Log.d(TAG, "Enetering need wrap, remaining: " + myAppData.remaining());
-                    try {
-                        myAppData.flip();
-                        result = engine.wrap(myAppData, myNetData);
-                        Log.d(TAG, "Got a result" + myAppData.toString());
-                        myAppData.compact();
-                        handshakeStatus = result.getHandshakeStatus();
-                        Log.d(TAG, "Handskes is: " + result.getHandshakeStatus().toString() + " Current Status: " + result.getStatus() + " Bytes consumed: " + result.bytesConsumed() + " bytes produce: " + result.bytesProduced() + " bytes remaining: " + myNetData.remaining());
-                    } catch (SSLException sslException) {
-                        engine.closeOutbound();
-                        handshakeStatus = engine.getHandshakeStatus();
-                        throw new Exception("A problem was encountered while processing the data that caused the SSLEngine to abort. Will try to properly close connection...");
+                    result = engine.wrap(empty, myNetData);
+                    handshakeStatus = result.getHandshakeStatus();
+                    if (result.getStatus() == SSLEngineResult.Status.BUFFER_OVERFLOW) {
+                        myNetData = enlargePacketBuffer(engine, myNetData);
+                        break;
                     }
-                    switch (result.getStatus()) {
-                        case OK:
-                            Log.d(TAG, "Case WRAP, OK");
-                            myNetData.flip();
-
-                            //  while (myNetData.hasRemaining()) {
-                            byte[] arr = new byte[myNetData.remaining() + 6];
-                            myNetData.get(arr, 6, myNetData.remaining());
-                            arr[0] = 0;
-                            arr[1] = 3;
-                            arr[2] = (byte) ((arr.length - 4) / 256);
-                            arr[3] = (byte) ((arr.length - 4) % 256);
-                            arr[4] = 0;
-                            arr[5] = 3;
-
-
-                            inoutStram.write(arr);
-
-
-                            // }
-                            break;
-                        case BUFFER_OVERFLOW:
-                            Log.d(TAG, "Case WRAP,OverFlow");
-                            // Will occur if there is not enough space in myNetData buffer to write all the data that would be generated by the method wrap.
-                            // Since myNetData is set to session's packet size we should not get to this point because SSLEngine is supposed
-                            // to produce messages smaller or equal to that, but a general handling would be the following:
-                            myNetData = enlargePacketBuffer(engine, myNetData);
-                            break;
-                        case BUFFER_UNDERFLOW:
-                            throw new SSLException("Buffer underflow occured after a wrap. I don't think we should ever get here.");
-                        case CLOSED:
-                            try {
-                                Log.d(TAG, "Before WRAP FLIP");
-                                myNetData.flip();
-                                Log.d(TAG, "After WRAP FLIP");
-                                while (myNetData.hasRemaining()) {
-                                    Log.d(TAG, myNetData.toString());
-                                    arr = new byte[myNetData.remaining()];
-                                    myNetData.get(arr);
-                                    inoutStram.write(arr);
-                                }
-                                // At this point the handshake status will probably be NEED_UNWRAP so we make sure that peerNetData is clear to read.
-                                peerNetData.clear();
-                            } catch (Exception e) {
-                                handshakeStatus = engine.getHandshakeStatus();
-                                throw new Exception("Failed to send server's CLOSE message due to socket channel's failure.");
-
-                            }
-                            break;
-                        default:
-                            throw new IllegalStateException("Invalid SSL status: " + result.getStatus());
+                    if (result.getStatus() != SSLEngineResult.Status.OK)
+                        throw new SSLException("Could not send projection handshake: " + result.getStatus());
+                    myNetData.flip();
+                    if (myNetData.hasRemaining()) {
+                        // Projection message 3 carries TLS handshake records.
+                        int bodySize = myNetData.remaining() + 2;
+                        ByteBuffer frame = ByteBuffer.allocate(bodySize + 4);
+                        frame.put((byte) 0).put((byte) 3).putShort((short) bodySize).putShort((short) 3);
+                        frame.put(myNetData);
+                        inoutStram.write(frame.array());
+                    } else if (handshakeStatus == HandshakeStatus.NEED_WRAP) {
+                        throw new SSLException("Projection handshake writer made no progress");
                     }
                     break;
                 case NEED_TASK:
                     Log.d(TAG, "Need task");
                     Runnable task;
                     while ((task = engine.getDelegatedTask()) != null) {
-                        executor.execute(task);
+                        task.run();
                     }
                     handshakeStatus = engine.getHandshakeStatus();
                     break;
@@ -327,27 +213,7 @@ public abstract class NioSslPeer {
         return buffer;
     }
 
-    /**
-     * Handles {@link SSLEngineResult.Status#BUFFER_UNDERFLOW}. Will check if the buffer is already filled, and if there is no space problem
-     * will return the same buffer, so the client tries to read again. If the buffer is already filled will try to enlarge the buffer either to
-     * session's proposed size or to a larger capacity. A buffer underflow can happen only after an unwrap, so the buffer will always be a
-     * peerNetData buffer.
-     *
-     * @param buffer - will always be peerNetData buffer.
-     * @param engine - the engine used for encryption/decryption of the data exchanged between the two peers.
-     * @return The same buffer if there is no space problem or a new buffer with the same data but more space.
-     * @throws Exception
-     */
-    protected ByteBuffer handleBufferUnderflow(SSLEngine engine, ByteBuffer buffer) {
-        if (engine.getSession().getPacketBufferSize() < buffer.limit()) {
-            return buffer;
-        } else {
-            ByteBuffer replaceBuffer = enlargePacketBuffer(engine, buffer);
-            buffer.flip();
-            replaceBuffer.put(buffer);
-            return replaceBuffer;
-        }
-    }
+
 
     /**
      * This method should be called when this peer wants to explicitly close the connection

@@ -18,26 +18,32 @@ import java.io.File
  * Used from Settings (LogViewer) and from onboarding's login step, so a tester who can't reach
  * Settings (login fails before the app opens) can still send us a diagnostic log.
  */
-fun shareEncryptedLog(ctx: Context): String {
-    val blob = LogCrypto.encryptToBase64(diagnosticLog(ctx))
-        ?: return ctx.getString(R.string.logshare_failed_nothing)
-    return runCatching {
-        val dir = File(ctx.cacheDir, "exports").apply { mkdirs() }
-        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
-        val file = File(dir, "zeekrmate-log-$stamp.txt").apply { writeText(blob) }
-        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, ctx.getString(R.string.logshare_email_subject, stamp))
-            putExtra(Intent.EXTRA_TEXT, ctx.getString(R.string.logshare_email_body))
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        val chooser = Intent.createChooser(send, ctx.getString(R.string.logshare_chooser_title))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)  // launched from a non-Activity context
+suspend fun shareEncryptedLog(ctx: Context): String {
+    return try {
+        val chooser = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val blob = LogCrypto.encryptToBase64(diagnosticLog(ctx))
+                ?: return@withContext null
+            val dir = File(ctx.cacheDir, "exports").apply { mkdirs() }
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
+            val file = File.createTempFile("zeekrmate-log-$stamp-", ".txt", dir).apply { writeText(blob) }
+            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, ctx.getString(R.string.logshare_email_subject, stamp))
+                putExtra(Intent.EXTRA_TEXT, ctx.getString(R.string.logshare_email_body))
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            Intent.createChooser(send, ctx.getString(R.string.logshare_chooser_title))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)  // launched from a non-Activity context
+        } ?: return ctx.getString(R.string.logshare_failed_nothing)
         ctx.startActivity(chooser)
         ctx.getString(R.string.logshare_ready)
-    }.getOrElse { ctx.getString(R.string.logshare_failed_reason, it.message ?: "") }
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        ctx.getString(R.string.logshare_failed_reason, error.message ?: "")
+    }
 }
 
 

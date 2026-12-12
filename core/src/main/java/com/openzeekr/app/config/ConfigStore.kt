@@ -2,8 +2,6 @@ package com.openzeekr.app.config
 
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -53,17 +51,19 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
     private fun backfillBakedSecrets(cfg: SecretsConfig): SecretsConfig {
         val d = SecretsConfig.fromBuildDefaults()
         return cfg.copy(
-            hmacAccessKey = d.hmacAccessKey.ifBlank { cfg.hmacAccessKey },
-            hmacSecretKey = d.hmacSecretKey.ifBlank { cfg.hmacSecretKey },
-            passwordPublicKey = d.passwordPublicKey.ifBlank { cfg.passwordPublicKey },
-            prodSecret = d.prodSecret.ifBlank { cfg.prodSecret },
-            vinKey = d.vinKey.ifBlank { cfg.vinKey },
-            vinIv = d.vinIv.ifBlank { cfg.vinIv },
-            xchangerSignSecret = d.xchangerSignSecret.ifBlank { cfg.xchangerSignSecret },
+            hmacAccessKey = cfg.hmacAccessKey.ifBlank { d.hmacAccessKey },
+            hmacSecretKey = cfg.hmacSecretKey.ifBlank { d.hmacSecretKey },
+            passwordPublicKey = cfg.passwordPublicKey.ifBlank { d.passwordPublicKey },
+            prodSecret = cfg.prodSecret.ifBlank { d.prodSecret },
+            vinKey = cfg.vinKey.ifBlank { d.vinKey },
+            vinIv = cfg.vinIv.ifBlank { d.vinIv },
+            xchangerSignSecret = cfg.xchangerSignSecret.ifBlank { d.xchangerSignSecret },
+            overseasAccessKey = cfg.overseasAccessKey.ifBlank { d.overseasAccessKey },
+            overseasSecretKey = cfg.overseasSecretKey.ifBlank { d.overseasSecretKey },
+            inboxAuthSecret = cfg.inboxAuthSecret.ifBlank { d.inboxAuthSecret },
             email = cfg.email.trim().ifBlank { d.email },
             userId = cfg.userId.ifBlank { d.userId },
             accountUuid = cfg.accountUuid.ifBlank { d.accountUuid },
-            accessToken = cfg.accessToken.ifBlank { d.accessToken },
             // Region/host fields: the user's selected region must SURVIVE a restart, so only backfill a
             // blank one from the baked default (a truly fresh/migrated config). Overwriting these every
             // launch reset non-EU users back to the EU gateway and undid the region picker. The picker
@@ -239,6 +239,14 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
         return c
     }
 
+    @Synchronized
+    fun expireSession(token: String): Boolean {
+        val cfg = _config.value
+        if (token.isBlank() || cfg.accessToken != token) return false
+        persist(cfg.copy(accessToken = "", azureToken = "", xchangerToken = ""))
+        return true
+    }
+
     fun current(): SecretsConfig = _config.value
 
     @Synchronized
@@ -279,6 +287,9 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
             vinKey = incoming.vinKey.ifBlank { cur.vinKey },
             vinIv = incoming.vinIv.ifBlank { cur.vinIv },
             xchangerSignSecret = incoming.xchangerSignSecret.ifBlank { cur.xchangerSignSecret },
+            overseasAccessKey = incoming.overseasAccessKey.ifBlank { cur.overseasAccessKey },
+            overseasSecretKey = incoming.overseasSecretKey.ifBlank { cur.overseasSecretKey },
+            inboxAuthSecret = incoming.inboxAuthSecret.ifBlank { cur.inboxAuthSecret },
             email = incoming.email.ifBlank { cur.email },
             password = incoming.password.ifBlank { cur.password },
             vin = incoming.vin.ifBlank { cur.vin },
@@ -309,18 +320,9 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
             INSTANCE ?: build(context.applicationContext).also { INSTANCE = it }
         }
 
-        private fun build(appCtx: Context): ConfigStore {
-            val masterKey = MasterKey.Builder(appCtx)
-                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                .build()
-            val prefs = EncryptedSharedPreferences.create(
-                appCtx,
-                FILE,
-                masterKey,
-                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-            )
-            return ConfigStore(prefs)
-        }
+        private fun build(appCtx: Context): ConfigStore =
+            com.openzeekr.app.config.SecurePreferences.open(appCtx, FILE, onRecovered = ConfigStore::signOut) { prefs ->
+                ConfigStore(prefs)
+            }
     }
 }

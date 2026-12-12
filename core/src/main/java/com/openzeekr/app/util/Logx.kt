@@ -1,6 +1,11 @@
 package com.openzeekr.app.util
 
 import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,7 +33,7 @@ import java.util.Locale
  * It is cleared when BOTH categories go off. Nothing is persisted, so a restart clears it too.
  *
  * Secrets: helper [preview] keeps sensitive values out of the log while still showing enough
- * to debug (length + last 4 chars).
+ * to debug (length only).
  */
 object Logx {
     private const val TAG = "openzeekr"
@@ -40,6 +45,10 @@ object Logx {
     private val _lines = MutableStateFlow<List<String>>(emptyList())
     val lines: StateFlow<List<String>> = _lines.asStateFlow()
 
+    private val history = ArrayDeque<String>(MAX)
+    private val publisher = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var publishPending = false
+
     private val clock = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
 
     /** Areas that belong to the HTTP-logging category (gated by [httpOn]) - cloud request/response
@@ -47,7 +56,7 @@ object Logx {
     private val HTTP_TAGS = setOf("http", "login", "net", "session", "tsp", "push", "status", "fcm")
     /** Areas that belong to the BLE-logging category (gated by [bleOn]) - the DK/BLE session,
      *  proximity, and control dispatch ("ctl": BLE-first lock/unlock, so it reads next to prox/lock). */
-    private val BLE_TAGS = setOf("ble", "carprox", "dk", "lock", "motion", "provision", "prox", "svc", "ctl")
+    private val BLE_TAGS = setOf("ble", "carprox", "dk", "dkframe", "lock", "motion", "provision", "prox", "svc", "ctl")
 
     /** HTTP-category gate, driven by the Settings "HTTP logging" switch; off by default until
      *  config is applied. When OFF, verbose [d] for HTTP areas is suppressed from BOTH logcat and
@@ -59,9 +68,11 @@ object Logx {
 
     /** Set the HTTP-category gate. Clears the ring buffer only when BOTH categories are now off
      *  (preserves the old "clear when logging goes fully off" behavior). */
-    fun setHttp(on: Boolean) { httpOn = on; if (!anyOn) _lines.value = emptyList() }
+    @Synchronized
+    fun setHttp(on: Boolean) { httpOn = on; if (!anyOn) clear() }
     /** Set the BLE-category gate. Clears the ring buffer only when BOTH categories are now off. */
-    fun setBle(on: Boolean) { bleOn = on; if (!anyOn) _lines.value = emptyList() }
+    @Synchronized
+    fun setBle(on: Boolean) { bleOn = on; if (!anyOn) clear() }
 
     /** Whether HTTP logging is on - lets HTTP callers (e.g. the OkHttp interceptor) skip building
      *  expensive/sensitive body strings entirely when HTTP logging is off. */
@@ -92,22 +103,32 @@ object Logx {
         Log.e(TAG, "[$area] $msg", t)
     }
 
-    fun clear() { _lines.value = emptyList() }
+    @Synchronized
+    fun clear() { history.clear(); _lines.value = emptyList() }
 
     /** Full log as a single copy-pasteable string. */
-    fun dump(): String = _lines.value.joinToString("\n")
+    fun dump(): String = synchronized(this) { history.toList() }.joinToString("\n")
 
+    @Synchronized
     private fun emit(level: Char, area: String, msg: String) {
         if (!anyOn) return
         val line = "${clock.format(Date())} $level/$area  $msg"
-        val cur = _lines.value
-        _lines.value = (if (cur.size >= MAX) cur.drop(cur.size - MAX + 1) else cur) + line
+        if (history.size == MAX) history.removeFirst()
+        history.addLast(line)
+        if (publishPending) return
+        publishPending = true
+        publisher.launch {
+            delay(150)
+            synchronized(this@Logx) {
+                _lines.value = history.toList()
+                publishPending = false
+            }
+        }
     }
 
-    /** "<len> chars …abcd" — never the full secret. Blank stays "(blank)". */
+    /** Report length only. Blank stays "(blank)". */
     fun preview(secret: String?): String = when {
         secret.isNullOrEmpty() -> "(blank)"
-        secret.length <= 4 -> "${secret.length} chars"
-        else -> "${secret.length} chars …${secret.takeLast(4)}"
+        else -> "${secret.length} chars"
     }
 }

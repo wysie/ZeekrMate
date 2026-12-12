@@ -59,7 +59,7 @@ import com.openzeekr.app.ui.theme.Brand
 
 @Composable
 internal fun StudioSecurity(
-    locked: Boolean?, owner: Boolean, onJourney: () -> Unit, onCarSharing: () -> Unit,
+    onOpenLock: () -> Unit, locked: Boolean?, owner: Boolean, onJourney: () -> Unit, onCarSharing: () -> Unit,
     onDigitalKey: () -> Unit, modifier: Modifier = Modifier, protection: @Composable () -> Unit,
 ) {
     StudioPage(modifier) {
@@ -71,7 +71,7 @@ internal fun StudioSecurity(
             null -> R.string.vehicle_lock_state_unknown
         })
         val lockTint = when (locked) { true -> Brand.good; false -> Brand.energy; null -> Brand.muted }
-        StudioCard(padding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
+        StudioCard(onClick = onOpenLock, padding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(if (locked == false) Icons.Filled.LockOpen else Icons.Filled.Lock, contentDescription = null,
                     tint = lockTint, modifier = Modifier.size(26.dp))

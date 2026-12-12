@@ -3,6 +3,14 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.24
+
+- Approach unlock now waits for the car’s acknowledgement through a brief Bluetooth signal dip. This prevents a second unlock during the same approach.
+- The SIM balance card lines up with the Vehicle page. Rename is in the vehicle menu, and climate controls show fitted seats on the correct side for right- and left-hand-drive cars.
+- Tabs remember their place for the selected car. Location adds Copy address, Recenter and Retry. Departure deletion is in the editor and still asks for confirmation.
+- Saved regional settings survive restarts, and digital-key setup follows a region change immediately. The app offers recovery if Android loses access to encrypted settings.
+- Digital-key and Android Auto diagnostics omit raw connection payloads and Wi-Fi credentials. This release also improves Android Auto connection handling and Wear OS background cleanup.
+
 ## ZeekrMate 0.4.23
 
 - The digital key resumes listening when Bluetooth turns back on, even if a Home exclusion was active when it turned off.
