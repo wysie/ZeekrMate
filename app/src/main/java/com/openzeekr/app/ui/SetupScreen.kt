@@ -27,7 +27,6 @@ import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.VpnKey
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -40,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -59,9 +59,14 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.openzeekr.app.R
 import com.openzeekr.app.ble.DkBleManager
+import com.openzeekr.app.ble.CalibrationTestController
+import com.openzeekr.app.ble.PassiveKeyTarget
+import com.openzeekr.app.ble.PassiveChangeResult
+import com.openzeekr.app.ble.PassiveSetting
+import com.openzeekr.app.ble.PassiveSettings
+import com.openzeekr.app.ble.changePassiveSetting
 import com.openzeekr.app.ble.DkProvisioning
 import com.openzeekr.app.config.ConfigStore
-import com.openzeekr.app.config.SecretsConfig
 import com.openzeekr.app.ui.theme.Brand
 import kotlinx.coroutines.launch
 
@@ -183,6 +188,7 @@ fun SetupScreen(
         else config.update { it.copy(forceUnlockKeyCombo = false) }
     }
 
+    val passiveKey = if (cfg.devMode) provisioning.passiveKeyTarget() else null
     if (Brand.isStudio) {
         StudioKeyPage(
             StudioKeyState(
@@ -214,7 +220,7 @@ fun SetupScreen(
             ),
             // #42: zones (e.g. Home) where approach-unlock / walk-away-lock are suppressed.
             zones = { ProximityExclusionSection(config, sentryAutoArm) },
-            carSide = { CarSidePassiveEntry(provisioning, config, calib, cfg, enabled = !calibState.busy) },
+            carSide = { CarSidePassiveEntry(passiveKey, provisioning, calib, enabled = !calibState.busy && !busy) },
         )
     } else Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -347,7 +353,7 @@ fun SetupScreen(
             // behaviour for this key; moved here from the Location smart-calibration harness. Owner-gated
             // car-side and not reliable under our clean-room key yet, so kept behind developer mode. ---
             if (cfg.devMode) {
-                CarSidePassiveEntry(provisioning, config, calib, cfg, enabled = !calibState.busy)
+                CarSidePassiveEntry(passiveKey, provisioning, calib, enabled = !calibState.busy && !busy)
             }
 
             Text(
@@ -476,45 +482,84 @@ private fun ProximityCalibrationSheet(
     }
 }
 
-/**
- * DEV-only car-side passive entry (0x0151 CUST_REQ): tells the CAR to run its own approach-unlock /
- * walk-away-lock for this key. Moved here from the Location smart-calibration harness. The switch
- * baseline is a local mirror of the last-set state, overlaid by the cloud key-list value when the
- * server reports it. Kept behind developer mode because the car only acts on these once calibrated and
- * it appears owner-gated / not honoured under our clean-room key yet.
- */
 @Composable
 private fun CarSidePassiveEntry(
+    target: PassiveKeyTarget?,
     provisioning: DkProvisioning,
-    config: ConfigStore,
-    calib: com.openzeekr.app.ble.CalibrationTestController,
-    cfg: SecretsConfig,
+    calib: CalibrationTestController,
     enabled: Boolean,
 ) {
-    var approachOn by remember { mutableStateOf(cfg.approachUnlockOn) }
-    var walkAwayOn by remember { mutableStateOf(cfg.walkAwayLockOn) }
-    LaunchedEffect(Unit) {
-        provisioning.passiveState()?.let { (approach, walk) ->
-            approachOn = approach; walkAwayOn = walk; config.setPassiveEntry(approach, walk)
+    key(target) {
+        var reading by remember { mutableStateOf(PassiveSettings()) }
+        var checking by remember { mutableStateOf(target != null) }
+        var message by remember { mutableStateOf<Int?>(null) }
+        val scope = rememberCoroutineScope()
+        suspend fun refresh() {
+            if (target == null) return
+            checking = true
+            message = null
+            try { reading = provisioning.passiveState(target) } finally { checking = false }
         }
-    }
-    val onApproach: (Boolean) -> Unit = { approachOn = it; config.setPassiveEntry(it, walkAwayOn); calib.setApproachUnlock(it) }
-    val onWalkAway: (Boolean) -> Unit = { walkAwayOn = it; config.setPassiveEntry(approachOn, it); calib.setWalkAwayLock(it) }
-    if (Brand.isStudio) {
-        StudioCarSideCard(approachOn, walkAwayOn, enabled, onApproach, onWalkAway)
-        return
-    }
-    Text(stringResource(R.string.setup_carside_title), color = Brand.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-    PassiveToggle(stringResource(R.string.setup_carside_approach_title), stringResource(R.string.setup_carside_approach_sub), approachOn, enabled, onApproach)
-    PassiveToggle(stringResource(R.string.setup_carside_walkaway_title), stringResource(R.string.setup_carside_walkaway_sub), walkAwayOn, enabled, onWalkAway)
-    // #42: the CAR runs these itself once armed, with no location awareness - the app's exclusion zones
-    // cannot gate them, so warn that it will trigger even at home (and is market/firmware-dependent).
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Brand.energy.copy(alpha = 0.12f)).padding(12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Icon(Icons.Filled.Warning, null, tint = Brand.energy, modifier = Modifier.size(16.dp))
-        Text(stringResource(R.string.setup_carside_zone_warning), color = Brand.muted, fontSize = 11.5.sp)
+        LaunchedEffect(target) { refresh() }
+        val controls: @Composable () -> Unit = {
+            for (setting in PassiveSetting.entries) {
+                val title = if (setting == PassiveSetting.APPROACH) R.string.setup_carside_approach_title
+                    else R.string.setup_carside_walkaway_title
+                val value = reading[setting]
+                val status = when {
+                    checking -> R.string.setup_carside_checking
+                    value == true -> R.string.vehicle_state_on
+                    value == false -> R.string.sec_off
+                    else -> R.string.setup_carside_unconfirmed
+                }
+                val canChange = enabled && target != null && !checking
+                fun change(desired: Boolean) {
+                    if (!canChange || checking) return
+                    checking = true
+                    message = null
+                    scope.launch {
+                        try {
+                            val change = changePassiveSetting(setting, desired,
+                                stillSelected = { target == provisioning.passiveKeyTarget() },
+                                send = { calib.sendPassiveSetting(target, setting, desired) },
+                                read = { provisioning.passiveState(target) })
+                            reading = change.reading
+                            message = when (change.result) {
+                                PassiveChangeResult.CONFIRMED -> null
+                                PassiveChangeResult.UNCONFIRMED -> R.string.setup_carside_no_confirmation
+                                PassiveChangeResult.SEND_FAILED -> R.string.setup_carside_send_failed
+                            }
+                        } finally { checking = false }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(title), fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(status), color = Brand.muted, fontSize = 13.sp)
+                    }
+                    if (!checking && value != null) {
+                        Switch(checked = value, onCheckedChange = ::change, enabled = canChange)
+                    } else if (!checking && target != null) {
+                        TextButton(enabled = canChange, onClick = { change(false) }) { Text(stringResource(R.string.sec_off)) }
+                        TextButton(enabled = canChange, onClick = { change(true) }) { Text(stringResource(R.string.vehicle_state_on)) }
+                    }
+                }
+            }
+            if (target == null) Text(stringResource(R.string.setup_carside_key_needed), color = Brand.muted)
+            message?.let { Text(stringResource(it), color = Brand.muted) }
+            if (target != null) {
+                TextButton(enabled = !checking && enabled, onClick = { scope.launch { refresh() } }) {
+                    Text(stringResource(R.string.ctrl_refresh))
+                }
+            }
+        }
+        if (Brand.isStudio) {
+            StudioCarSideCard(controls)
+        } else {
+            Text(stringResource(R.string.setup_carside_title), color = Brand.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            controls()
+            Text(stringResource(R.string.setup_carside_zone_warning), color = Brand.muted, fontSize = 12.sp)
+        }
     }
 }
 

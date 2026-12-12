@@ -669,6 +669,11 @@
     <string name="setup_calib_again">Calibrate again</string>
     <string name="setup_calib_start">Start calibration</string>
     <string name="setup_calib_walk_footnote">Stay near the car for the whole walk and keep the area clear of other people.</string>
+    <string name="setup_carside_checking" tools:ignore="MissingTranslation">Checking…</string>
+    <string name="setup_carside_unconfirmed" tools:ignore="MissingTranslation">Unconfirmed</string>
+    <string name="setup_carside_no_confirmation" tools:ignore="MissingTranslation">The car hasn’t confirmed this change. Tap Refresh to check again.</string>
+    <string name="setup_carside_send_failed" tools:ignore="MissingTranslation">Couldn’t send the change. Check the digital key’s Bluetooth connection and try again.</string>
+    <string name="setup_carside_key_needed" tools:ignore="MissingTranslation">Select the car paired with this phone’s digital key to check these settings.</string>
     <string name="setup_carside_title">Car-side passive entry (developer)</string>
     <string name="setup_carside_approach_title">Approach unlock (car-side)</string>
     <string name="setup_carside_approach_sub">Car unlocks as you walk up</string>

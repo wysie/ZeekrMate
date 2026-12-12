@@ -3,6 +3,12 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.25
+
+- After ZeekrMate unlocks the car on approach, walk-away lock can respond to two weak Bluetooth readings about half a second apart while the phone is still connected. A recent automatic lock or unlock still has a five-second cooldown.
+- Running or replaying distance calibration now leaves the car’s own approach-unlock and walk-away-lock settings as you set them.
+- The car-side settings in Developer mode now check the selected car and this phone’s digital key. If the service can’t confirm a setting, ZeekrMate shows **Unconfirmed** and offers **Refresh**.
+
 ## ZeekrMate 0.4.24
 
 - Approach unlock now waits for the car’s acknowledgement through a brief Bluetooth signal dip. This prevents a second unlock during the same approach.

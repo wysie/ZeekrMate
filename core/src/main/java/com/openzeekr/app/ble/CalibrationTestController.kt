@@ -2,6 +2,7 @@ package com.openzeekr.app.ble
 
 import android.content.Context
 import com.openzeekr.app.util.Logx
+import com.openzeekr.app.util.catchingFailure
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -14,25 +15,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 /**
- * TEST harness for the BLE self-calibration flow (0x0190-0x0199) + a plain BLE lock/unlock toggle.
- *
- * Ported from the frozen zeekr-dk-ble project into openzeekr (which now carries the working,
- * instType-fixed BLE + RPA stack). It exists to answer the open question: does running the stock DK
- * "smart calibration" flow, under OUR clean-room key, engage the car's ranging/localization state
- * machine (which passive entry AND remote parking depend on)? See dk-selfcalib-test-harness.
- *
- * Two capture paths, because we can't lift the stock app's encrypted <vin>_SELF_CALIBRATION file:
- *  - [runCalibration]: drive the real flow (0x0190 start -> per-position 0x0192/0x0193 -> the car
- *    computes and pushes the 0x0194 200-byte table FOR OUR SESSION). We persist that table. This
- *    needs the phone at the 4 stock positions once, but the resulting table is valid under our key.
- *  - [replayCalibration]: re-send a previously captured table (0x0198 plaintext) + the model byte
- *    (0x0199) + PE-mode enable (0x0196) + the 0x0151 walk-away enable, as stock does on each authed
- *    reconnect. No walking - but needs a table captured once via [runCalibration].
- *
- * [lock]/[unlock] fire the ordinary DK control frames (0x0110) over the same BLE session, so a tester
- * can watch whether behaviour differs before/after calibration.
- *
- * Nothing here runs unless a button calls it - it holds no background job and never auto-arms.
+ * Runs the four-position distance calibration and saves the resulting table for replay.
+ * Car-side locking preferences are changed separately by explicit requests from the key screen.
  */
 class CalibrationTestController(
     context: Context,
@@ -196,14 +180,16 @@ class CalibrationTestController(
                     finishErr("The car did not return a full calibration table (0x0194) yet - check the BLE log."); return@launch
                 }
                 val (table, hash) = result
-                runCatching { tableFile.writeBytes(table); if (hash.isNotEmpty()) hashFile.writeBytes(hash) }
-                    .onFailure { Logx.w("carprox", "persist table failed: ${it.message}") }
-                val peErr = session.calibSetPeMode(1)
-                runCatching { session.sendCustomCommand(DkProtocol.CUST_TYPE_WALK_AWAY_LOCK, true) }
+                catchingFailure {
+                    tableFile.writeBytes(table)
+                    if (hash.isNotEmpty()) hashFile.writeBytes(hash)
+                }.onFailure {
+                    finishErr("Could not save the calibration on this phone.")
+                    return@launch
+                }
                 setState { it.copy(phase = Phase.DONE, busy = false, hasTable = true, step = 0,
-                    message = "Calibration captured (${table.size}B) + finalised (PE errCode=$peErr). Now walk away " +
-                        "to test auto-lock, or try Remote Parking.") }
-                Logx.d("carprox", "self-cal captured ${table.size}B + finalised (PE=$peErr)")
+                    message = "Distance calibration saved.") }
+                Logx.d("carprox", "Saved distance calibration (${table.size} bytes)")
             } finally {
                 // 4) STOP + EXIT calibration mode - ALWAYS, on success/error/timeout - so the car clears its
                 // calibrating state. Without this it stays stuck and returns errCode 8 on every later run.
@@ -220,11 +206,7 @@ class CalibrationTestController(
 
     // ---------------- replay a captured table (no walking) ----------------
 
-    /**
-     * Re-send a previously captured table the way stock does on each reconnect: 0x0198 (plaintext
-     * table) + 0x0199 (model byte) + 0x0196 (PE-mode enable) + 0x0151 (walk-away enable). Requires a
-     * table captured once via [runCalibration].
-     */
+    /** Upload only the saved table. Replaying does not start a measurement walk. */
     fun replayCalibration() {
         if (_state.value.busy) return
         job = scope.launch {
@@ -233,40 +215,26 @@ class CalibrationTestController(
             val session = realSession() ?: return@launch
             val table = runCatching { tableFile.readBytes() }.getOrNull()
             if (table == null || table.isEmpty()) { finishErr("Stored table unreadable."); return@launch }
-            setState { it.copy(phase = Phase.RUNNING, busy = true, message = "Replaying calibration (0x0198/0x0199/0x0196)…") }
-            session.calibSendSelfData(table)
-            delay(200)
-            session.calibSendModel(1)
-            delay(200)
-            val peErr = session.calibSetPeMode(1)
-            delay(200)
-            runCatching { session.sendCustomCommand(DkProtocol.CUST_TYPE_WALK_AWAY_LOCK, true) }
-            setState { it.copy(phase = Phase.DONE, busy = false,
-                message = "Replayed ${table.size}B table + walk-away enable (PE errCode=$peErr). Walk away to test.") }
+            setState { it.copy(phase = Phase.RUNNING, busy = true, message = "Sending distance calibration…") }
+            if (!catchingFailure { session.calibSendSelfData(table) }.getOrDefault(false)) {
+                finishErr("Could not send the saved calibration.")
+                return@launch
+            }
+            setState { it.copy(phase = Phase.DONE, busy = false, message = "Distance calibration sent.") }
         }
     }
 
-    // ---------------- car-side passive-entry toggles (0x0151 CUST_REQ) ----------------
-    // Enable/disable the car's OWN proximity behaviour for THIS key: approach-unlock (car unlocks as you
-    // walk up, type 1) and walk-away auto-lock (car locks as you leave, type 2). Both are sent as
-    // 0x0151 CUST_REQ data=on/off (GCM, ch2). The car only ACTS on these once a calibration model exists,
-    // so Start calibration first. May be owner-gated: a shared key can send the frame but the car may
-    // ignore it - watch for whether the car actually locks/unlocks on the walk test.
-
-    fun setApproachUnlock(enable: Boolean) = custom(DkProtocol.CUST_TYPE_APPROACH_UNLOCK, enable, "approach-unlock")
-    fun setWalkAwayLock(enable: Boolean) = custom(DkProtocol.CUST_TYPE_WALK_AWAY_LOCK, enable, "walk-away-lock")
-
-    private fun custom(type: Byte, enable: Boolean, label: String) {
-        if (_state.value.busy) return
-        job = scope.launch {
-            if (!ensureSession()) return@launch
-            val session = realSession() ?: return@launch
-            val verb = if (enable) "Enabling" else "Disabling"
-            setState { it.copy(phase = Phase.RUNNING, busy = true, message = "$verb $label (0x0151)…") }
-            val ok = runCatching { session.sendCustomCommand(type, enable) }.getOrDefault(false)
-            setState { it.copy(phase = if (ok) Phase.DONE else Phase.ERROR, busy = false,
-                message = "$label ${if (enable) "enable" else "disable"} -> ${if (ok) "sent (0x0151)" else "FAILED"}") }
-            Logx.d("carprox", "$label ${if (enable) "enable" else "disable"} -> $ok")
+    /** Called only for an explicit change in the car-side settings. A write is not confirmation. */
+    suspend fun sendPassiveSetting(target: PassiveKeyTarget, setting: PassiveSetting, enabled: Boolean): Boolean {
+        if (_state.value.busy || job?.isActive == true || ble.passiveKeyTarget(store.current()) != target) return false
+        setState { it.copy(busy = true) }
+        return try {
+            if (!ensureSession() || ble.passiveKeyTarget(store.current()) != target) false
+            else catchingFailure {
+                realSession()?.sendCustomCommand(target, setting, enabled) == true
+            }.getOrDefault(false)
+        } finally {
+            setState { it.copy(busy = false, phase = Phase.IDLE, message = "") }
         }
     }
 

@@ -184,6 +184,13 @@ class DkBleManager(base: Context) : DkTransport {
     }
 
     /** True once a provisioned key is loaded, i.e. a DK session can be established. */
+    fun passiveKeyTarget(config: com.openzeekr.app.config.SecretsConfig): PassiveKeyTarget? {
+        val key = credential ?: return null
+        if (config.userId.isBlank() || config.accessToken.isBlank() || config.vin.isBlank() ||
+            key.vin != config.vin || key.deviceId.isBlank() || key.cloudDkId.isBlank()) return null
+        return PassiveKeyTarget(config.userId, config.accountUuid, config.baseUrl, key.vin, key.deviceId, key.cloudDkId)
+    }
+
     val hasCredential: Boolean get() = credential != null
 
     // ---- live RSSI of the connected car (for the RPA proximity gate) ----

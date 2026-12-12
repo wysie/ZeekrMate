@@ -334,19 +334,12 @@ private fun KeyDistanceCard(
 
 /** Developer mode: the car's own approach-unlock / walk-away lock for this key. */
 @Composable
-internal fun StudioCarSideCard(
-    approachOn: Boolean, walkAwayOn: Boolean, enabled: Boolean,
-    onApproach: (Boolean) -> Unit, onWalkAway: (Boolean) -> Unit,
-) {
+internal fun StudioCarSideCard(controls: @Composable () -> Unit) {
     StudioCard {
         StudioCardTitle(stringResource(R.string.setup_carside_title)) {
             StudioPill(stringResource(R.string.settings_dev_badge), Brand.energy)
         }
-        StudioSwitchRow(stringResource(R.string.setup_carside_approach_title), approachOn,
-            subtitle = stringResource(R.string.setup_carside_approach_sub), enabled = enabled, onCheckedChange = onApproach)
-        StudioDivider()
-        StudioSwitchRow(stringResource(R.string.setup_carside_walkaway_title), walkAwayOn,
-            subtitle = stringResource(R.string.setup_carside_walkaway_sub), enabled = enabled, onCheckedChange = onWalkAway)
+        controls()
         StudioNote(stringResource(R.string.setup_carside_zone_warning), color = Brand.energy, icon = Icons.Filled.Warning)
     }
 }

@@ -62,6 +62,8 @@ class RealDkSession(
     @Volatile override var establishedVin: String? = null
         private set
 
+    @Volatile private var establishedCloudKeyId: String? = null
+
     private class SessionKeys(private val key: ByteArray, private val iv: ByteArray) {
         fun encrypt(body: ByteArray) = DkCrypto.gcmEncrypt(key, iv, body)
         fun decrypt(body: ByteArray) = DkCrypto.gcmDecrypt(key, iv, body)
@@ -245,6 +247,7 @@ class RealDkSession(
                 DkProtocol.CMD_V2A_SMALL_CALIBRATION_DATA_RESP)
         }.onFailure { Logx.w("dk", "coef upload: ${it.message}") }
 
+        establishedCloudKeyId = cred.cloudDkId
         establishedVin = cred.vin
         traffic = SessionActivity()
         isEstablished = true
@@ -408,6 +411,7 @@ class RealDkSession(
      */
     fun reset() {
         ackScope.coroutineContext.cancelChildren()
+        establishedCloudKeyId = null
         establishedVin = null
         traffic?.close()
         traffic = null
@@ -455,7 +459,9 @@ class RealDkSession(
      * Body = nSeq(2) | ts(4) | type(1) | data(1), GCM, GATT channel 2. Fire-and-forget (car answers
      * 0x0152 but the enable is idempotent). Requires a live session.
      */
-    suspend fun sendCustomCommand(type: Byte, enable: Boolean): Boolean {
+    internal suspend fun sendCustomCommand(target: PassiveKeyTarget, setting: PassiveSetting, enable: Boolean): Boolean {
+        if (target.vin != establishedVin || target.cloudKeyId != establishedCloudKeyId) return false
+        val type = setting.commandType
         if (!isEstablished || !cryptoReady) { Logx.w("dk", "cust cmd: session not ready"); return false }
         val tail = byteArrayOf(type, if (enable) DkProtocol.CUST_ENABLE else DkProtocol.CUST_DISABLE)
         val ok = send(DkProtocol.CMD_A2V_CUST_REQ, tail)

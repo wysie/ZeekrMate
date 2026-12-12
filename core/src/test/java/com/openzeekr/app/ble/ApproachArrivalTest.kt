@@ -79,6 +79,58 @@ class ApproachArrivalTest {
         assertTrue(far.sample(14_000, true))
     }
 
+    @Test fun quietDepartureChecksAgainBeforeTheNextThreeSecondPoll() {
+        val arrival = ApproachArrival()
+        arrival.onUnlockConfirmed("car", 0)
+        // First weak pair from the 009: raw -79, filtered -73 against a -75 dBm lock threshold.
+        assertFalse(arrival.observeRange(0, near = false, far = false, probeOnWeakSignal = true))
+        var time = arrival.quietReadDelayMs(0)
+        assertEquals(500L, time)
+        // After an ordinary drive the action cooldown has expired.
+        assertFalse(arrival.observeRange(time, false, true, probeOnWeakSignal = true))
+        time += arrival.quietReadDelayMs(time)
+        assertEquals(1_000L, time)
+        assertTrue(arrival.observeRange(time, false, true, probeOnWeakSignal = true))
+        arrival.onDeparture()
+        assertEquals(3_000L, arrival.quietReadDelayMs(time))
+    }
+
+    @Test fun borderlineReadingsStillResetTheDwellAndFastChecksAreBounded() {
+        val arrival = ApproachArrival()
+        arrival.onUnlockConfirmed("car", 0)
+        for (time in 0L..7_000 step 500L) {
+            val far = time % 1_000L == 0L
+            assertFalse(arrival.observeRange(time, near = false, far = far, probeOnWeakSignal = far))
+        }
+        assertEquals(3_000L, arrival.quietReadDelayMs(7_000))
+        arrival.clearRange() // missing reading or session drop
+        assertFalse(arrival.observeRange(10_000, false, true, probeOnWeakSignal = true))
+        assertEquals(500L, arrival.quietReadDelayMs(10_000))
+        assertFalse(arrival.observeRange(10_500, near = true, far = false))
+        assertEquals(3_000L, arrival.quietReadDelayMs(10_500))
+    }
+
+    @Test fun anImmediateReturnKeepsTheActionGuardButDoesNotStartAnotherFiveSecondWait() {
+        val arrival = ApproachArrival()
+        arrival.onUnlockConfirmed("car", 0)
+        for (time in 500L..4_500L step 500L) {
+            assertFalse(arrival.observeRange(time, false, true, actionCoolingDown = true))
+        }
+        assertTrue(arrival.observeRange(5_000L, false, true))
+    }
+
+    @Test fun departureNeedsFreshFarReadingsEvenAfterTheCooldownExpires() {
+        val arrival = ApproachArrival()
+        arrival.onUnlockConfirmed("car", 0)
+        assertFalse(arrival.observeRange(4_500, false, true, actionCoolingDown = true))
+        assertFalse(arrival.observeRange(5_000, true, false))
+        assertFalse(arrival.observeRange(5_500, false, true))
+        assertFalse(arrival.observeRange(10_500, false, true)) // no readings for five seconds
+        arrival.clearRange() // disconnect or failed read
+        assertFalse(arrival.observeRange(11_000, false, true))
+        assertTrue(arrival.observeRange(11_500, false, true))
+    }
+
     @Test fun twoIsolatedFarReadingsCannotCountTheTimeThePhoneWasAsleep() {
         val far = SignalDwell(durationMs = 5_000, maxGapMs = 4_500)
         assertFalse(far.sample(500, true))
@@ -90,9 +142,9 @@ class ApproachArrivalTest {
     @Test fun confirmedLockWhileAwayAllowsOneStableReturn() {
         val arrival = ApproachArrival()
         arrival.onUnlockConfirmed("car", 1_000)
-        // The recorded walk had only two seconds below the lock threshold.
+        // A lock can be reported while the action guard still suppresses a second command.
         for (ms in 12_000L..14_000L step 200L) {
-            assertFalse(arrival.observeRange(ms, near = false, far = true))
+            assertFalse(arrival.observeRange(ms, near = false, far = true, actionCoolingDown = true))
         }
         arrival.observeRange(14_250, near = false, far = false)
         assertTrue(arrival.onVehicleLocked("car", 14_300, 14_350, manual = false))

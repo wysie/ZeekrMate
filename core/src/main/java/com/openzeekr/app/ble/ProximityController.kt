@@ -468,11 +468,10 @@ class ProximityController(
     /**
      * Unlocked "activity watch" (replaces polling while armed). The car pushes status frames only on
      * CHANGE — bursts while you move, long silence while parked-still — so:
-     *  - SILENT (no inbound for ≥ ARMED_ACTIVE_MS): you're settled → idle with ZERO RSSI polling,
-     *    BLOCKING on the car's next frame ([activityWake], completed by onInboundActivity for an instant
-     *    wake) or a periodic safety timeout that does one RSSI check (catches a quiet drift-away).
+     *  - SILENT (no inbound for ≥ ARMED_ACTIVE_MS): you're settled → wait for the car's next frame ([activityWake], completed by onInboundActivity for an instant
+     *    wake) or a three-second RSSI check. A possible departure briefly shortens that check.
      *  - ACTIVE (a frame just arrived = you're moving / getting out): track at FULL SPEED — read RSSI
-     *    and run the normal decision ([onSample] locks the instant you're far + receding).
+     *    and run the same sustained-departure check in [onSample].
      * A hard link drop is handled by [onSessionDown] (locks if it can't reconnect = out of range).
      */
     private suspend fun armedWatch() {
@@ -480,7 +479,8 @@ class ProximityController(
         if (quietMs >= ARMED_ACTIVE_MS) {
             val wake = CompletableDeferred<Unit>()
             activityWake = wake
-            val woke = try { withTimeoutOrNull(ARMED_IDLE_MAX_MS) { wake.await() } != null } finally { activityWake = null }
+            val waitMs = arrival.quietReadDelayMs(android.os.SystemClock.elapsedRealtime())
+            val woke = try { withTimeoutOrNull(waitMs) { wake.await() } != null } finally { activityWake = null }
             if (woke) { Logx.d("prox", "armed idle -> woke on car activity (tracking full-speed)"); return }
             // Safety re-check on the periodic timeout: a single RSSI read; lock if we've drifted far
             // without the car ever pushing (rare — moving normally generates frames).
@@ -613,12 +613,12 @@ class ProximityController(
             nearZoneJob = scope.launch { parkedZone(check) }
         }
 
-        val cooling = lastTriggerMs != 0L && android.os.SystemClock.elapsedRealtime() - lastTriggerMs < ACTION_COOLDOWN_MS
-        val ready = ble.state.value == DkBleManager.State.SESSION_READY
-        val blocked = cooling || actionInFlight || lockJob?.isActive == true || !ready
         val tick = android.os.SystemClock.elapsedRealtime()
+        val cooling = lastTriggerMs != 0L && tick - lastTriggerMs < ACTION_COOLDOWN_MS
+        val ready = ble.state.value == DkBleManager.State.SESSION_READY
+        val blocked = actionInFlight || lockJob?.isActive == true || !ready
         if (arrival.sample(tick, near = smoothed >= unlockThresh, far = smoothed <= lockThresh,
-                eligible = cfg.autoUnlockOnApproach && !armedUnlocked && !approachUnlock.active, blocked = blocked)) {
+                eligible = cfg.autoUnlockOnApproach && !armedUnlocked && !approachUnlock.active, blocked = blocked || cooling)) {
             Logx.d("prox", "approach-unlock ARM (rssi=$smoothed ~${"%.1f".format(dist)}m prevZone=$prevZone) - confirmed-unlock loop")
             startUnlockLoop()
             return
@@ -628,20 +628,19 @@ class ProximityController(
             _wakeLockNeeded.value = true
             nextIntervalMs = minOf(nextIntervalMs, MONITOR_NEAR_MID_MS)
         }
-        if (blocked) {
+        if (blocked || (cooling && !armedUnlocked)) {
             arrival.clearRange()
             return
         }
         // Stop further attempts when we leave, but let a command already sent to the
         // car finish. Its receipt can precede the final result by several seconds.
         if (smoothed <= lockThresh) approachUnlock.leaveRange()
-        // LOCK: crossed to FAR while unlocked-by-us AND stayed below lockThresh for five seconds. The
-        // dwell replaces a `receding` trend requirement: a fast/clean walk-away stays below long enough,
-        // while a transient dip (your body blocking the car's antenna as you unload the boot) recovers and
-        // resets the dwell - so it no longer fires a false lock a few steps from the car. Firing here,
-        // while still connected, is the offline path: the DK lock goes over BLE - no cloud needed.
+        // A weak raw reading starts faster sampling. Both raw and filtered readings must
+        // confirm the departure before the authenticated key can lock.
+        val rawFar = rssi <= lockThresh
         val departed = arrival.observeRange(tick, near = smoothed >= unlockThresh,
-            far = rssi <= lockThresh && smoothed <= lockThresh)
+            far = rawFar && smoothed <= lockThresh, probeOnWeakSignal = cfg.autoLockOnWalkAway && rawFar,
+            actionCoolingDown = cooling)
         if (departed && armedUnlocked) {
             val vin = arrival.unlockedVin ?: return
             arrival.onDeparture()
@@ -691,7 +690,7 @@ class ProximityController(
                     // NEXT walk-away.
                     sentryArmedThisLock = false
                     onApproachUnlock(targetVin, sentAt)
-                    lastTriggerMs = android.os.SystemClock.elapsedRealtime() // cooldown before a walk-away lock
+                    recordAcceptedKeyAction()
                     break
                 }
                 if (!approachUnlock.wanted) break
@@ -806,6 +805,8 @@ class ProximityController(
         reason: String, vin: String, sentAt: Long, departure: Job,
         connected: WalkAwayFollowUp.ConnectedLock? = null,
     ): Job {
+        // The first BLE attempt may have been several seconds before the accepted lock.
+        recordAcceptedKeyAction()
         return scope.launch(departure) {
             var st = cloudLockState(vin, sentAt)
             for (delayMs in listOf(1_500L, 3_000L, 5_000L)) {
@@ -898,10 +899,15 @@ class ProximityController(
         val bleOk = ble.state.value == DkBleManager.State.SESSION_READY &&
             catchingFailure { ble.session.control(DkProtocol.CTRL_LOCK, LOCK_ACK_TIMEOUT_MS, expectedVin = vin) }.getOrNull() == ControlResult.CONFIRMED
         currentCoroutineContext().ensureActive()
-        if (bleOk) { Logx.d("prox", "$reason: relock via BLE -> confirmed"); return true }
+        if (bleOk) {
+            recordAcceptedKeyAction()
+            Logx.d("prox", "$reason: relock via BLE -> confirmed")
+            return true
+        }
         if (skipForExclusionZone("$reason relock fallback") || !lockEnabled(vin)) return false
         currentCoroutineContext().ensureActive()
         val cloud = runCatching { cloudLock(vin) }.getOrDefault(false)
+        if (cloud) recordAcceptedKeyAction()
         Logx.d("prox", "$reason: relock via cloud -> ${if (cloud) "ok" else "FAILED"}")
         return true
     }
@@ -1096,6 +1102,10 @@ class ProximityController(
 
     // ---------------- action gate ----------------
 
+    private fun recordAcceptedKeyAction() {
+        lastTriggerMs = android.os.SystemClock.elapsedRealtime()
+    }
+
     private fun trigger(label: String, action: suspend () -> Boolean) {
         if (actionInFlight) { _state.value = _state.value.copy(lastAction = "$label · busy"); return }
         actionInFlight = true
@@ -1157,13 +1167,6 @@ class ProximityController(
         // silence longer than it = "settled" (idle, event-wait). And the safety re-check period while
         // idle — one RSSI read that catches a rare drift-away with no car pushes.
         private const val ARMED_ACTIVE_MS = 4_000L
-        // Safety re-check period while armed+idle. Kept SHORT so a walk-away is caught by an RSSI read
-        // while the link is still up - the only window a BLE lock can be sent (offline / no-LTE garage,
-        // where the after-link-drop cloud fallback is useless). Walking away drops through the FAR
-        // threshold over several seconds; a ~3s poll gets a valid far reading before the link dies. The
-        // battery cost is one RSSI read/~3s while you sit in the car unlocked - negligible; reliable
-        // walk-away lock is worth more (per the user). Was 30s, which missed the connected window.
-        private const val ARMED_IDLE_MAX_MS = 3_000L
         private const val MAX_UNLOCK_ATTEMPTS = 5          // bound so a walked-away/absent car can't spin
         private const val UNLOCK_SESSION_WAIT_MS = 8_000L  // wait for SESSION_READY before an attempt
         private const val UNLOCK_ACK_TIMEOUT_MS = 1_500L   // wait for the car's 0x0111 receipt

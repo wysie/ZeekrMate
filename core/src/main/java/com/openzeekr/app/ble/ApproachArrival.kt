@@ -5,6 +5,8 @@ package com.openzeekr.app.ble
 internal class ApproachArrival {
     private val returnSignal = SignalDwell(durationMs = RETURN_DWELL_MS, maxGapMs = RETURN_GAP_MS)
     private val departureSignal = SignalDwell(durationMs = 5_000, maxGapMs = 4_500)
+    private val connectedWalkAway = SignalDwell(durationMs = PROBE_READ_MS, maxGapMs = 1_500)
+    private var departureProbeAt: Long? = null
     private var lastDistantAt: Long? = null
     var unlockedVin: String? = null
         private set
@@ -54,17 +56,36 @@ internal class ApproachArrival {
 
     fun clearRange() {
         departureSignal.reset()
+        connectedWalkAway.reset()
         lastDistantAt = null
+        departureProbeAt = null
     }
 
-    /** Once locked at the door, the same sustained departure that would lock the car rearms
-     * approach instead. If the lock was confirmed while already far, only the return is needed. */
-    fun observeRange(now: Long, near: Boolean, far: Boolean): Boolean {
+    fun quietReadDelayMs(now: Long): Long {
+        val start = departureProbeAt ?: return QUIET_READ_MS
+        return if (now - start in 0L until PROBE_WINDOW_MS) PROBE_READ_MS else QUIET_READ_MS
+    }
+
+    /** An unlocked car can lock on closely spaced far readings. After a lock at the door,
+     * rearming approach still requires a sustained departure. A cooldown gates actions while
+     * allowing the phone to collect fresh readings. */
+    fun observeRange(now: Long, near: Boolean, far: Boolean, probeOnWeakSignal: Boolean = false,
+                     actionCoolingDown: Boolean = false): Boolean {
+        // The first weak raw sample can precede the filtered crossing by a whole quiet read.
+        // It can speed up observation, but only consecutive confirmed far samples count below.
+        if (near) {
+            departureProbeAt = null
+        } else if (unlockedByApproach && probeOnWeakSignal) {
+            val start = departureProbeAt
+            if (start == null || now - start >= PROBE_WINDOW_MS + QUIET_READ_MS) departureProbeAt = now
+        }
         val departed = departureSignal.sample(now, far)
+        val walkedAway = connectedWalkAway.sample(now, unlockedByApproach && far)
         if (near) lastDistantAt = null
         if (far && departureSignal.heldFor(now) >= RETURN_DWELL_MS) lastDistantAt = now
+        if (actionCoolingDown) return false
         if (departed && waitingForDeparture) onDeparture()
-        return departed
+        return walkedAway || departed
     }
 
     fun cancelRetry() {
@@ -98,6 +119,9 @@ internal class ApproachArrival {
     }
 
     private companion object {
+        const val QUIET_READ_MS = 3_000L
+        const val PROBE_READ_MS = 500L
+        const val PROBE_WINDOW_MS = 7_000L
         const val RETURN_DWELL_MS = 1_000L
         const val RETURN_GAP_MS = 1_500L
     }

@@ -397,31 +397,20 @@ class DkProvisioning(
         }
     }
 
-    /**
-     * Read the current per-key passive-entry state (approach-unlock / walk-away-lock) the car reports on
-     * OUR key-list entry, so the UI switches can reflect what the car actually has set - the same values
-     * stock's DK-management switches read. Returns (approachUnlock, walkAwayLock) or null if unreadable
-     * (no account/VIN, request failed, or no matching key). Best-effort, never throws.
-     */
-    suspend fun passiveState(): Pair<Boolean, Boolean>? = withContext(Dispatchers.IO) {
+    fun passiveKeyTarget() = ble.passiveKeyTarget(store.current())
+
+    suspend fun passiveState(target: PassiveKeyTarget): PassiveSettings = withContext(Dispatchers.IO) {
         catchingFailure {
-            val cfg = store.current()
-            val deviceId = identity.deviceId
-            if (cfg.userId.isBlank() || cfg.vin.isBlank()) return@catchingFailure null
-            val sig = identity.signDkMessage(cfg.userId, cfg.vin)
-            val kl = api.keyList(KeyListReq(deviceId = deviceId, dkType = 2, signature = sig))
-            if (!ok(kl.code)) { Logx.w("provision", "passiveState: key-list ${kl.code}"); return@catchingFailure null }
-            val entry = kl.data?.firstOrNull { it.deviceId == deviceId } ?: kl.data?.firstOrNull()
-            ?: run { Logx.w("provision", "passiveState: no key entry"); return@catchingFailure null }
-            Logx.d("carprox", "passiveState: ${kl.data?.size ?: 0} key(s); ours dkStatus=${entry.dkStatus} " +
-                "approachUnlock=${entry.approachUnlock} walkAwayLock=${entry.walkAwayLock} " +
-                "(null = server omitted it; UI keeps the local mirror)")
-            // If the server didn't report the fields (non-activated key), return null so the UI keeps the
-            // local mirror instead of forcing both switches off.
-            if (entry.approachUnlock == null && entry.walkAwayLock == null) null
-            else (entry.approachUnlock == 1) to (entry.walkAwayLock == 1)
-        }.getOrNull()
+            if (passiveKeyTarget() != target || identity.deviceId != target.deviceId) return@catchingFailure PassiveSettings()
+            val signature = identity.signDkMessage(target.userId, target.vin)
+            val result = api.keyList(KeyListReq(target.deviceId, signature), VehicleRequest(target.vin))
+            if (passiveKeyTarget() == target) target.read(result) else PassiveSettings()
+        }.getOrElse {
+            Logx.w("carprox", "Could not check car-side settings (${it.javaClass.simpleName})")
+            PassiveSettings()
+        }
     }
+
 }
 
 // ---------------- DK cloud API (relative to baseUrl) ----------------
@@ -434,7 +423,7 @@ interface DkApi {
     suspend fun createAppCertificate(@Body body: CreateCertReq): DkResp<CertData>
 
     @POST("$DKC/key-list")
-    suspend fun keyList(@Body body: KeyListReq): DkResp<List<KeyItem>>
+    suspend fun keyList(@Body body: KeyListReq, @Tag vehicle: VehicleRequest? = null): DkResp<List<KeyItem>>
 
     /** receive/accept a shared key on THIS device (the shared-account bind). */
     @POST("$DKC/share-key")

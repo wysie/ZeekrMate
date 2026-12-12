@@ -98,17 +98,6 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
      */
     fun signOut() = update { it.signedOut() }
 
-    /**
-     * Switch the ACTIVE car (multi-car). Repoints [SecretsConfig.vin]/isOwner/carNickname to the
-     * chosen entry in [SecretsConfig.vehicles], so every cloud call (status, remote-control, inbox)
-     * follows the selected car. No-op if the VIN isn't in the list. NOTE: this does NOT move the BLE
-     * digital key - that stays provisioned for whichever car it was set up on; switching here is for
-     * the cloud features. Callers should refresh vehicle status afterward.
-     */
-    /** Persist the last-set car-side passive-entry switch state (local mirror; see SecretsConfig). */
-    fun setPassiveEntry(approachUnlock: Boolean, walkAwayLock: Boolean) =
-        update { it.copy(approachUnlockOn = approachUnlock, walkAwayLockOn = walkAwayLock) }
-
     /** Persist the proximity calibration anchors measured during the smart-calibration walk (dBm).
      *  All-zero clears the calibration (falls back to the fixed sensitivity presets). */
     fun setProximityCalibration(nearRssi: Int, farRssi: Int, insideRssi: Int = 0) =
@@ -134,6 +123,13 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
     fun removeProximityExclusionZone(zone: GeoZone) =
         update { it.copy(proximityExclusionZones = it.proximityExclusionZones.filterNot { z -> z == zone }) }
 
+    /**
+     * Switch the ACTIVE car (multi-car). Repoints [SecretsConfig.vin]/isOwner/carNickname to the
+     * chosen entry in [SecretsConfig.vehicles], so every cloud call (status, remote-control, inbox)
+     * follows the selected car. No-op if the VIN isn't in the list. NOTE: this does NOT move the BLE
+     * digital key - that stays provisioned for whichever car it was set up on; switching here is for
+     * the cloud features. Callers should refresh vehicle status afterward.
+     */
     fun setActiveVehicle(vin: String) = update { cur ->
         val v = cur.vehicles.firstOrNull { it.vin == vin } ?: return@update cur
         cur.copy(vin = v.vin, isOwner = v.isOwner, carNickname = v.name.ifBlank { cur.carNickname.takeIf { v.vin == cur.vin }.orEmpty() })

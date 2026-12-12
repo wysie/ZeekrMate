@@ -231,11 +231,6 @@ data class SecretsConfig(
     val logHttp: Boolean = false,
     /** Collect + show the on-device BLE log (digital-key / proximity traffic: key material). */
     val logBle: Boolean = false,
-    /** Local mirror of the car-side passive-entry switches (approach-unlock / walk-away-lock). The cloud
-     *  key-list is authoritative WHEN it reports them, but it omits them for non-activated keys, so we
-     *  remember the user's last choice to keep the switches showing the right state (like stock). */
-    val approachUnlockOn: Boolean = false,
-    val walkAwayLockOn: Boolean = false,
     /**
      * Force-unlock the car with a volume-button combo on the lock screen. When on (and ONLY while the
      * phone has a secure lock - see [com.openzeekr.app.forceunlock.ForceUnlockManager]), every time the
