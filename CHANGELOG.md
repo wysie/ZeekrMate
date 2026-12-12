@@ -3,6 +3,11 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.23
+
+- The digital key resumes listening when Bluetooth turns back on, even if a Home exclusion was active when it turned off.
+- If you start walking while ZeekrMate still thinks the car is at Home, it checks the car’s location again. Approach unlock and walk-away lock can resume once the car reports it has left. Both stay paused while the car is confirmed at Home.
+
 ## ZeekrMate 0.4.22
 
 - **Home exclusion** now starts checking the parked location as soon as Bluetooth detects the car. Approach unlock can use that reading before sending the command. If the location is still unknown, your usual proximity settings apply.
