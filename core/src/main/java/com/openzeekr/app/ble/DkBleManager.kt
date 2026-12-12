@@ -93,7 +93,11 @@ class DkBleManager(base: Context) : DkTransport {
     private val adapter: BluetoothAdapter? by lazy {
         (appContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
     }
-    val bluetoothAvailable: Boolean get() = adapter?.isEnabled == true
+    val bluetoothAvailable: Boolean get() = try {
+        adapter?.isEnabled == true
+    } catch (_: SecurityException) {
+        false
+    }
 
     /**
      * Whether the Bluetooth adapter is currently ON. Driven by [btStateReceiver] (ACTION_STATE_CHANGED)
@@ -102,6 +106,10 @@ class DkBleManager(base: Context) : DkTransport {
      */
     private val _adapterEnabled = MutableStateFlow(bluetoothAvailable)
     val adapterEnabled: StateFlow<Boolean> = _adapterEnabled
+
+    internal fun refreshAdapterState() {
+        _adapterEnabled.value = bluetoothAvailable
+    }
 
     /**
      * Reacts to the user toggling Bluetooth. On OFF we tear the session down ONCE (the GATT binder is
@@ -134,8 +142,10 @@ class DkBleManager(base: Context) : DkTransport {
     init {
         runCatching {
             val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
+            // Bluetooth may broadcast from its own privileged UID. This filter accepts only the
+            // framework-protected adapter state action.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
-                appContext.registerReceiver(btStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                appContext.registerReceiver(btStateReceiver, filter, Context.RECEIVER_EXPORTED)
             else
                 appContext.registerReceiver(btStateReceiver, filter)
         }.onFailure { Logx.w("ble", "bt state receiver register failed: ${it.message}") }

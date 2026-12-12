@@ -28,9 +28,11 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -62,11 +64,6 @@ class ProximityService : Service() {
     // it when parked-idle (offloaded presence scan wakes us CPU-asleep) and — crucially — while the car
     // is connected but FAR + still, where the step detector wakes us the instant you start walking.
     private var wakeLock: android.os.PowerManager.WakeLock? = null
-
-    // One-shot probe for the "app started right next to the car" case: FIRST_MATCH is edge-triggered
-    // and may not fire for a car already in range when the offload scan is armed, so we do a single
-    // foreground connect attempt the first time we go idle-with-offload.
-    private var didInitialProbe = false
 
     // SIGMOTION tier (no wake-up motion sensor): true while an ACTIVE window is open (a wakelock is held so
     // the non-wake-up step detector + the monitor loop run, and the presence scan is escalated). Feeds
@@ -115,6 +112,8 @@ class ProximityService : Service() {
         ensureBtExitReceiver(deps)   // SIGMOTION: car-BT disconnect = exited the car
 
         if (loops?.isActive != true) {
+            // The manager may have been created before the user granted Bluetooth permission.
+            deps.ble.refreshAdapterState()
             deps.ble.passiveListening = true   // gates the demand-scan handoff (see DkBleManager)
             loops = scope.launch {
                 launch {
@@ -123,14 +122,14 @@ class ProximityService : Service() {
                         if (state == DkBleManager.State.CONNECTING) deps.recheckParkingOnEncounter()
                     }
                 }
-                launch { keepConnected(deps) }
+                launch { deps.ble.adapterEnabled.whileBluetoothOn { keepConnected(deps) } }
                 launch { runApproach(deps) }
                 launch {
-                    combine(deps.parkedInKeyExclusion, deps.motion.state, deps.config.config) { inside, motion, cfg ->
-                        inside && cfg.isAutoProximityEnabled && motion == MotionMonitor.Motion.MOVING
+                    combine(deps.parkedInKeyExclusion, deps.motion.state, deps.config.config, deps.ble.adapterEnabled) { inside, motion, cfg, enabled ->
+                        inside && enabled && cfg.isAutoProximityEnabled && motion == MotionMonitor.Motion.MOVING
                     }.distinctUntilChanged().collect { walkingAtHome ->
-                        if (walkingAtHome && (deps.ble.carInRange || !deps.config.current().presenceOffloadEnabled))
-                            deps.recheckParkingOnEncounter()
+                        // Verify the car's location even before the restarted scan has a first match.
+                        if (walkingAtHome) deps.recheckParkingOnEncounter()
                     }
                 }
                 launch { presenceByWalking(deps) }
@@ -210,7 +209,9 @@ class ProximityService : Service() {
     private fun autoProximityWanted(deps: Deps): Boolean = deps.config.config.value.isAutoProximityEnabled
 
     private suspend fun keepConnected(deps: Deps) {
-        while (scope.isActive) {
+        // A car already in range may not generate a new presence edge when Bluetooth returns.
+        var didInitialProbe = false
+        while (currentCoroutineContext().isActive) {
             // The watch is borrowing the car link (only one BLE peer allowed): stand down —
             // release our session and don't reconnect until it resumes us (or the fail-safe
             // deadline passes, in case the watch app died mid-handover).
@@ -238,23 +239,21 @@ class ProximityService : Service() {
                 }.first { it }
                 continue
             }
+            val offload = deps.config.config.value.presenceOffloadEnabled
+            if (offload && deps.motion.source == MotionMonitor.Source.SIGMOTION && wantedPresenceMode == null) {
+                wantedPresenceMode = DkBleManager.PresenceMode.BACKGROUND
+            }
             if (deps.parkedInKeyExclusion.value) {
                 // An initial read also covers a restarted service with the car already in range.
                 deps.recheckParkingOnEncounter()
                 // Offload may listen for a return, but must never present a key at home.
-                ensurePresenceArmed(deps)
-                combine(deps.parkedInKeyExclusion, WearLinkArbiter.linkSuspended, deps.config.config) { inside, borrowed, cfg ->
-                    !inside || borrowed || !cfg.isAutoProximityEnabled
-                }.first { it }
+                val resume = combine(deps.parkedInKeyExclusion, WearLinkArbiter.linkSuspended, deps.config.config) { inside, borrowed, cfg ->
+                    !inside || borrowed || !cfg.isAutoProximityEnabled || cfg.presenceOffloadEnabled != offload
+                }
+                resume.awaitParkedKeyChange(RECONNECT_INTERVAL_MS) { !offload || ensurePresenceArmed(deps) }
                 continue
             }
             if (deps.ble.hasCredential && deps.ble.bluetoothAvailable) {
-                val offload = deps.config.config.value.presenceOffloadEnabled
-                // SIGMOTION tier: guarantee a LOW_POWER baseline to (re)arm; [sigMotionBaseline] keeps it
-                // armed while idle and [enterSigActive] raises/lowers it during an ACTIVE window.
-                if (offload && deps.motion.source == MotionMonitor.Source.SIGMOTION && wantedPresenceMode == null) {
-                    wantedPresenceMode = DkBleManager.PresenceMode.BACKGROUND
-                }
                 when (deps.ble.state.value) {
                     DkBleManager.State.IDLE, DkBleManager.State.ERROR -> {
                         if (!offload) {
@@ -303,9 +302,9 @@ class ProximityService : Service() {
      *  after Bluetooth comes back or the controller drops the scan. */
     @Volatile private var wantedPresenceMode: DkBleManager.PresenceMode? = null
 
-    private fun ensurePresenceArmed(deps: Deps) {
-        val mode = wantedPresenceMode ?: return
-        if (!deps.ble.presenceArmed && deps.ble.bluetoothAvailable) deps.ble.armPresenceScan(mode)
+    private fun ensurePresenceArmed(deps: Deps): Boolean {
+        val mode = wantedPresenceMode ?: return true
+        return deps.ble.presenceArmed || (deps.ble.bluetoothAvailable && deps.ble.armPresenceScan(mode))
     }
 
     /**
@@ -621,3 +620,17 @@ class ProximityService : Service() {
 @OptIn(FlowPreview::class)
 internal suspend fun Flow<MotionMonitor.Motion>.awaitSustainedStillness(dwellMs: Long) =
     debounce(dwellMs).first { it == MotionMonitor.Motion.STILL }
+
+/** Turning the radio off invalidates every scan, including one waiting for Home to clear. */
+internal suspend fun Flow<Boolean>.whileBluetoothOn(keepConnected: suspend () -> Unit) =
+    distinctUntilChanged().collectLatest { enabled -> if (enabled) keepConnected() }
+
+/** The scanner can lag the adapter's ON signal. Retry locally, then sleep until the policy changes. */
+internal suspend fun Flow<Boolean>.awaitParkedKeyChange(retryMs: Long, restoreScan: () -> Boolean) {
+    var retries = 0
+    while (!restoreScan() && retries < 2) {
+        if (withTimeoutOrNull(retryMs) { first { it } } == true) return
+        retries++
+    }
+    first { it }
+}
