@@ -584,64 +584,9 @@
     <string name="parking_phase_connecting">Savienojas</string>
     <string name="parking_phase_idle">Dīkstāvē</string>
 
-    <!-- ===== ControlsScreen (ctrl_) ===== -->
-    <string name="ctrl_fire_progress">%1$s…</string>
-    <string name="ctrl_fire_ok">%1$s ✓</string>
-    <string name="ctrl_fire_err">%1$s ✗  %2$s</string>
-    <string name="ctrl_lock">Aizslēgt</string>
-    <string name="ctrl_unlock">Atslēgt</string>
-    <string name="ctrl_quick_actions">Ātrās darbības</string>
-    <string name="ctrl_climate">Klimats</string>
-    <string name="ctrl_climate_on">Klimats ieslēgts</string>
-    <string name="ctrl_locate">Atrast</string>
-    <string name="ctrl_flash_horn">Mirgot + Taure</string>
-    <string name="ctrl_vehicle_status">Automašīnas statuss</string>
-    <string name="ctrl_busy">…</string>
+    <!-- Shared refresh labels -->
     <string name="ctrl_refresh">Atsvaidzināt</string>
-    <string name="ctrl_error_fmt">⚠ %1$s</string>
-    <string name="ctrl_status_hint">Pieskarieties Atsvaidzināt, lai iegūtu jaunāko statusu no mākoņa.</string>
-    <string name="ctrl_central_lock">Centrālā slēdzene</string>
-    <string name="ctrl_locked">Aizslēgts</string>
-    <string name="ctrl_unlocked">Atslēgts</string>
-    <string name="ctrl_soc">SOC</string>
-    <string name="ctrl_percent_fmt">%1$s%%</string>
-    <string name="ctrl_ev_range">EV nobraukums</string>
-    <string name="ctrl_km_fmt">%1$s km</string>
-    <string name="ctrl_charging">Uzlādējas</string>
-    <string name="ctrl_charging_yes_kw">jā · %1$.1f kW</string>
-    <string name="ctrl_yes">jā</string>
-    <string name="ctrl_no">nē</string>
-    <string name="ctrl_time_to_full">Laiks līdz pilnai</string>
-    <string name="ctrl_odometer">Odometrs</string>
-    <string name="ctrl_interior_temp">Salona temp.</string>
-    <string name="ctrl_celsius_fmt">%1$s °C</string>
-    <string name="ctrl_exterior_temp">Ārējā temp.</string>
-    <string name="ctrl_door_driver">vadītājs</string>
-    <string name="ctrl_door_passenger">pasažieris</string>
-    <string name="ctrl_door_driver_rear">vadītājs-aizmugure</string>
-    <string name="ctrl_door_passenger_rear">pasažieris-aizmugure</string>
-    <string name="ctrl_door_trunk">bagāžnieks</string>
-    <string name="ctrl_doors_trunk">Durvis/bagāžnieks</string>
-    <string name="ctrl_all_closed">Visas aizvērtas</string>
-    <string name="ctrl_open_fmt">Atvērtas: %1$s</string>
     <string name="ctrl_updated_fmt">atjaunināts %1$s</string>
-    <string name="ctrl_proximity_unlock">Tuvuma atslēgšana</string>
-    <string name="ctrl_rssi_approach">RSSI tuvošanās / aiziešana</string>
-    <string name="ctrl_calibrate_hint">Kalibrējiet pie savas automašīnas (Atslēgas cilnē), lai iespējotu</string>
-    <string name="ctrl_zone_near">TUVU → atslēgt</string>
-    <string name="ctrl_zone_far">TĀLU → aizslēgt</string>
-    <string name="ctrl_zone_unknown">-</string>
-    <string name="ctrl_phase_passive">skenē (maza jauda)</string>
-    <string name="ctrl_phase_connecting">savienojas…</string>
-    <string name="ctrl_phase_monitoring">uzrauga (savienots)</string>
-    <string name="ctrl_rssi_line_fmt">%1$s dBm   ·   %2$s</string>
-    <string name="ctrl_rssi_none">--</string>
-    <string name="ctrl_last_fmt">pēdējais: %1$s</string>
-    <string name="ctrl_threshold_fmt">Atslēgt pie ≥ %1$d dBm   ·   autoaizslēgt pie ≤ %2$d dBm</string>
-    <string name="ctrl_ble_mac_label">Automašīnas BLE MAC (tukšs = spēcīgākais)</string>
-    <string name="ctrl_bg_unrestricted">Fons: neierobežots ✓</string>
-    <string name="ctrl_bg_restricted">Fons: ierobežots - var tikt pārtraukts</string>
-    <string name="ctrl_allow">Atļaut</string>
 
     <!-- ===== JourneyScreen (journey_) ===== -->
     <string name="journey_cd_back">Atpakaļ</string>

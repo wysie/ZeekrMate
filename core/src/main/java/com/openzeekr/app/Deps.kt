@@ -121,9 +121,6 @@ class Deps(context: Context) {
     }
     /** Send-to-car: push a navigation POI to the car (also drives the geo:/nav intent handler). */
     val nav = NavRepository(config, apiClient)
-    /** FCM push registrar: registers our device token with the message-centre so the car's pushes
-     *  (esp. security alarms) arrive when the phone is asleep, instead of only the 5-min inbox poll. */
-    val push = com.openzeekr.app.push.PushRegistrar(config, appScope)
     /** Car-side schedules: off-peak charging windows + departure/booking-travel preconditioning. */
     val schedule = com.openzeekr.app.remote.ScheduleRepository(config, apiClient)
     /** Last vehicle report, refreshed on demand and observed by the UI and widget. */

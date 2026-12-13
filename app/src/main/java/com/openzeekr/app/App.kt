@@ -27,6 +27,8 @@ class App : Application(), DepsHolder {
     override lateinit var deps: Deps
         private set
 
+    internal val push by lazy { com.openzeekr.app.push.PushRegistrar(this, deps.config, deps.appScope) }
+
     /** Online heartbeat runs ONLY while the app is in the foreground (see below). */
     private var heartbeatJob: Job? = null
 

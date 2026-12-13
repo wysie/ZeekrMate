@@ -12,7 +12,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,10 +55,11 @@ fun AppBootstrap(deps: Deps, serviceEnabled: Boolean) {
         else maybeRequestBackgroundLocation(context, backgroundLauncher::launch)
 
         requestBatteryExemption(context)
+    }
 
-        // Register our FCM token with the message-centre so the car's pushes (esp. security alarms)
-        // arrive when the phone is asleep. No-op until logged in + the Firebase resources are present.
-        deps.push.registerIfLoggedIn()
+    // Also handle sign-in after launch. Routine token refresh and navigation do not re-register.
+    LaunchedEffect(deps) {
+        (context.applicationContext as com.openzeekr.app.App).push.observeAccount()
     }
 
     // Keep the foreground key service running exactly while logged-in + provisioned,

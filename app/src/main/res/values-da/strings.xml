@@ -585,64 +585,9 @@
     <string name="parking_phase_connecting">Forbinder</string>
     <string name="parking_phase_idle">Inaktiv</string>
 
-    <!-- ===== ControlsScreen (ctrl_) ===== -->
-    <string name="ctrl_fire_progress">%1$s…</string>
-    <string name="ctrl_fire_ok">%1$s ✓</string>
-    <string name="ctrl_fire_err">%1$s ✗  %2$s</string>
-    <string name="ctrl_lock">Lås</string>
-    <string name="ctrl_unlock">Lås op</string>
-    <string name="ctrl_quick_actions">Hurtige handlinger</string>
-    <string name="ctrl_climate">Klima</string>
-    <string name="ctrl_climate_on">Klima til</string>
-    <string name="ctrl_locate">Find</string>
-    <string name="ctrl_flash_horn">Blink + Horn</string>
-    <string name="ctrl_vehicle_status">Køretøjsstatus</string>
-    <string name="ctrl_busy">…</string>
+    <!-- Shared refresh labels -->
     <string name="ctrl_refresh">Opdater</string>
-    <string name="ctrl_error_fmt">⚠ %1$s</string>
-    <string name="ctrl_status_hint">Tryk på Opdater for at hente den nyeste status fra skyen.</string>
-    <string name="ctrl_central_lock">Centrallås</string>
-    <string name="ctrl_locked">Låst</string>
-    <string name="ctrl_unlocked">Låst op</string>
-    <string name="ctrl_soc">SOC</string>
-    <string name="ctrl_percent_fmt">%1$s%%</string>
-    <string name="ctrl_ev_range">EV-rækkevidde</string>
-    <string name="ctrl_km_fmt">%1$s km</string>
-    <string name="ctrl_charging">Oplader</string>
-    <string name="ctrl_charging_yes_kw">ja · %1$.1f kW</string>
-    <string name="ctrl_yes">ja</string>
-    <string name="ctrl_no">nej</string>
-    <string name="ctrl_time_to_full">Tid til fuld</string>
-    <string name="ctrl_odometer">Kilometerstand</string>
-    <string name="ctrl_interior_temp">Indvendig temp.</string>
-    <string name="ctrl_celsius_fmt">%1$s °C</string>
-    <string name="ctrl_exterior_temp">Udvendig temp.</string>
-    <string name="ctrl_door_driver">fører</string>
-    <string name="ctrl_door_passenger">passager</string>
-    <string name="ctrl_door_driver_rear">fører-bag</string>
-    <string name="ctrl_door_passenger_rear">passager-bag</string>
-    <string name="ctrl_door_trunk">bagagerum</string>
-    <string name="ctrl_doors_trunk">Døre/bagagerum</string>
-    <string name="ctrl_all_closed">Alt lukket</string>
-    <string name="ctrl_open_fmt">Åben: %1$s</string>
     <string name="ctrl_updated_fmt">opdateret %1$s</string>
-    <string name="ctrl_proximity_unlock">Oplåsning ved nærhed</string>
-    <string name="ctrl_rssi_approach">RSSI nærhed / frakørsel</string>
-    <string name="ctrl_calibrate_hint">Kalibrer ved din bil (fanen Nøgle) for at aktivere</string>
-    <string name="ctrl_zone_near">NÆR → lås op</string>
-    <string name="ctrl_zone_far">FJERN → lås</string>
-    <string name="ctrl_zone_unknown">-</string>
-    <string name="ctrl_phase_passive">scanner (lavt forbrug)</string>
-    <string name="ctrl_phase_connecting">forbinder…</string>
-    <string name="ctrl_phase_monitoring">overvåger (forbundet)</string>
-    <string name="ctrl_rssi_line_fmt">%1$s dBm   ·   %2$s</string>
-    <string name="ctrl_rssi_none">--</string>
-    <string name="ctrl_last_fmt">seneste: %1$s</string>
-    <string name="ctrl_threshold_fmt">Lås op ved ≥ %1$d dBm   ·   auto-lås ved ≤ %2$d dBm</string>
-    <string name="ctrl_ble_mac_label">Køretøjets BLE-MAC (tom = stærkeste)</string>
-    <string name="ctrl_bg_unrestricted">Baggrund: ubegrænset ✓</string>
-    <string name="ctrl_bg_restricted">Baggrund: begrænset - kan blive lukket</string>
-    <string name="ctrl_allow">Tillad</string>
 
     <!-- ===== JourneyScreen (journey_) ===== -->
     <string name="journey_cd_back">Tilbage</string>

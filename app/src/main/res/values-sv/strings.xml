@@ -585,64 +585,9 @@
     <string name="parking_phase_connecting">Ansluter</string>
     <string name="parking_phase_idle">Inaktiv</string>
 
-    <!-- ===== ControlsScreen (ctrl_) ===== -->
-    <string name="ctrl_fire_progress">%1$s…</string>
-    <string name="ctrl_fire_ok">%1$s ✓</string>
-    <string name="ctrl_fire_err">%1$s ✗  %2$s</string>
-    <string name="ctrl_lock">Lås</string>
-    <string name="ctrl_unlock">Lås upp</string>
-    <string name="ctrl_quick_actions">Snabbåtgärder</string>
-    <string name="ctrl_climate">Klimat</string>
-    <string name="ctrl_climate_on">Klimat på</string>
-    <string name="ctrl_locate">Lokalisera</string>
-    <string name="ctrl_flash_horn">Blinka + Signalhorn</string>
-    <string name="ctrl_vehicle_status">Fordonsstatus</string>
-    <string name="ctrl_busy">…</string>
+    <!-- Shared refresh labels -->
     <string name="ctrl_refresh">Uppdatera</string>
-    <string name="ctrl_error_fmt">⚠ %1$s</string>
-    <string name="ctrl_status_hint">Tryck på Uppdatera för att hämta den senaste statusen från molnet.</string>
-    <string name="ctrl_central_lock">Centrallås</string>
-    <string name="ctrl_locked">Låst</string>
-    <string name="ctrl_unlocked">Upplåst</string>
-    <string name="ctrl_soc">SOC</string>
-    <string name="ctrl_percent_fmt">%1$s%%</string>
-    <string name="ctrl_ev_range">EV-räckvidd</string>
-    <string name="ctrl_km_fmt">%1$s km</string>
-    <string name="ctrl_charging">Laddar</string>
-    <string name="ctrl_charging_yes_kw">ja · %1$.1f kW</string>
-    <string name="ctrl_yes">ja</string>
-    <string name="ctrl_no">nej</string>
-    <string name="ctrl_time_to_full">Tid till full</string>
-    <string name="ctrl_odometer">Mätarställning</string>
-    <string name="ctrl_interior_temp">Innertemp.</string>
-    <string name="ctrl_celsius_fmt">%1$s °C</string>
-    <string name="ctrl_exterior_temp">Yttertemp.</string>
-    <string name="ctrl_door_driver">förare</string>
-    <string name="ctrl_door_passenger">passagerare</string>
-    <string name="ctrl_door_driver_rear">förare-bak</string>
-    <string name="ctrl_door_passenger_rear">passagerare-bak</string>
-    <string name="ctrl_door_trunk">baklucka</string>
-    <string name="ctrl_doors_trunk">Dörrar/baklucka</string>
-    <string name="ctrl_all_closed">Allt stängt</string>
-    <string name="ctrl_open_fmt">Öppen: %1$s</string>
     <string name="ctrl_updated_fmt">uppdaterad %1$s</string>
-    <string name="ctrl_proximity_unlock">Upplåsning vid närhet</string>
-    <string name="ctrl_rssi_approach">RSSI närmande / bortgång</string>
-    <string name="ctrl_calibrate_hint">Kalibrera vid din bil (fliken Nyckel) för att aktivera</string>
-    <string name="ctrl_zone_near">NÄRA → lås upp</string>
-    <string name="ctrl_zone_far">LÅNGT → lås</string>
-    <string name="ctrl_zone_unknown">-</string>
-    <string name="ctrl_phase_passive">skannar (låg effekt)</string>
-    <string name="ctrl_phase_connecting">ansluter…</string>
-    <string name="ctrl_phase_monitoring">övervakar (ansluten)</string>
-    <string name="ctrl_rssi_line_fmt">%1$s dBm   ·   %2$s</string>
-    <string name="ctrl_rssi_none">--</string>
-    <string name="ctrl_last_fmt">senast: %1$s</string>
-    <string name="ctrl_threshold_fmt">Lås upp vid ≥ %1$d dBm   ·   autolås vid ≤ %2$d dBm</string>
-    <string name="ctrl_ble_mac_label">Fordonets BLE-MAC (tomt = starkaste)</string>
-    <string name="ctrl_bg_unrestricted">Bakgrund: obegränsad ✓</string>
-    <string name="ctrl_bg_restricted">Bakgrund: begränsad - kan avslutas</string>
-    <string name="ctrl_allow">Tillåt</string>
 
     <!-- ===== JourneyScreen (journey_) ===== -->
     <string name="journey_cd_back">Tillbaka</string>

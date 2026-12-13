@@ -584,64 +584,9 @@
     <string name="parking_phase_connecting">Ühendan</string>
     <string name="parking_phase_idle">Jõude</string>
 
-    <!-- ===== ControlsScreen (ctrl_) ===== -->
-    <string name="ctrl_fire_progress">%1$s…</string>
-    <string name="ctrl_fire_ok">%1$s ✓</string>
-    <string name="ctrl_fire_err">%1$s ✗  %2$s</string>
-    <string name="ctrl_lock">Lukusta</string>
-    <string name="ctrl_unlock">Ava lukk</string>
-    <string name="ctrl_quick_actions">Kiirtoimingud</string>
-    <string name="ctrl_climate">Kliima</string>
-    <string name="ctrl_climate_on">Kliima sisse</string>
-    <string name="ctrl_locate">Leia üles</string>
-    <string name="ctrl_flash_horn">Vilguta + Signaal</string>
-    <string name="ctrl_vehicle_status">Sõiduki olek</string>
-    <string name="ctrl_busy">…</string>
+    <!-- Shared refresh labels -->
     <string name="ctrl_refresh">Värskenda</string>
-    <string name="ctrl_error_fmt">⚠ %1$s</string>
-    <string name="ctrl_status_hint">Puuduta Värskenda, et tuua pilvest viimane olek.</string>
-    <string name="ctrl_central_lock">Kesklukk</string>
-    <string name="ctrl_locked">Lukus</string>
-    <string name="ctrl_unlocked">Avatud</string>
-    <string name="ctrl_soc">SOC</string>
-    <string name="ctrl_percent_fmt">%1$s%%</string>
-    <string name="ctrl_ev_range">EV sõiduulatus</string>
-    <string name="ctrl_km_fmt">%1$s km</string>
-    <string name="ctrl_charging">Laeb</string>
-    <string name="ctrl_charging_yes_kw">jah · %1$.1f kW</string>
-    <string name="ctrl_yes">jah</string>
-    <string name="ctrl_no">ei</string>
-    <string name="ctrl_time_to_full">Aeg täislaadimiseni</string>
-    <string name="ctrl_odometer">Läbisõidumõõdik</string>
-    <string name="ctrl_interior_temp">Sisetemperatuur</string>
-    <string name="ctrl_celsius_fmt">%1$s °C</string>
-    <string name="ctrl_exterior_temp">Välistemperatuur</string>
-    <string name="ctrl_door_driver">juht</string>
-    <string name="ctrl_door_passenger">kaasreisija</string>
-    <string name="ctrl_door_driver_rear">juht-taga</string>
-    <string name="ctrl_door_passenger_rear">kaasreisija-taga</string>
-    <string name="ctrl_door_trunk">pagasiruum</string>
-    <string name="ctrl_doors_trunk">Uksed/pagasiruum</string>
-    <string name="ctrl_all_closed">Kõik kinni</string>
-    <string name="ctrl_open_fmt">Lahti: %1$s</string>
     <string name="ctrl_updated_fmt">uuendatud %1$s</string>
-    <string name="ctrl_proximity_unlock">Läheduse avamine</string>
-    <string name="ctrl_rssi_approach">RSSI lähenemine / eemaldumine</string>
-    <string name="ctrl_calibrate_hint">Kalibreeri oma auto juures (Võti-vahekaart), et lubada</string>
-    <string name="ctrl_zone_near">LÄHEDAL → ava</string>
-    <string name="ctrl_zone_far">KAUGEL → lukusta</string>
-    <string name="ctrl_zone_unknown">-</string>
-    <string name="ctrl_phase_passive">skannin (madal võimsus)</string>
-    <string name="ctrl_phase_connecting">ühendan…</string>
-    <string name="ctrl_phase_monitoring">jälgin (ühendatud)</string>
-    <string name="ctrl_rssi_line_fmt">%1$s dBm   ·   %2$s</string>
-    <string name="ctrl_rssi_none">--</string>
-    <string name="ctrl_last_fmt">viimati: %1$s</string>
-    <string name="ctrl_threshold_fmt">Ava kui ≥ %1$d dBm   ·   automaatlukustus kui ≤ %2$d dBm</string>
-    <string name="ctrl_ble_mac_label">Sõiduki BLE MAC (tühi = tugevaim)</string>
-    <string name="ctrl_bg_unrestricted">Taust: piiramatu ✓</string>
-    <string name="ctrl_bg_restricted">Taust: piiratud - võidakse lõpetada</string>
-    <string name="ctrl_allow">Luba</string>
 
     <!-- ===== JourneyScreen (journey_) ===== -->
     <string name="journey_cd_back">Tagasi</string>

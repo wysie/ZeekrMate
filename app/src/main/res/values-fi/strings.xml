@@ -584,64 +584,9 @@
     <string name="parking_phase_connecting">Yhdistetään</string>
     <string name="parking_phase_idle">Lepotilassa</string>
 
-    <!-- ===== ControlsScreen (ctrl_) ===== -->
-    <string name="ctrl_fire_progress">%1$s…</string>
-    <string name="ctrl_fire_ok">%1$s ✓</string>
-    <string name="ctrl_fire_err">%1$s ✗  %2$s</string>
-    <string name="ctrl_lock">Lukitse</string>
-    <string name="ctrl_unlock">Avaa lukitus</string>
-    <string name="ctrl_quick_actions">Pikatoiminnot</string>
-    <string name="ctrl_climate">Ilmastointi</string>
-    <string name="ctrl_climate_on">Ilmastointi päälle</string>
-    <string name="ctrl_locate">Paikanna</string>
-    <string name="ctrl_flash_horn">Vilkuta + Äänimerkki</string>
-    <string name="ctrl_vehicle_status">Ajoneuvon tila</string>
-    <string name="ctrl_busy">…</string>
+    <!-- Shared refresh labels -->
     <string name="ctrl_refresh">Päivitä</string>
-    <string name="ctrl_error_fmt">⚠ %1$s</string>
-    <string name="ctrl_status_hint">Napauta Päivitä hakeaksesi uusimman tilan pilvestä.</string>
-    <string name="ctrl_central_lock">Keskuslukitus</string>
-    <string name="ctrl_locked">Lukittu</string>
-    <string name="ctrl_unlocked">Avattu</string>
-    <string name="ctrl_soc">SOC</string>
-    <string name="ctrl_percent_fmt">%1$s%%</string>
-    <string name="ctrl_ev_range">EV-toimintamatka</string>
-    <string name="ctrl_km_fmt">%1$s km</string>
-    <string name="ctrl_charging">Lataa</string>
-    <string name="ctrl_charging_yes_kw">kyllä · %1$.1f kW</string>
-    <string name="ctrl_yes">kyllä</string>
-    <string name="ctrl_no">ei</string>
-    <string name="ctrl_time_to_full">Aika täyteen</string>
-    <string name="ctrl_odometer">Matkamittari</string>
-    <string name="ctrl_interior_temp">Sisälämpötila</string>
-    <string name="ctrl_celsius_fmt">%1$s °C</string>
-    <string name="ctrl_exterior_temp">Ulkolämpötila</string>
-    <string name="ctrl_door_driver">kuljettaja</string>
-    <string name="ctrl_door_passenger">matkustaja</string>
-    <string name="ctrl_door_driver_rear">kuljettaja-taka</string>
-    <string name="ctrl_door_passenger_rear">matkustaja-taka</string>
-    <string name="ctrl_door_trunk">tavaratila</string>
-    <string name="ctrl_doors_trunk">Ovet/tavaratila</string>
-    <string name="ctrl_all_closed">Kaikki kiinni</string>
-    <string name="ctrl_open_fmt">Auki: %1$s</string>
     <string name="ctrl_updated_fmt">päivitetty %1$s</string>
-    <string name="ctrl_proximity_unlock">Läheisyysavaus</string>
-    <string name="ctrl_rssi_approach">RSSI-lähestyminen / -poistuminen</string>
-    <string name="ctrl_calibrate_hint">Kalibroi autollasi (Avain-välilehti) ottaaksesi käyttöön</string>
-    <string name="ctrl_zone_near">LÄHELLÄ → avaa</string>
-    <string name="ctrl_zone_far">KAUKANA → lukitse</string>
-    <string name="ctrl_zone_unknown">-</string>
-    <string name="ctrl_phase_passive">skannataan (vähätehoinen)</string>
-    <string name="ctrl_phase_connecting">yhdistetään…</string>
-    <string name="ctrl_phase_monitoring">seurataan (yhdistetty)</string>
-    <string name="ctrl_rssi_line_fmt">%1$s dBm   ·   %2$s</string>
-    <string name="ctrl_rssi_none">--</string>
-    <string name="ctrl_last_fmt">viimeksi: %1$s</string>
-    <string name="ctrl_threshold_fmt">Avaa kun ≥ %1$d dBm   ·   automaattilukitus kun ≤ %2$d dBm</string>
-    <string name="ctrl_ble_mac_label">Ajoneuvon BLE MAC (tyhjä = vahvin)</string>
-    <string name="ctrl_bg_unrestricted">Tausta: rajoittamaton ✓</string>
-    <string name="ctrl_bg_restricted">Tausta: rajoitettu - voidaan lopettaa</string>
-    <string name="ctrl_allow">Salli</string>
 
     <!-- ===== JourneyScreen (journey_) ===== -->
     <string name="journey_cd_back">Takaisin</string>

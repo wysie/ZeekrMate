@@ -22,8 +22,8 @@ android {
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 34
-        versionCode = 82
-        versionName = "0.4.27"
+        versionCode = 84
+        versionName = "0.4.28"
         // App-global secrets are baked in :core (SecretsConfig + BuildConfig live there).
     }
 
@@ -100,18 +100,21 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-compose:1.9.2")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
 
     implementation("androidx.compose.ui:ui")
-    implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
-    implementation("androidx.navigation:navigation-compose:2.8.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     // Map (free, no API key): MapLibre GL + OpenFreeMap tiles. Used for the parked-car
     // location; turn-by-turn navigation is handed off to the phone's nav app via deeplink.
     implementation("org.maplibre.gl:android-sdk:11.13.5")
+
+    // Only the phone receives vehicle messages. FirebaseInitProvider uses optional local resources.
+    implementation(platform("com.google.firebase:firebase-bom:33.5.1"))
+    implementation("com.google.firebase:firebase-messaging")
+    testImplementation("junit:junit:4.13.2")
 
     // Wear Data Layer — clones the digital key to the paired watch on request.
     implementation("com.google.android.gms:play-services-wearable:18.2.0")

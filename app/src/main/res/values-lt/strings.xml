@@ -584,64 +584,9 @@
     <string name="parking_phase_connecting">Jungiamasi</string>
     <string name="parking_phase_idle">Neveikia</string>
 
-    <!-- ===== ControlsScreen (ctrl_) ===== -->
-    <string name="ctrl_fire_progress">%1$s…</string>
-    <string name="ctrl_fire_ok">%1$s ✓</string>
-    <string name="ctrl_fire_err">%1$s ✗  %2$s</string>
-    <string name="ctrl_lock">Užrakinti</string>
-    <string name="ctrl_unlock">Atrakinti</string>
-    <string name="ctrl_quick_actions">Greiti veiksmai</string>
-    <string name="ctrl_climate">Klimatas</string>
-    <string name="ctrl_climate_on">Klimatas įjungtas</string>
-    <string name="ctrl_locate">Rasti</string>
-    <string name="ctrl_flash_horn">Blyksėti + Signalas</string>
-    <string name="ctrl_vehicle_status">Automobilio būsena</string>
-    <string name="ctrl_busy">…</string>
+    <!-- Shared refresh labels -->
     <string name="ctrl_refresh">Atnaujinti</string>
-    <string name="ctrl_error_fmt">⚠ %1$s</string>
-    <string name="ctrl_status_hint">Palieskite Atnaujinti, kad gautumėte naujausią būseną iš debesies.</string>
-    <string name="ctrl_central_lock">Centrinis užraktas</string>
-    <string name="ctrl_locked">Užrakinta</string>
-    <string name="ctrl_unlocked">Atrakinta</string>
-    <string name="ctrl_soc">SOC</string>
-    <string name="ctrl_percent_fmt">%1$s%%</string>
-    <string name="ctrl_ev_range">EV nuvažiuojamas atstumas</string>
-    <string name="ctrl_km_fmt">%1$s km</string>
-    <string name="ctrl_charging">Įkraunama</string>
-    <string name="ctrl_charging_yes_kw">taip · %1$.1f kW</string>
-    <string name="ctrl_yes">taip</string>
-    <string name="ctrl_no">ne</string>
-    <string name="ctrl_time_to_full">Laikas iki pilno</string>
-    <string name="ctrl_odometer">Odometras</string>
-    <string name="ctrl_interior_temp">Salono temp.</string>
-    <string name="ctrl_celsius_fmt">%1$s °C</string>
-    <string name="ctrl_exterior_temp">Lauko temp.</string>
-    <string name="ctrl_door_driver">vairuotojas</string>
-    <string name="ctrl_door_passenger">keleivis</string>
-    <string name="ctrl_door_driver_rear">vairuotojas-galas</string>
-    <string name="ctrl_door_passenger_rear">keleivis-galas</string>
-    <string name="ctrl_door_trunk">bagažinė</string>
-    <string name="ctrl_doors_trunk">Durys/bagažinė</string>
-    <string name="ctrl_all_closed">Viskas uždaryta</string>
-    <string name="ctrl_open_fmt">Atidaryta: %1$s</string>
     <string name="ctrl_updated_fmt">atnaujinta %1$s</string>
-    <string name="ctrl_proximity_unlock">Atrakinimas pagal artumą</string>
-    <string name="ctrl_rssi_approach">RSSI priėjimas / nutolimas</string>
-    <string name="ctrl_calibrate_hint">Kalibruokite prie savo automobilio (Rakto skirtuke), kad įjungtumėte</string>
-    <string name="ctrl_zone_near">ARTI → atrakinti</string>
-    <string name="ctrl_zone_far">TOLI → užrakinti</string>
-    <string name="ctrl_zone_unknown">-</string>
-    <string name="ctrl_phase_passive">skenuoja (maža galia)</string>
-    <string name="ctrl_phase_connecting">jungiamasi…</string>
-    <string name="ctrl_phase_monitoring">stebi (prisijungta)</string>
-    <string name="ctrl_rssi_line_fmt">%1$s dBm   ·   %2$s</string>
-    <string name="ctrl_rssi_none">--</string>
-    <string name="ctrl_last_fmt">paskutinis: %1$s</string>
-    <string name="ctrl_threshold_fmt">Atrakinti esant ≥ %1$d dBm   ·   automatiškai užrakinti esant ≤ %2$d dBm</string>
-    <string name="ctrl_ble_mac_label">Automobilio BLE MAC (tuščia = stipriausias)</string>
-    <string name="ctrl_bg_unrestricted">Fonas: neribotas ✓</string>
-    <string name="ctrl_bg_restricted">Fonas: ribotas - gali būti nutrauktas</string>
-    <string name="ctrl_allow">Leisti</string>
 
     <!-- ===== JourneyScreen (journey_) ===== -->
     <string name="journey_cd_back">Atgal</string>

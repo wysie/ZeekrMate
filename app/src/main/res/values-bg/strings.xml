@@ -584,64 +584,9 @@
     <string name="parking_phase_connecting">Свързване</string>
     <string name="parking_phase_idle">Бездействие</string>
 
-    <!-- ===== ControlsScreen (ctrl_) ===== -->
-    <string name="ctrl_fire_progress">%1$s…</string>
-    <string name="ctrl_fire_ok">%1$s ✓</string>
-    <string name="ctrl_fire_err">%1$s ✗  %2$s</string>
-    <string name="ctrl_lock">Заключи</string>
-    <string name="ctrl_unlock">Отключи</string>
-    <string name="ctrl_quick_actions">Бързи действия</string>
-    <string name="ctrl_climate">Климат</string>
-    <string name="ctrl_climate_on">Климатът е включен</string>
-    <string name="ctrl_locate">Намери</string>
-    <string name="ctrl_flash_horn">Мигни + Клаксон</string>
-    <string name="ctrl_vehicle_status">Състояние на автомобила</string>
-    <string name="ctrl_busy">…</string>
+    <!-- Shared refresh labels -->
     <string name="ctrl_refresh">Опресни</string>
-    <string name="ctrl_error_fmt">⚠ %1$s</string>
-    <string name="ctrl_status_hint">Докоснете Опресни, за да извлечете най-новото състояние от облака.</string>
-    <string name="ctrl_central_lock">Централно заключване</string>
-    <string name="ctrl_locked">Заключен</string>
-    <string name="ctrl_unlocked">Отключен</string>
-    <string name="ctrl_soc">SOC</string>
-    <string name="ctrl_percent_fmt">%1$s%%</string>
-    <string name="ctrl_ev_range">EV пробег</string>
-    <string name="ctrl_km_fmt">%1$s km</string>
-    <string name="ctrl_charging">Зарежда се</string>
-    <string name="ctrl_charging_yes_kw">да · %1$.1f kW</string>
-    <string name="ctrl_yes">да</string>
-    <string name="ctrl_no">не</string>
-    <string name="ctrl_time_to_full">Време до пълно</string>
-    <string name="ctrl_odometer">Километраж</string>
-    <string name="ctrl_interior_temp">Вътрешна темп.</string>
-    <string name="ctrl_celsius_fmt">%1$s °C</string>
-    <string name="ctrl_exterior_temp">Външна темп.</string>
-    <string name="ctrl_door_driver">шофьор</string>
-    <string name="ctrl_door_passenger">пътник</string>
-    <string name="ctrl_door_driver_rear">шофьор-заден</string>
-    <string name="ctrl_door_passenger_rear">пътник-заден</string>
-    <string name="ctrl_door_trunk">багажник</string>
-    <string name="ctrl_doors_trunk">Врати/багажник</string>
-    <string name="ctrl_all_closed">Всичко е затворено</string>
-    <string name="ctrl_open_fmt">Отворено: %1$s</string>
     <string name="ctrl_updated_fmt">обновено %1$s</string>
-    <string name="ctrl_proximity_unlock">Отключване при близост</string>
-    <string name="ctrl_rssi_approach">RSSI приближаване / отдалечаване</string>
-    <string name="ctrl_calibrate_hint">Калибрирайте при автомобила ви (раздел Ключ), за да включите</string>
-    <string name="ctrl_zone_near">БЛИЗО → отключи</string>
-    <string name="ctrl_zone_far">ДАЛЕЧ → заключи</string>
-    <string name="ctrl_zone_unknown">-</string>
-    <string name="ctrl_phase_passive">сканиране (ниска консумация)</string>
-    <string name="ctrl_phase_connecting">свързване…</string>
-    <string name="ctrl_phase_monitoring">наблюдение (свързан)</string>
-    <string name="ctrl_rssi_line_fmt">%1$s dBm   ·   %2$s</string>
-    <string name="ctrl_rssi_none">--</string>
-    <string name="ctrl_last_fmt">последно: %1$s</string>
-    <string name="ctrl_threshold_fmt">Отключи при ≥ %1$d dBm   ·   авто-заключи при ≤ %2$d dBm</string>
-    <string name="ctrl_ble_mac_label">BLE MAC на автомобила (празно = най-силен)</string>
-    <string name="ctrl_bg_unrestricted">Фон: неограничен ✓</string>
-    <string name="ctrl_bg_restricted">Фон: ограничен - може да бъде спрян</string>
-    <string name="ctrl_allow">Разреши</string>
 
     <!-- ===== JourneyScreen (journey_) ===== -->
     <string name="journey_cd_back">Назад</string>

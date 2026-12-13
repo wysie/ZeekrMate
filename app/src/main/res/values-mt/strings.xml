@@ -585,64 +585,9 @@
     <string name="parking_phase_connecting">Qed jikkonnettja</string>
     <string name="parking_phase_idle">Idle</string>
 
-    <!-- ===== ControlsScreen (ctrl_) ===== -->
-    <string name="ctrl_fire_progress">%1$s…</string>
-    <string name="ctrl_fire_ok">%1$s ✓</string>
-    <string name="ctrl_fire_err">%1$s ✗  %2$s</string>
-    <string name="ctrl_lock">Issakkar</string>
-    <string name="ctrl_unlock">Iftaħ</string>
-    <string name="ctrl_quick_actions">Azzjonijiet ħfief</string>
-    <string name="ctrl_climate">Klima</string>
-    <string name="ctrl_climate_on">Klima Mixgħula</string>
-    <string name="ctrl_locate">Sib</string>
-    <string name="ctrl_flash_horn">Teptip + Ħorn</string>
-    <string name="ctrl_vehicle_status">Stat tal-vettura</string>
-    <string name="ctrl_busy">…</string>
+    <!-- Shared refresh labels -->
     <string name="ctrl_refresh">Iffreskja</string>
-    <string name="ctrl_error_fmt">⚠ %1$s</string>
-    <string name="ctrl_status_hint">Agħfas Iffreskja biex iġġib l-aħħar stat mill-cloud.</string>
-    <string name="ctrl_central_lock">Serratura ċentrali</string>
-    <string name="ctrl_locked">Msakkar</string>
-    <string name="ctrl_unlocked">Mhux imsakkar</string>
-    <string name="ctrl_soc">SOC</string>
-    <string name="ctrl_percent_fmt">%1$s%%</string>
-    <string name="ctrl_ev_range">Firxa EV</string>
-    <string name="ctrl_km_fmt">%1$s km</string>
-    <string name="ctrl_charging">Qed jiċċarġja</string>
-    <string name="ctrl_charging_yes_kw">iva · %1$.1f kW</string>
-    <string name="ctrl_yes">iva</string>
-    <string name="ctrl_no">le</string>
-    <string name="ctrl_time_to_full">Ħin sa mimli</string>
-    <string name="ctrl_odometer">Odometru</string>
-    <string name="ctrl_interior_temp">Temp. ġewwa</string>
-    <string name="ctrl_celsius_fmt">%1$s °C</string>
-    <string name="ctrl_exterior_temp">Temp. barra</string>
-    <string name="ctrl_door_driver">sewwieq</string>
-    <string name="ctrl_door_passenger">passiġġier</string>
-    <string name="ctrl_door_driver_rear">wara s-sewwieq</string>
-    <string name="ctrl_door_passenger_rear">wara l-passiġġier</string>
-    <string name="ctrl_door_trunk">bagalja</string>
-    <string name="ctrl_doors_trunk">Bibien/bagalja</string>
-    <string name="ctrl_all_closed">Kollox magħluq</string>
-    <string name="ctrl_open_fmt">Miftuħ: %1$s</string>
     <string name="ctrl_updated_fmt">aġġornat %1$s</string>
-    <string name="ctrl_proximity_unlock">Ftuħ bil-prossimità</string>
-    <string name="ctrl_rssi_approach">Avviċinament / tluq RSSI</string>
-    <string name="ctrl_calibrate_hint">Kkalibra ħdejn il-karozza tiegħek (tab Ċavetta) biex tattiva</string>
-    <string name="ctrl_zone_near">QRIB → iftaħ</string>
-    <string name="ctrl_zone_far">BOGĦOD → issakkar</string>
-    <string name="ctrl_zone_unknown">-</string>
-    <string name="ctrl_phase_passive">qed jiskennja (enerġija baxxa)</string>
-    <string name="ctrl_phase_connecting">qed jikkonnettja…</string>
-    <string name="ctrl_phase_monitoring">qed jimmonitorja (konness)</string>
-    <string name="ctrl_rssi_line_fmt">%1$s dBm   ·   %2$s</string>
-    <string name="ctrl_rssi_none">--</string>
-    <string name="ctrl_last_fmt">l-aħħar: %1$s</string>
-    <string name="ctrl_threshold_fmt">Iftaħ f\' ≥ %1$d dBm   ·   sakkar awtomatiku f\' ≤ %2$d dBm</string>
-    <string name="ctrl_ble_mac_label">MAC BLE tal-vettura (vojt = l-aktar b\'saħħtu)</string>
-    <string name="ctrl_bg_unrestricted">Sfond: bla restrizzjoni ✓</string>
-    <string name="ctrl_bg_restricted">Sfond: ristrett - jista\' jinqatel</string>
-    <string name="ctrl_allow">Ippermetti</string>
 
     <!-- ===== JourneyScreen (journey_) ===== -->
     <string name="journey_cd_back">Lura</string>

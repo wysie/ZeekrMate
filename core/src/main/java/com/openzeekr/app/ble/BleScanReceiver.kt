@@ -27,7 +27,8 @@ class BleScanReceiver : BroadcastReceiver() {
         val deps = (context.applicationContext as? DepsHolder)?.deps ?: return
         val ble = deps.ble
         val config = deps.config.current()
-        val scanEnabled = config.isAutoProximityEnabled && config.presenceOffloadEnabled
+        val scanEnabled = config.isAutoProximityEnabled && config.presenceOffloadEnabled &&
+            ble.adapterEnabled.value && ble.hasCredential
         val callbackType = intent.getIntExtra(BluetoothLeScanner.EXTRA_CALLBACK_TYPE, 0)
         val errorCode = intent.getIntExtra(BluetoothLeScanner.EXTRA_ERROR_CODE, -1)
         if (errorCode != -1) {
@@ -92,17 +93,29 @@ class BleScanReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun holdCpuForEngage(context: Context) {
-        runCatching {
-            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-            pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, ENGAGE_WAKELOCK_TAG).apply {
-                setReferenceCounted(false)
-                acquire(ENGAGE_WAKELOCK_MS)   // self-expiring; the service's wakelock takes over once connecting
-            }
-        }
-    }
-
     companion object {
+        // The receiver and service run in the same process. Coalesce duplicate advertisements
+        // and keep the timeout as a fallback when Android refuses to start the service.
+        private var bridge: PowerManager.WakeLock? = null
+
+        @Synchronized
+        private fun holdCpuForEngage(context: Context) {
+            if (bridge?.isHeld == true) return
+            bridge = runCatching {
+                val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+                pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, ENGAGE_WAKELOCK_TAG).apply {
+                    setReferenceCounted(false)
+                    acquire(ENGAGE_WAKELOCK_MS)
+                }
+            }.getOrNull()
+        }
+
+        @Synchronized
+        internal fun releaseBridge() {
+            runCatching { bridge?.takeIf { it.isHeld }?.release() }
+            bridge = null
+        }
+
         const val ACTION_SCAN_RESULT = "com.openzeekr.app.ble.PRESENCE_SCAN_RESULT"
         private const val ENGAGE_WAKELOCK_TAG = "openzeekr:presence-engage"
         private const val ENGAGE_WAKELOCK_MS = 30_000L

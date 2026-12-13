@@ -182,6 +182,7 @@ internal fun StudioSettingsPage(
                 onToggle = { diagnosticsExpanded = !diagnosticsExpanded })
 
             if (diagnosticsExpanded) {
+                if (s.loggedIn) AlertDiagnostics()
                 StudioSwitchRow(stringResource(R.string.settings_http_logging), s.logHttp,
                     subtitle = stringResource(R.string.settings_http_logging_desc), onCheckedChange = a.onHttpLogging)
                 StudioSwitchRow(stringResource(R.string.settings_ble_logging), s.logBle,

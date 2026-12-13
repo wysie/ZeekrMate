@@ -585,64 +585,9 @@
     <string name="parking_phase_connecting">Verbinden</string>
     <string name="parking_phase_idle">Inactief</string>
 
-    <!-- ===== ControlsScreen (ctrl_) ===== -->
-    <string name="ctrl_fire_progress">%1$s…</string>
-    <string name="ctrl_fire_ok">%1$s ✓</string>
-    <string name="ctrl_fire_err">%1$s ✗  %2$s</string>
-    <string name="ctrl_lock">Vergrendelen</string>
-    <string name="ctrl_unlock">Ontgrendelen</string>
-    <string name="ctrl_quick_actions">Snelle acties</string>
-    <string name="ctrl_climate">Klimaat</string>
-    <string name="ctrl_climate_on">Klimaat aan</string>
-    <string name="ctrl_locate">Lokaliseren</string>
-    <string name="ctrl_flash_horn">Knipperen + Toeter</string>
-    <string name="ctrl_vehicle_status">Voertuigstatus</string>
-    <string name="ctrl_busy">…</string>
+    <!-- Shared refresh labels -->
     <string name="ctrl_refresh">Vernieuwen</string>
-    <string name="ctrl_error_fmt">⚠ %1$s</string>
-    <string name="ctrl_status_hint">Tik op Vernieuwen om de nieuwste status uit de cloud op te halen.</string>
-    <string name="ctrl_central_lock">Centrale vergrendeling</string>
-    <string name="ctrl_locked">Vergrendeld</string>
-    <string name="ctrl_unlocked">Ontgrendeld</string>
-    <string name="ctrl_soc">SOC</string>
-    <string name="ctrl_percent_fmt">%1$s%%</string>
-    <string name="ctrl_ev_range">EV-bereik</string>
-    <string name="ctrl_km_fmt">%1$s km</string>
-    <string name="ctrl_charging">Laden</string>
-    <string name="ctrl_charging_yes_kw">ja · %1$.1f kW</string>
-    <string name="ctrl_yes">ja</string>
-    <string name="ctrl_no">nee</string>
-    <string name="ctrl_time_to_full">Tijd tot vol</string>
-    <string name="ctrl_odometer">Kilometerstand</string>
-    <string name="ctrl_interior_temp">Interieurtemperatuur</string>
-    <string name="ctrl_celsius_fmt">%1$s °C</string>
-    <string name="ctrl_exterior_temp">Buitentemperatuur</string>
-    <string name="ctrl_door_driver">bestuurder</string>
-    <string name="ctrl_door_passenger">passagier</string>
-    <string name="ctrl_door_driver_rear">bestuurder-achter</string>
-    <string name="ctrl_door_passenger_rear">passagier-achter</string>
-    <string name="ctrl_door_trunk">kofferbak</string>
-    <string name="ctrl_doors_trunk">Deuren/kofferbak</string>
-    <string name="ctrl_all_closed">Alles gesloten</string>
-    <string name="ctrl_open_fmt">Open: %1$s</string>
     <string name="ctrl_updated_fmt">bijgewerkt %1$s</string>
-    <string name="ctrl_proximity_unlock">Ontgrendelen bij nabijheid</string>
-    <string name="ctrl_rssi_approach">RSSI nadering / weglopen</string>
-    <string name="ctrl_calibrate_hint">Kalibreer bij je auto (tabblad Sleutel) om in te schakelen</string>
-    <string name="ctrl_zone_near">DICHTBIJ → ontgrendelen</string>
-    <string name="ctrl_zone_far">VER → vergrendelen</string>
-    <string name="ctrl_zone_unknown">-</string>
-    <string name="ctrl_phase_passive">scannen (laag vermogen)</string>
-    <string name="ctrl_phase_connecting">verbinden…</string>
-    <string name="ctrl_phase_monitoring">bewaken (verbonden)</string>
-    <string name="ctrl_rssi_line_fmt">%1$s dBm   ·   %2$s</string>
-    <string name="ctrl_rssi_none">--</string>
-    <string name="ctrl_last_fmt">laatst: %1$s</string>
-    <string name="ctrl_threshold_fmt">Ontgrendelen bij ≥ %1$d dBm   ·   automatisch vergrendelen bij ≤ %2$d dBm</string>
-    <string name="ctrl_ble_mac_label">Voertuig-BLE-MAC (leeg = sterkste)</string>
-    <string name="ctrl_bg_unrestricted">Achtergrond: onbeperkt ✓</string>
-    <string name="ctrl_bg_restricted">Achtergrond: beperkt - kan worden beëindigd</string>
-    <string name="ctrl_allow">Toestaan</string>
 
     <!-- ===== JourneyScreen (journey_) ===== -->
     <string name="journey_cd_back">Terug</string>

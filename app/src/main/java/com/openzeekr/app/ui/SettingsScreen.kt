@@ -85,6 +85,7 @@ import com.openzeekr.app.ui.theme.Brand
 import com.openzeekr.app.ui.theme.ThemeKeys
 import com.openzeekr.app.ui.theme.paletteFor
 import com.openzeekr.app.net.UpdateResult
+import com.openzeekr.app.App
 import com.openzeekr.app.util.Logx
 import kotlinx.coroutines.launch
 
@@ -486,6 +487,7 @@ fun SettingsScreen(
         // -------- app --------
         SettingsCard {
             CardTitle(stringResource(R.string.settings_app))
+            if (loggedIn) AlertDiagnostics()
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(stringResource(R.string.settings_http_logging), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
@@ -573,7 +575,7 @@ fun SettingsScreen(
                             }
                             runCatching { com.openzeekr.app.wear.PhoneKeyPush.purgeWatches(ctx, removal.getOrNull()) }
                             // Unregister our FCM token while the account can still authenticate.
-                            runCatching { deps.push.disableOnLogout() }
+                            runCatching { (ctx.applicationContext as App).push.disableOnLogout() }
                             store.signOut()
                             cfg = store.current()
                             deps.onEndpointChanged()

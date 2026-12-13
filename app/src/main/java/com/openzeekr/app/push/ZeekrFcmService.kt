@@ -1,40 +1,23 @@
 package com.openzeekr.app.push
 
-import com.openzeekr.app.AppForeground
-import com.openzeekr.app.DepsHolder
-import com.openzeekr.app.remote.remotePushReadings
-import com.openzeekr.app.widget.WidgetSelection
-import com.openzeekr.app.widget.WidgetVehicle
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
-import com.openzeekr.app.net.model.switchEvent
-import com.openzeekr.app.net.model.messageQuery
+import com.openzeekr.app.App
+import com.openzeekr.app.AppForeground
+import com.openzeekr.app.DepsHolder
 import com.openzeekr.app.net.model.InboxMessage
+import com.openzeekr.app.net.model.messageQuery
+import com.openzeekr.app.net.model.switchEvent
+import com.openzeekr.app.remote.remotePushReadings
 import com.openzeekr.app.util.CarNotifier
 import com.openzeekr.app.util.Logx
+import com.openzeekr.app.widget.WidgetSelection
+import com.openzeekr.app.widget.WidgetVehicle
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.Dispatchers
 
 /**
- * Receives the car's message-centre pushes via FCM (the STOCK Firebase project — see
- * core/res/values/secrets_firebase.xml) so security alarms (break-in / intrusion / abnormal
- * parking / tow), charging, OTA and service messages arrive with the screen off, instead of
- * waiting for [com.openzeekr.app.ble.ProximityService]'s 5-minute inbox poll (kept as fallback).
- *
- * Payload handling (matches the stock ZeekrFirebaseMessagingService + the FCM SDK contract):
- *  - NOTIFICATION messages: the FCM SDK auto-displays them on the default channel when the app is
- *    backgrounded, and delivers them to [onMessageReceived] only when foregrounded. We re-post them
- *    ourselves on the matching car-notification channel when we do get them.
- *  - DATA messages: always delivered to [onMessageReceived] (foreground AND background), which is
- *    what lets an alarm surface with the screen off. Stock reads only data["url"] (a
- *    `zeekr-overseas://…` deep link); we also read title/content/body so we can render the alert.
- *
- * NOTE: whether a given alarm is sent as notification-only, data-only, or both is decided
- * server-side. Only data-only messages reach us in the background; notification and mixed
- * notification+data pushes are shown by the SDK, using our fallback channel unless the server
- * specifies an existing channel ID. Those messages cannot be classified by this callback.
+ * The callback can observe data messages and foreground notifications. Firebase can display
+ * a background notification directly. Those alerts cannot be attributed by this callback.
  */
 class ZeekrFcmService : FirebaseMessagingService() {
 
@@ -73,7 +56,7 @@ class ZeekrFcmService : FirebaseMessagingService() {
                 OtaStatusBus.emit(
                     OtaStatusBus.Event(vin = s("vin"), status = s("status"), reason = s("reason"), scheduledTime = s("scheduledTime")),
                 )
-                Logx.d(TAG, "OTA status push -> vin=${s("vin")} status=${s("status")} reason=${s("reason")}")
+                Logx.d(TAG, "OTA status push received")
             }
         }
 
@@ -107,6 +90,7 @@ class ZeekrFcmService : FirebaseMessagingService() {
 
         CarNotifier.notify(
             this,
+            CarNotifier.Source.PUSH,
             InboxMessage(
                 id = id,
                 title = title,
@@ -128,15 +112,11 @@ class ZeekrFcmService : FirebaseMessagingService() {
     /** FCM rotated our token — re-register it with the message centre (if we're logged in). */
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        Logx.d(TAG, "onNewToken ${Logx.preview(token)}")
-        // Process-lifetime scope (not the short-lived service): the register POST must outlive
-        // this callback returning.
-        PushRegistrar.fromContext(applicationContext, appScope).onNewToken(token)
+        Logx.d(TAG, "Messaging token changed")
+        (application as App).push.onNewToken(token)
     }
 
     private companion object {
         const val TAG = "fcm"
-        /** Survives service teardown so an in-flight registration isn't cancelled. */
-        val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     }
 }

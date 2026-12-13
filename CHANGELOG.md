@@ -3,6 +3,14 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.28
+
+- When your car is parked in an exclusion zone such as Home, walking nearby no longer starts a high-power Bluetooth scan. The same applies while your watch is using the key. The phone also stops scanning when Bluetooth is off or the key is removed.
+- The phone can go back to sleep sooner after connecting to the car. Bluetooth logs now show how long the digital key kept the phone awake.
+- Open **Settings → Logs and diagnostics → Car alerts** to see how ZeekrMate received your latest alerts. In Classic, look under **Settings → App**.
+- This build uses inbox checks for alerts. While your digital key is active, ZeekrMate checks every five minutes. Instant Firebase push is unavailable in this release.
+- The Wear OS app is smaller after removing phone-only notification libraries.
+
 ## ZeekrMate 0.4.27
 
 - Auto-unlock now checks for a recent report that the car is locked, stationary and powered off. If one refresh can’t confirm that, ZeekrMate skips this approach. You can still unlock manually.

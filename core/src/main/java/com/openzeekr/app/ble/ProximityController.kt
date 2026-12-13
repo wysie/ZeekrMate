@@ -449,9 +449,11 @@ class ProximityController(
         // The moving hold only applies inside the presence window (car's advert seen, no MATCH_LOST since):
         // after MATCH_LOST nothing is going to reconnect, so holding the CPU for it is pure drain.
         farAsleep = false
-        val inPresenceWindow = !store.current().presenceOffloadEnabled || ble.carInRange
-        _wakeLockNeeded.value = walkAwayArmed ||
-            (motion.state.value == MotionMonitor.Motion.MOVING && inPresenceWindow)
+        _wakeLockNeeded.value = needsReconnectWake(
+            walkAwayArmed, motion.state.value, ble.adapterEnabled.value, ble.hasCredential,
+            com.openzeekr.app.wear.WearLinkArbiter.linkSuspended.value,
+            store.current().presenceOffloadEnabled, ble.carInRange,
+        )
         nextIntervalMs = MONITOR_MID_MS
     }
 
@@ -1212,3 +1214,15 @@ internal fun walkAwayVinMatches(encounterVin: String, selectedVin: String) =
     encounterVin.isNotBlank() && encounterVin == selectedVin
 
 internal fun shouldSkipProximityAction(parkedInside: Boolean?): Boolean = parkedInside == true
+
+/** A pending lock must survive loss of Bluetooth. Idle discovery only needs CPU for a real retry. */
+internal fun needsReconnectWake(
+    lockPending: Boolean,
+    motion: MotionMonitor.Motion,
+    bluetooth: Boolean,
+    hasKey: Boolean,
+    borrowed: Boolean,
+    offload: Boolean,
+    inRange: Boolean,
+): Boolean = lockPending || (motion == MotionMonitor.Motion.MOVING && bluetooth && hasKey &&
+    !borrowed && (!offload || inRange))

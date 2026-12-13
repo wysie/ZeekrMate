@@ -584,64 +584,9 @@
     <string name="parking_phase_connecting">Connessione</string>
     <string name="parking_phase_idle">Inattivo</string>
 
-    <!-- ===== ControlsScreen (ctrl_) ===== -->
-    <string name="ctrl_fire_progress">%1$s…</string>
-    <string name="ctrl_fire_ok">%1$s ✓</string>
-    <string name="ctrl_fire_err">%1$s ✗  %2$s</string>
-    <string name="ctrl_lock">Blocca</string>
-    <string name="ctrl_unlock">Sblocca</string>
-    <string name="ctrl_quick_actions">Azioni rapide</string>
-    <string name="ctrl_climate">Clima</string>
-    <string name="ctrl_climate_on">Clima attivo</string>
-    <string name="ctrl_locate">Localizza</string>
-    <string name="ctrl_flash_horn">Fari + Clacson</string>
-    <string name="ctrl_vehicle_status">Stato del veicolo</string>
-    <string name="ctrl_busy">…</string>
+    <!-- Shared refresh labels -->
     <string name="ctrl_refresh">Aggiorna</string>
-    <string name="ctrl_error_fmt">⚠ %1$s</string>
-    <string name="ctrl_status_hint">Tocca Aggiorna per ottenere l\'ultimo stato dal cloud.</string>
-    <string name="ctrl_central_lock">Chiusura centralizzata</string>
-    <string name="ctrl_locked">Bloccato</string>
-    <string name="ctrl_unlocked">Sbloccato</string>
-    <string name="ctrl_soc">SOC</string>
-    <string name="ctrl_percent_fmt">%1$s%%</string>
-    <string name="ctrl_ev_range">Autonomia EV</string>
-    <string name="ctrl_km_fmt">%1$s km</string>
-    <string name="ctrl_charging">In carica</string>
-    <string name="ctrl_charging_yes_kw">sì · %1$.1f kW</string>
-    <string name="ctrl_yes">sì</string>
-    <string name="ctrl_no">no</string>
-    <string name="ctrl_time_to_full">Tempo alla carica completa</string>
-    <string name="ctrl_odometer">Contachilometri</string>
-    <string name="ctrl_interior_temp">Temp. interna</string>
-    <string name="ctrl_celsius_fmt">%1$s °C</string>
-    <string name="ctrl_exterior_temp">Temp. esterna</string>
-    <string name="ctrl_door_driver">guidatore</string>
-    <string name="ctrl_door_passenger">passeggero</string>
-    <string name="ctrl_door_driver_rear">posteriore guidatore</string>
-    <string name="ctrl_door_passenger_rear">posteriore passeggero</string>
-    <string name="ctrl_door_trunk">bagagliaio</string>
-    <string name="ctrl_doors_trunk">Porte/bagagliaio</string>
-    <string name="ctrl_all_closed">Tutto chiuso</string>
-    <string name="ctrl_open_fmt">Aperto: %1$s</string>
     <string name="ctrl_updated_fmt">aggiornato %1$s</string>
-    <string name="ctrl_proximity_unlock">Sblocco per prossimità</string>
-    <string name="ctrl_rssi_approach">RSSI avvicinamento / allontanamento</string>
-    <string name="ctrl_calibrate_hint">Calibra alla tua auto (scheda Chiave) per attivare</string>
-    <string name="ctrl_zone_near">VICINO → sblocca</string>
-    <string name="ctrl_zone_far">LONTANO → blocca</string>
-    <string name="ctrl_zone_unknown">-</string>
-    <string name="ctrl_phase_passive">scansione (basso consumo)</string>
-    <string name="ctrl_phase_connecting">connessione…</string>
-    <string name="ctrl_phase_monitoring">monitoraggio (connesso)</string>
-    <string name="ctrl_rssi_line_fmt">%1$s dBm   ·   %2$s</string>
-    <string name="ctrl_rssi_none">--</string>
-    <string name="ctrl_last_fmt">ultimo: %1$s</string>
-    <string name="ctrl_threshold_fmt">Sblocca a ≥ %1$d dBm   ·   blocco auto a ≤ %2$d dBm</string>
-    <string name="ctrl_ble_mac_label">MAC BLE del veicolo (vuoto = il più forte)</string>
-    <string name="ctrl_bg_unrestricted">Background: senza restrizioni ✓</string>
-    <string name="ctrl_bg_restricted">Background: con restrizioni - può essere chiuso</string>
-    <string name="ctrl_allow">Consenti</string>
 
     <!-- ===== JourneyScreen (journey_) ===== -->
     <string name="journey_cd_back">Indietro</string>

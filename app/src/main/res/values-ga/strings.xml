@@ -585,64 +585,9 @@
     <string name="parking_phase_connecting">Ag nascadh</string>
     <string name="parking_phase_idle">Díomhaoin</string>
 
-    <!-- ===== ControlsScreen (ctrl_) ===== -->
-    <string name="ctrl_fire_progress">%1$s…</string>
-    <string name="ctrl_fire_ok">%1$s ✓</string>
-    <string name="ctrl_fire_err">%1$s ✗  %2$s</string>
-    <string name="ctrl_lock">Glasáil</string>
-    <string name="ctrl_unlock">Díghlasáil</string>
-    <string name="ctrl_quick_actions">Gníomhartha tapa</string>
-    <string name="ctrl_climate">Aeráid</string>
-    <string name="ctrl_climate_on">Aeráid Ar siúl</string>
-    <string name="ctrl_locate">Aimsigh</string>
-    <string name="ctrl_flash_horn">Splanc + Adharc</string>
-    <string name="ctrl_vehicle_status">Stádas feithicle</string>
-    <string name="ctrl_busy">…</string>
+    <!-- Shared refresh labels -->
     <string name="ctrl_refresh">Athnuaigh</string>
-    <string name="ctrl_error_fmt">⚠ %1$s</string>
-    <string name="ctrl_status_hint">Tapáil Athnuaigh chun an stádas is déanaí a fháil ón néal.</string>
-    <string name="ctrl_central_lock">Glas lárnach</string>
-    <string name="ctrl_locked">Glasáilte</string>
-    <string name="ctrl_unlocked">Díghlasáilte</string>
-    <string name="ctrl_soc">SOC</string>
-    <string name="ctrl_percent_fmt">%1$s%%</string>
-    <string name="ctrl_ev_range">Raon EV</string>
-    <string name="ctrl_km_fmt">%1$s km</string>
-    <string name="ctrl_charging">Ag luchtú</string>
-    <string name="ctrl_charging_yes_kw">tá · %1$.1f kW</string>
-    <string name="ctrl_yes">tá</string>
-    <string name="ctrl_no">níl</string>
-    <string name="ctrl_time_to_full">Am go lán</string>
-    <string name="ctrl_odometer">Odaiméadar</string>
-    <string name="ctrl_interior_temp">Teocht istigh</string>
-    <string name="ctrl_celsius_fmt">%1$s °C</string>
-    <string name="ctrl_exterior_temp">Teocht lasmuigh</string>
-    <string name="ctrl_door_driver">tiománaí</string>
-    <string name="ctrl_door_passenger">paisinéir</string>
-    <string name="ctrl_door_driver_rear">cúl tiománaí</string>
-    <string name="ctrl_door_passenger_rear">cúl paisinéara</string>
-    <string name="ctrl_door_trunk">trunc</string>
-    <string name="ctrl_doors_trunk">Doirse/trunc</string>
-    <string name="ctrl_all_closed">Gach rud dúnta</string>
-    <string name="ctrl_open_fmt">Oscailte: %1$s</string>
     <string name="ctrl_updated_fmt">nuashonraithe %1$s</string>
-    <string name="ctrl_proximity_unlock">Díghlasáil gaireachta</string>
-    <string name="ctrl_rssi_approach">Cur chuige / imeacht RSSI</string>
-    <string name="ctrl_calibrate_hint">Calabraigh ag do charr (cluaisín Eochair) chun é a chumasú</string>
-    <string name="ctrl_zone_near">GAR → díghlasáil</string>
-    <string name="ctrl_zone_far">I BHFAD → glasáil</string>
-    <string name="ctrl_zone_unknown">-</string>
-    <string name="ctrl_phase_passive">ag scanadh (cumhacht íseal)</string>
-    <string name="ctrl_phase_connecting">ag nascadh…</string>
-    <string name="ctrl_phase_monitoring">ag monatóireacht (nasctha)</string>
-    <string name="ctrl_rssi_line_fmt">%1$s dBm   ·   %2$s</string>
-    <string name="ctrl_rssi_none">--</string>
-    <string name="ctrl_last_fmt">deireanach: %1$s</string>
-    <string name="ctrl_threshold_fmt">Díghlasáil ag ≥ %1$d dBm   ·   uathghlasáil ag ≤ %2$d dBm</string>
-    <string name="ctrl_ble_mac_label">MAC BLE feithicle (bán = is láidre)</string>
-    <string name="ctrl_bg_unrestricted">Cúlra: gan srian ✓</string>
-    <string name="ctrl_bg_restricted">Cúlra: srianta - d\'fhéadfaí é a mharú</string>
-    <string name="ctrl_allow">Ceadaigh</string>
 
     <!-- ===== JourneyScreen (journey_) ===== -->
     <string name="journey_cd_back">Siar</string>

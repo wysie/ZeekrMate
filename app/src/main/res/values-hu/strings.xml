@@ -584,64 +584,9 @@
     <string name="parking_phase_connecting">Csatlakozás</string>
     <string name="parking_phase_idle">Tétlen</string>
 
-    <!-- ===== ControlsScreen (ctrl_) ===== -->
-    <string name="ctrl_fire_progress">%1$s…</string>
-    <string name="ctrl_fire_ok">%1$s ✓</string>
-    <string name="ctrl_fire_err">%1$s ✗  %2$s</string>
-    <string name="ctrl_lock">Zárás</string>
-    <string name="ctrl_unlock">Nyitás</string>
-    <string name="ctrl_quick_actions">Gyors műveletek</string>
-    <string name="ctrl_climate">Klíma</string>
-    <string name="ctrl_climate_on">Klíma be</string>
-    <string name="ctrl_locate">Megkeresés</string>
-    <string name="ctrl_flash_horn">Villogtatás + Duda</string>
-    <string name="ctrl_vehicle_status">Jármű állapota</string>
-    <string name="ctrl_busy">…</string>
+    <!-- Shared refresh labels -->
     <string name="ctrl_refresh">Frissítés</string>
-    <string name="ctrl_error_fmt">⚠ %1$s</string>
-    <string name="ctrl_status_hint">Koppints a Frissítés gombra a legfrissebb állapot felhőből való lekéréséhez.</string>
-    <string name="ctrl_central_lock">Központi zár</string>
-    <string name="ctrl_locked">Zárva</string>
-    <string name="ctrl_unlocked">Nyitva</string>
-    <string name="ctrl_soc">SOC</string>
-    <string name="ctrl_percent_fmt">%1$s%%</string>
-    <string name="ctrl_ev_range">EV hatótáv</string>
-    <string name="ctrl_km_fmt">%1$s km</string>
-    <string name="ctrl_charging">Töltés</string>
-    <string name="ctrl_charging_yes_kw">igen · %1$.1f kW</string>
-    <string name="ctrl_yes">igen</string>
-    <string name="ctrl_no">nem</string>
-    <string name="ctrl_time_to_full">Idő a feltöltésig</string>
-    <string name="ctrl_odometer">Kilométeróra</string>
-    <string name="ctrl_interior_temp">Belső hőmérséklet</string>
-    <string name="ctrl_celsius_fmt">%1$s °C</string>
-    <string name="ctrl_exterior_temp">Külső hőmérséklet</string>
-    <string name="ctrl_door_driver">vezető</string>
-    <string name="ctrl_door_passenger">utas</string>
-    <string name="ctrl_door_driver_rear">vezető hátsó</string>
-    <string name="ctrl_door_passenger_rear">utas hátsó</string>
-    <string name="ctrl_door_trunk">csomagtartó</string>
-    <string name="ctrl_doors_trunk">Ajtók/csomagtartó</string>
-    <string name="ctrl_all_closed">Minden zárva</string>
-    <string name="ctrl_open_fmt">Nyitva: %1$s</string>
     <string name="ctrl_updated_fmt">frissítve %1$s</string>
-    <string name="ctrl_proximity_unlock">Közelségi nyitás</string>
-    <string name="ctrl_rssi_approach">RSSI közeledés / távozás</string>
-    <string name="ctrl_calibrate_hint">Kalibrálj az autódnál (Kulcs lap) az engedélyezéshez</string>
-    <string name="ctrl_zone_near">KÖZEL → nyitás</string>
-    <string name="ctrl_zone_far">TÁVOL → zárás</string>
-    <string name="ctrl_zone_unknown">-</string>
-    <string name="ctrl_phase_passive">keresés (alacsony fogyasztás)</string>
-    <string name="ctrl_phase_connecting">csatlakozás…</string>
-    <string name="ctrl_phase_monitoring">figyelés (csatlakozva)</string>
-    <string name="ctrl_rssi_line_fmt">%1$s dBm   ·   %2$s</string>
-    <string name="ctrl_rssi_none">--</string>
-    <string name="ctrl_last_fmt">utolsó: %1$s</string>
-    <string name="ctrl_threshold_fmt">Nyitás, ha ≥ %1$d dBm   ·   automatikus zárás, ha ≤ %2$d dBm</string>
-    <string name="ctrl_ble_mac_label">Jármű BLE MAC (üres = legerősebb)</string>
-    <string name="ctrl_bg_unrestricted">Háttér: korlátlan ✓</string>
-    <string name="ctrl_bg_restricted">Háttér: korlátozott - leállhat</string>
-    <string name="ctrl_allow">Engedélyezés</string>
 
     <!-- ===== JourneyScreen (journey_) ===== -->
     <string name="journey_cd_back">Vissza</string>

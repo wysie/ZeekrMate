@@ -190,6 +190,16 @@
     <string name="settings_unit_celsius">°C</string>
     <string name="settings_unit_fahrenheit">°F</string>
     <string name="settings_app">App</string>
+    <string name="settings_alerts">Car alerts</string>
+    <string name="settings_push_missing">Push is unavailable in this build.</string>
+    <string name="settings_push_waiting">Waiting for your account to connect.</string>
+    <string name="settings_push_connecting">Connecting to push notifications…</string>
+    <string name="settings_push_registered">Push registered. Waiting for the first alert.</string>
+    <string name="settings_push_active">Push registered.</string>
+    <string name="settings_push_failed">Couldn’t register for push notifications.</string>
+    <string name="settings_push_inbox">While your digital key is active, ZeekrMate checks your inbox every five minutes.</string>
+    <string name="settings_last_push">Last push alert · %1$s</string>
+    <string name="settings_last_inbox">Last inbox alert · %1$s</string>
     <string name="settings_http_logging">HTTP logging</string>
     <string name="settings_http_logging_desc">Logs cloud requests + responses (tokens, VIN).</string>
     <string name="settings_ble_logging">BLE logging</string>
@@ -804,65 +814,9 @@
     <string name="parking_phase_connecting">Connecting</string>
     <string name="parking_phase_idle">Idle</string>
 
-    <!-- ===== ControlsScreen (ctrl_) ===== -->
-    <string name="ctrl_fire_progress">%1$s…</string>
-    <string name="ctrl_fire_ok">%1$s ✓</string>
-    <string name="ctrl_fire_err">%1$s ✗  %2$s</string>
-    <string name="ctrl_lock">Lock</string>
-    <string name="ctrl_unlock">Unlock</string>
-    <string name="ctrl_quick_actions">Quick actions</string>
-    <string name="ctrl_climate">Climate</string>
-    <string name="ctrl_climate_on">Climate On</string>
-    <string name="ctrl_locate">Locate</string>
-    <string name="ctrl_flash_horn">Flash + Horn</string>
-    <string name="ctrl_vehicle_status">Vehicle status</string>
-    <string name="ctrl_busy">…</string>
+    <!-- Shared refresh labels -->
     <string name="ctrl_refresh">Refresh</string>
-    <string name="ctrl_error_fmt">⚠ %1$s</string>
-    <string name="ctrl_status_hint">Tap Refresh to fetch the latest status from the cloud.</string>
-    <string name="ctrl_central_lock">Central lock</string>
-    <string name="ctrl_locked">Locked</string>
-    <string name="ctrl_unlocked">Unlocked</string>
-    <string name="ctrl_soc">SOC</string>
-    <string name="ctrl_percent_fmt">%1$s%%</string>
-    <string name="ctrl_ev_range">EV range</string>
-    <string name="ctrl_km_fmt">%1$s km</string>
-    <string name="ctrl_charging">Charging</string>
-    <string name="ctrl_charging_yes_kw">yes · %1$.1f kW</string>
-    <string name="ctrl_yes">yes</string>
-    <string name="ctrl_no">no</string>
-    <string name="ctrl_time_to_full">Time to full</string>
-    <string name="ctrl_odometer">Odometer</string>
-    <string name="ctrl_interior_temp">Interior temp</string>
-    <string name="ctrl_celsius_fmt">%1$s °C</string>
-    <string name="ctrl_exterior_temp">Exterior temp</string>
-    <string name="ctrl_door_driver">driver</string>
-    <string name="ctrl_door_passenger">passenger</string>
-    <string name="ctrl_door_driver_rear">driver-rear</string>
-    <string name="ctrl_door_passenger_rear">passenger-rear</string>
-    <string name="ctrl_door_trunk">trunk</string>
-    <string name="ctrl_doors_trunk">Doors/trunk</string>
-    <string name="ctrl_status_incomplete" tools:ignore="MissingTranslation">Status incomplete</string>
-    <string name="ctrl_all_closed">All closed</string>
-    <string name="ctrl_open_fmt">Open: %1$s</string>
     <string name="ctrl_updated_fmt">updated %1$s</string>
-    <string name="ctrl_proximity_unlock">Proximity unlock</string>
-    <string name="ctrl_rssi_approach">RSSI approach / walk-away</string>
-    <string name="ctrl_calibrate_hint">Calibrate at your car (Key tab) to enable</string>
-    <string name="ctrl_zone_near">NEAR → unlock</string>
-    <string name="ctrl_zone_far">FAR → lock</string>
-    <string name="ctrl_zone_unknown">-</string>
-    <string name="ctrl_phase_passive">scanning (low power)</string>
-    <string name="ctrl_phase_connecting">connecting…</string>
-    <string name="ctrl_phase_monitoring">monitoring (connected)</string>
-    <string name="ctrl_rssi_line_fmt">%1$s dBm   ·   %2$s</string>
-    <string name="ctrl_rssi_none">--</string>
-    <string name="ctrl_last_fmt">last: %1$s</string>
-    <string name="ctrl_threshold_fmt">Unlock at ≥ %1$d dBm   ·   auto-lock at ≤ %2$d dBm</string>
-    <string name="ctrl_ble_mac_label">Vehicle BLE MAC (blank = strongest)</string>
-    <string name="ctrl_bg_unrestricted">Background: unrestricted ✓</string>
-    <string name="ctrl_bg_restricted">Background: restricted - may be killed</string>
-    <string name="ctrl_allow">Allow</string>
 
     <!-- ===== JourneyScreen (journey_) ===== -->
     <string name="journey_cd_back">Back</string>

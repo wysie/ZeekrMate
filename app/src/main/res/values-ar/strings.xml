@@ -585,64 +585,9 @@
     <string name="parking_phase_connecting">جارٍ الاتصال</string>
     <string name="parking_phase_idle">خامل</string>
 
-    <!-- ===== ControlsScreen (ctrl_) ===== -->
-    <string name="ctrl_fire_progress">%1$s…</string>
-    <string name="ctrl_fire_ok">%1$s ✓</string>
-    <string name="ctrl_fire_err">%1$s ✗  %2$s</string>
-    <string name="ctrl_lock">قفل</string>
-    <string name="ctrl_unlock">فتح القفل</string>
-    <string name="ctrl_quick_actions">إجراءات سريعة</string>
-    <string name="ctrl_climate">المناخ</string>
-    <string name="ctrl_climate_on">المناخ مُفعّل</string>
-    <string name="ctrl_locate">تحديد الموقع</string>
-    <string name="ctrl_flash_horn">وميض + تنبيه</string>
-    <string name="ctrl_vehicle_status">حالة المركبة</string>
-    <string name="ctrl_busy">…</string>
+    <!-- Shared refresh labels -->
     <string name="ctrl_refresh">تحديث</string>
-    <string name="ctrl_error_fmt">⚠ %1$s</string>
-    <string name="ctrl_status_hint">اضغط تحديث لجلب أحدث حالة من السحابة.</string>
-    <string name="ctrl_central_lock">القفل المركزي</string>
-    <string name="ctrl_locked">مقفلة</string>
-    <string name="ctrl_unlocked">مفتوحة القفل</string>
-    <string name="ctrl_soc">SOC</string>
-    <string name="ctrl_percent_fmt">%1$s%%</string>
-    <string name="ctrl_ev_range">مدى السيارة الكهربائية</string>
-    <string name="ctrl_km_fmt">%1$s كم</string>
-    <string name="ctrl_charging">قيد الشحن</string>
-    <string name="ctrl_charging_yes_kw">نعم · %1$.1f kW</string>
-    <string name="ctrl_yes">نعم</string>
-    <string name="ctrl_no">لا</string>
-    <string name="ctrl_time_to_full">الوقت حتى الاكتمال</string>
-    <string name="ctrl_odometer">عدّاد المسافة</string>
-    <string name="ctrl_interior_temp">حرارة الداخل</string>
-    <string name="ctrl_celsius_fmt">%1$s °C</string>
-    <string name="ctrl_exterior_temp">حرارة الخارج</string>
-    <string name="ctrl_door_driver">السائق</string>
-    <string name="ctrl_door_passenger">الراكب</string>
-    <string name="ctrl_door_driver_rear">السائق-خلفي</string>
-    <string name="ctrl_door_passenger_rear">الراكب-خلفي</string>
-    <string name="ctrl_door_trunk">صندوق الأمتعة</string>
-    <string name="ctrl_doors_trunk">الأبواب/صندوق الأمتعة</string>
-    <string name="ctrl_all_closed">الكل مغلق</string>
-    <string name="ctrl_open_fmt">مفتوح: %1$s</string>
     <string name="ctrl_updated_fmt">حُدِّث %1$s</string>
-    <string name="ctrl_proximity_unlock">فتح القفل عند القرب</string>
-    <string name="ctrl_rssi_approach">RSSI اقتراب / ابتعاد</string>
-    <string name="ctrl_calibrate_hint">عايِر عند سيارتك (تبويب المفتاح) للتفعيل</string>
-    <string name="ctrl_zone_near">قريب → فتح القفل</string>
-    <string name="ctrl_zone_far">بعيد → قفل</string>
-    <string name="ctrl_zone_unknown">-</string>
-    <string name="ctrl_phase_passive">جارٍ المسح (طاقة منخفضة)</string>
-    <string name="ctrl_phase_connecting">جارٍ الاتصال…</string>
-    <string name="ctrl_phase_monitoring">جارٍ المراقبة (متصل)</string>
-    <string name="ctrl_rssi_line_fmt">%1$s dBm   ·   %2$s</string>
-    <string name="ctrl_rssi_none">--</string>
-    <string name="ctrl_last_fmt">الأخير: %1$s</string>
-    <string name="ctrl_threshold_fmt">فتح القفل عند ≥ %1$d dBm   ·   قفل تلقائي عند ≤ %2$d dBm</string>
-    <string name="ctrl_ble_mac_label">عنوان BLE MAC للمركبة (فارغ = الأقوى)</string>
-    <string name="ctrl_bg_unrestricted">الخلفية: غير مقيّدة ✓</string>
-    <string name="ctrl_bg_restricted">الخلفية: مقيّدة - قد يتم إنهاؤها</string>
-    <string name="ctrl_allow">السماح</string>
 
     <!-- ===== JourneyScreen (journey_) ===== -->
     <string name="journey_cd_back">رجوع</string>

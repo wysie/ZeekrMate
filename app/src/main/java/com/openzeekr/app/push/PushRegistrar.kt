@@ -1,95 +1,134 @@
 package com.openzeekr.app.push
 
-import com.openzeekr.app.util.catchingFailure
 import android.content.Context
+import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 import com.openzeekr.app.config.ConfigStore
+import com.openzeekr.app.config.SecretsConfig
 import com.openzeekr.app.net.OverseasSign
 import com.openzeekr.app.util.Logx
+import com.openzeekr.app.util.catchingFailure
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
-/**
- * Registers this device's FCM token with the Zeekr message-centre so the car's pushes
- * (security alarms, abnormal parking, tow, charging, OTA, …) arrive with the screen off —
- * replacing the 5-minute inbox poll (which stays as a fallback).
- *
- * SELF-CONTAINED transport: builds the exact stock POST rather than routing through
- * [com.openzeekr.app.net.ApiClient] (whose overseas-app interceptor only signs `/overseas-app`
- * paths, and the mcs endpoint is on the sibling `/zom-message-core` service). Reuses the shared
- * [OverseasSign] HMAC signer + the server-issued azure token, so nothing about the auth is
- * duplicated conceptually — only the request assembly lives here.
- *
- * Verified against a live capture of the stock app (2026-09-15):
- *   POST https://gateway-pub-azure.zeekr.eu/zom-message-core/open-api/v1/mcs/notice/receiver/equipment/relation/sycn
- *   body {"appId":"10008","deviceToken":"<fcm>","platformType":1,"receive":"<openId>","region":"eu-central-1"}
- *   -> 200 {"code":200,"msg":"success","data":{"endpoint":"arn:aws:sns:eu-central-1:…:endpoint/GCM/appFcmProd/…"}}
- * with headers: msgClientId/msgAppId/app-authorization + App-Code/Client-Id/appId/appCode/appSecret/
- * Tmp-Tenant-Code/Brand/Device-Type/Call-Source, Authorization=the server-issued azure token,
- * and the X-HMAC-* / X-DATE overseas AK/SK signature over the request.
- */
-class PushRegistrar(
+internal enum class PushStatus { UNCONFIGURED, WAITING, REGISTERING, REGISTERED, FAILED }
+
+/** Registration is acknowledged separately from an actual alert reaching the phone. */
+internal fun registrationAccepted(httpCode: Int, body: String): Boolean {
+    if (httpCode !in 200..299) return false
+    val result = catchingFailure { Json.parseToJsonElement(body) as? JsonObject }.getOrNull()
+    val endpoint = (result?.get("data") as? JsonObject)?.get("endpoint") as? JsonPrimitive
+    return (result?.get("code") as? JsonPrimitive)?.content == "200" &&
+        endpoint?.isString == true && endpoint.content.isNotBlank()
+}
+
+/** Phone-only message-centre registration. The five-minute inbox check runs independently. */
+internal class PushRegistrar(
+    context: Context,
     private val store: ConfigStore,
     private val scope: CoroutineScope,
 ) {
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .build()
-
-    /** Fire-and-forget: fetch the current FCM token and register it, if we're able to. */
-    fun registerIfLoggedIn() {
-        scope.launch {
-            catchingFailure { register() }
-                .onFailure { Logx.w(TAG, "register skipped/failed: ${it.message}") }
-        }
+    private val configured = FirebaseApp.getApps(context).any { it.name == FirebaseApp.DEFAULT_APP_NAME }
+    private val status = MutableStateFlow(if (configured) PushStatus.WAITING else PushStatus.UNCONFIGURED)
+    val state = status.asStateFlow()
+    private val requests = Mutex()
+    // Fetching the initial token can also trigger onNewToken. Avoid a second registration POST.
+    private var registeredFor: Target? = null
+    private var registeredToken: String? = null
+    private val http by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build()
     }
 
-    /** Called from [com.openzeekr.app.push.ZeekrFcmService.onNewToken] when FCM rotates the token. */
-    fun onNewToken(token: String) {
-        scope.launch {
-            catchingFailure { sync(token) }
-                .onFailure { Logx.w(TAG, "onNewToken register failed: ${it.message}") }
-        }
+    // Login may complete well after launch. Re-register on account/region changes only.
+    private data class Target(val receiver: String, val gateway: String, val region: String)
+
+    private fun target(cfg: SecretsConfig): Target? {
+        if (cfg.accessToken.isBlank() || !cfg.overseasReady) return null
+        return openId(cfg).takeIf { it.isNotBlank() }?.let { Target(it, cfg.messageCoreUrl, cfg.snsRegion) }
     }
 
-    /** Best-effort unregister on logout so the backend stops pushing to this endpoint. */
-    fun disableOnLogout() {
-        scope.launch {
-            catchingFailure {
-                val token = currentFcmToken() ?: return@launch
-                post(DISABLE_PATH, disableBody(token))
-            }.onFailure { Logx.w(TAG, "disable failed: ${it.message}") }
-        }
-    }
-
-    private suspend fun register() {
-        val token = currentFcmToken() ?: run { Logx.d(TAG, "no FCM token yet"); return }
-        sync(token)
-    }
-
-    private suspend fun sync(token: String) {
-        val cfg = store.current()
-        val openId = openId(cfg)
-        val auth = authToken(cfg)
-        if (!canRegister(openId, cfg.overseasAccessKey, cfg.overseasSecretKey, auth)) {
-            Logx.d(TAG, "not registering: not logged in / overseas AK-SK missing")
+    suspend fun observeAccount() {
+        if (!configured) {
+            Logx.d(TAG, "Push unavailable in this build")
             return
         }
-        post(SYNC_PATH, syncBody(token, openId, cfg.snsRegion))
+        store.config.map(::target).distinctUntilChanged().collect { account ->
+            if (account == null) {
+                registeredFor = null
+                registeredToken = null
+                status.value = PushStatus.WAITING
+            } else {
+                scope.launch { register(account) }
+            }
+        }
+    }
+
+    fun onNewToken(token: String) {
+        val account = target(store.current()) ?: return
+        if (configured) scope.launch { register(account, token) }
+    }
+
+    private suspend fun register(account: Target, rotatedToken: String? = null) = requests.withLock {
+        if (account != target(store.current())) return@withLock
+        if (account == registeredFor && (rotatedToken == null || rotatedToken == registeredToken)) {
+            status.value = PushStatus.REGISTERED
+            return@withLock
+        }
+        status.value = PushStatus.REGISTERING
+        val accepted = catchingFailure {
+            val token = rotatedToken ?: requireNotNull(currentFcmToken())
+            val cfg = store.current()
+            if (account != target(cfg)) return@withLock
+            if (post(cfg, SYNC_PATH, syncBody(token, account.receiver, account.region))) token else null
+        }.getOrNull()
+        if (account == target(store.current())) {
+            registeredFor = if (accepted == null) null else account
+            registeredToken = accepted
+            status.value = if (accepted != null) PushStatus.REGISTERED else PushStatus.FAILED
+            Logx.d(TAG, "Push registration accepted=" + (accepted != null))
+        }
+    }
+
+    /** Keep the original account for the whole request, even after local sign-out. */
+    fun disableOnLogout() {
+        if (!configured) return
+        val cfg = store.current()
+        val account = target(cfg) ?: return
+        scope.launch {
+            requests.withLock {
+                registeredFor = null
+                registeredToken = null
+                catchingFailure {
+                    val token = currentFcmToken() ?: return@withLock
+                    post(cfg, DISABLE_PATH, disableBody(token, account.receiver))
+                }.onFailure { Logx.w(TAG, "Could not unregister push") }
+            }
+        }
     }
 
     private fun syncBody(token: String, openId: String, snsRegion: String): String =
@@ -101,16 +140,16 @@ class PushRegistrar(
             put("region", snsRegion)
         }.toString()
 
-    private fun disableBody(token: String): String = buildJsonObject {
+    private fun disableBody(token: String, receiver: String): String = buildJsonObject {
         put("appId", APP_ID)
         put("deviceToken", token)
-        put("receive", openId(store.current()))
+        put("receive", receiver)
     }.toString()
 
     /** Account openId (mcs `receive`): the persisted uuid, else recovered from the azure token's
      *  `uuid` claim, else the bearer's `openId`/`sub` — so a resumed session (config saved before
      *  accountUuid existed) still registers instead of silently no-op'ing. */
-    private fun openId(cfg: com.openzeekr.app.config.SecretsConfig): String =
+    private fun openId(cfg: SecretsConfig): String =
         cfg.accountUuid
             .ifBlank { jwtClaim(cfg.azureToken, "uuid") }
             .ifBlank { jwtClaim(cfg.accessToken, "openId") }
@@ -118,11 +157,10 @@ class PushRegistrar(
 
     /** The Authorization every gateway-pub-azure call uses: the server-issued azure token, falling
      *  back to the TSP bearer before azure login — identical to [OverseasAppAuthInterceptor]. */
-    private fun authToken(cfg: com.openzeekr.app.config.SecretsConfig): String =
+    private fun authToken(cfg: SecretsConfig): String =
         cfg.azureToken.ifBlank { cfg.accessToken }
 
-    private suspend fun post(path: String, bodyJson: String) = withContext(Dispatchers.IO) {
-        val cfg = store.current()
+    private suspend fun post(cfg: SecretsConfig, path: String, bodyJson: String) = withContext(Dispatchers.IO) {
         val url = "${cfg.messageCoreUrl}$path"
         val bodyBytes = bodyJson.toByteArray(Charsets.UTF_8)
 
@@ -167,8 +205,10 @@ class PushRegistrar(
             .build()
 
         http.newCall(req).execute().use { resp ->
-            val respBody = catchingFailure { resp.body?.string() }.getOrNull().orEmpty()
-            Logx.d(TAG, "$path -> ${resp.code} ${com.openzeekr.app.net.HttpLog.scrub(respBody).take(200)}")
+            // Registration responses can contain unique endpoint identifiers. Never log the body.
+            Logx.d(TAG, "Message centre HTTP ${resp.code}")
+            if (path == SYNC_PATH) registrationAccepted(resp.code, resp.body?.string().orEmpty())
+            else resp.isSuccessful
         }
     }
 
@@ -179,7 +219,7 @@ class PushRegistrar(
             .addOnFailureListener { e -> cont.resumeWithException(e) }
     }
 
-    companion object {
+    private companion object {
         private const val TAG = "push"
 
         // Message-centre service host is region-derived (SecretsConfig.messageCoreUrl). The
@@ -196,11 +236,6 @@ class PushRegistrar(
 
         private val JSON = "application/json; charset=UTF-8".toMediaType()
 
-        /** True once the account openId + overseas AK/SK + an azure/bearer Authorization are present.
-         *  (The inbox HS256 mint was abandoned — the gateway authenticates with the server azure token.) */
-        fun canRegister(openId: String, ak: String, sk: String, auth: String): Boolean =
-            openId.isNotBlank() && ak.isNotBlank() && sk.isNotBlank() && auth.isNotBlank()
-
         /** Extract one string claim from a JWT payload segment (base64url), dependency-free. */
         private fun jwtClaim(jwt: String, claim: String): String {
             val payload = jwt.split('.').getOrNull(1) ?: return ""
@@ -210,9 +245,5 @@ class PushRegistrar(
             return Regex("\"" + Regex.escape(claim) + "\"\\s*:\\s*\"([^\"]*)\"")
                 .find(json)?.groupValues?.get(1).orEmpty()
         }
-
-        /** Build one bound to the process ConfigStore (used by the FCM service, which has no DI). */
-        fun fromContext(context: Context, scope: CoroutineScope): PushRegistrar =
-            PushRegistrar(ConfigStore.get(context.applicationContext), scope)
     }
 }

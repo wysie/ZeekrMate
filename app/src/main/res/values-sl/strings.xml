@@ -584,64 +584,9 @@
     <string name="parking_phase_connecting">Povezovanje</string>
     <string name="parking_phase_idle">Nedejavno</string>
 
-    <!-- ===== ControlsScreen (ctrl_) ===== -->
-    <string name="ctrl_fire_progress">%1$s…</string>
-    <string name="ctrl_fire_ok">%1$s ✓</string>
-    <string name="ctrl_fire_err">%1$s ✗  %2$s</string>
-    <string name="ctrl_lock">Zakleni</string>
-    <string name="ctrl_unlock">Odkleni</string>
-    <string name="ctrl_quick_actions">Hitra dejanja</string>
-    <string name="ctrl_climate">Klima</string>
-    <string name="ctrl_climate_on">Klima vklop</string>
-    <string name="ctrl_locate">Najdi</string>
-    <string name="ctrl_flash_horn">Posveti + Hupaj</string>
-    <string name="ctrl_vehicle_status">Stanje vozila</string>
-    <string name="ctrl_busy">…</string>
+    <!-- Shared refresh labels -->
     <string name="ctrl_refresh">Osveži</string>
-    <string name="ctrl_error_fmt">⚠ %1$s</string>
-    <string name="ctrl_status_hint">Tapnite Osveži za pridobitev najnovejšega stanja iz oblaka.</string>
-    <string name="ctrl_central_lock">Centralno zaklepanje</string>
-    <string name="ctrl_locked">Zaklenjeno</string>
-    <string name="ctrl_unlocked">Odklenjeno</string>
-    <string name="ctrl_soc">SOC</string>
-    <string name="ctrl_percent_fmt">%1$s%%</string>
-    <string name="ctrl_ev_range">Doseg EV</string>
-    <string name="ctrl_km_fmt">%1$s km</string>
-    <string name="ctrl_charging">Polnjenje</string>
-    <string name="ctrl_charging_yes_kw">da · %1$.1f kW</string>
-    <string name="ctrl_yes">da</string>
-    <string name="ctrl_no">ne</string>
-    <string name="ctrl_time_to_full">Čas do polnega</string>
-    <string name="ctrl_odometer">Števec kilometrov</string>
-    <string name="ctrl_interior_temp">Temp. v notranjosti</string>
-    <string name="ctrl_celsius_fmt">%1$s °C</string>
-    <string name="ctrl_exterior_temp">Temp. zunaj</string>
-    <string name="ctrl_door_driver">voznik</string>
-    <string name="ctrl_door_passenger">sopotnik</string>
-    <string name="ctrl_door_driver_rear">voznik-zadaj</string>
-    <string name="ctrl_door_passenger_rear">sopotnik-zadaj</string>
-    <string name="ctrl_door_trunk">prtljažnik</string>
-    <string name="ctrl_doors_trunk">Vrata/prtljažnik</string>
-    <string name="ctrl_all_closed">Vse zaprto</string>
-    <string name="ctrl_open_fmt">Odprto: %1$s</string>
     <string name="ctrl_updated_fmt">posodobljeno %1$s</string>
-    <string name="ctrl_proximity_unlock">Odklepanje ob bližini</string>
-    <string name="ctrl_rssi_approach">RSSI približevanje / odhod</string>
-    <string name="ctrl_calibrate_hint">Za vklop umerite pri avtu (zavihek Ključ)</string>
-    <string name="ctrl_zone_near">BLIZU → odkleni</string>
-    <string name="ctrl_zone_far">DALEČ → zakleni</string>
-    <string name="ctrl_zone_unknown">-</string>
-    <string name="ctrl_phase_passive">iskanje (nizka moč)</string>
-    <string name="ctrl_phase_connecting">povezovanje…</string>
-    <string name="ctrl_phase_monitoring">spremljanje (povezano)</string>
-    <string name="ctrl_rssi_line_fmt">%1$s dBm   ·   %2$s</string>
-    <string name="ctrl_rssi_none">--</string>
-    <string name="ctrl_last_fmt">zadnje: %1$s</string>
-    <string name="ctrl_threshold_fmt">Odklep pri ≥ %1$d dBm   ·   samodejni zaklep pri ≤ %2$d dBm</string>
-    <string name="ctrl_ble_mac_label">BLE MAC vozila (prazno = najmočnejši)</string>
-    <string name="ctrl_bg_unrestricted">Ozadje: neomejeno ✓</string>
-    <string name="ctrl_bg_restricted">Ozadje: omejeno - lahko se prekine</string>
-    <string name="ctrl_allow">Dovoli</string>
 
     <!-- ===== JourneyScreen (journey_) ===== -->
     <string name="journey_cd_back">Nazaj</string>

@@ -584,64 +584,9 @@
     <string name="parking_phase_connecting">Σύνδεση</string>
     <string name="parking_phase_idle">Αδρανές</string>
 
-    <!-- ===== ControlsScreen (ctrl_) ===== -->
-    <string name="ctrl_fire_progress">%1$s…</string>
-    <string name="ctrl_fire_ok">%1$s ✓</string>
-    <string name="ctrl_fire_err">%1$s ✗  %2$s</string>
-    <string name="ctrl_lock">Κλείδωμα</string>
-    <string name="ctrl_unlock">Ξεκλείδωμα</string>
-    <string name="ctrl_quick_actions">Γρήγορες ενέργειες</string>
-    <string name="ctrl_climate">Κλιματισμός</string>
-    <string name="ctrl_climate_on">Κλιματισμός ενεργός</string>
-    <string name="ctrl_locate">Εντοπισμός</string>
-    <string name="ctrl_flash_horn">Φλας + Κόρνα</string>
-    <string name="ctrl_vehicle_status">Κατάσταση οχήματος</string>
-    <string name="ctrl_busy">…</string>
+    <!-- Shared refresh labels -->
     <string name="ctrl_refresh">Ανανέωση</string>
-    <string name="ctrl_error_fmt">⚠ %1$s</string>
-    <string name="ctrl_status_hint">Πατήστε Ανανέωση για ανάκτηση της πιο πρόσφατης κατάστασης από το cloud.</string>
-    <string name="ctrl_central_lock">Κεντρικό κλείδωμα</string>
-    <string name="ctrl_locked">Κλειδωμένο</string>
-    <string name="ctrl_unlocked">Ξεκλείδωτο</string>
-    <string name="ctrl_soc">SOC</string>
-    <string name="ctrl_percent_fmt">%1$s%%</string>
-    <string name="ctrl_ev_range">Αυτονομία EV</string>
-    <string name="ctrl_km_fmt">%1$s km</string>
-    <string name="ctrl_charging">Φόρτιση</string>
-    <string name="ctrl_charging_yes_kw">ναι · %1$.1f kW</string>
-    <string name="ctrl_yes">ναι</string>
-    <string name="ctrl_no">όχι</string>
-    <string name="ctrl_time_to_full">Χρόνος έως πλήρες</string>
-    <string name="ctrl_odometer">Οδόμετρο</string>
-    <string name="ctrl_interior_temp">Εσωτ. θερμ.</string>
-    <string name="ctrl_celsius_fmt">%1$s °C</string>
-    <string name="ctrl_exterior_temp">Εξωτ. θερμ.</string>
-    <string name="ctrl_door_driver">οδηγός</string>
-    <string name="ctrl_door_passenger">συνοδηγός</string>
-    <string name="ctrl_door_driver_rear">οδηγός-πίσω</string>
-    <string name="ctrl_door_passenger_rear">συνοδηγός-πίσω</string>
-    <string name="ctrl_door_trunk">πορτμπαγκάζ</string>
-    <string name="ctrl_doors_trunk">Πόρτες/πορτμπαγκάζ</string>
-    <string name="ctrl_all_closed">Όλα κλειστά</string>
-    <string name="ctrl_open_fmt">Ανοιχτό: %1$s</string>
     <string name="ctrl_updated_fmt">ενημερώθηκε %1$s</string>
-    <string name="ctrl_proximity_unlock">Ξεκλείδωμα εγγύτητας</string>
-    <string name="ctrl_rssi_approach">RSSI προσέγγιση / απομάκρυνση</string>
-    <string name="ctrl_calibrate_hint">Βαθμονομήστε κοντά στο όχημά σας (καρτέλα Κλειδί) για ενεργοποίηση</string>
-    <string name="ctrl_zone_near">ΚΟΝΤΑ → ξεκλείδωμα</string>
-    <string name="ctrl_zone_far">ΜΑΚΡΙΑ → κλείδωμα</string>
-    <string name="ctrl_zone_unknown">-</string>
-    <string name="ctrl_phase_passive">σάρωση (χαμηλή κατανάλωση)</string>
-    <string name="ctrl_phase_connecting">σύνδεση…</string>
-    <string name="ctrl_phase_monitoring">παρακολούθηση (συνδεδεμένο)</string>
-    <string name="ctrl_rssi_line_fmt">%1$s dBm   ·   %2$s</string>
-    <string name="ctrl_rssi_none">--</string>
-    <string name="ctrl_last_fmt">τελευταίο: %1$s</string>
-    <string name="ctrl_threshold_fmt">Ξεκλείδωμα στα ≥ %1$d dBm   ·   αυτόματο κλείδωμα στα ≤ %2$d dBm</string>
-    <string name="ctrl_ble_mac_label">BLE MAC οχήματος (κενό = ισχυρότερο)</string>
-    <string name="ctrl_bg_unrestricted">Παρασκήνιο: απεριόριστο ✓</string>
-    <string name="ctrl_bg_restricted">Παρασκήνιο: περιορισμένο - ίσως τερματιστεί</string>
-    <string name="ctrl_allow">Να επιτρέπεται</string>
 
     <!-- ===== JourneyScreen (journey_) ===== -->
     <string name="journey_cd_back">Πίσω</string>

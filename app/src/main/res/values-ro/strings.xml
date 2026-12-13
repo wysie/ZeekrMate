@@ -584,64 +584,9 @@
     <string name="parking_phase_connecting">Se conectează</string>
     <string name="parking_phase_idle">Inactiv</string>
 
-    <!-- ===== ControlsScreen (ctrl_) ===== -->
-    <string name="ctrl_fire_progress">%1$s…</string>
-    <string name="ctrl_fire_ok">%1$s ✓</string>
-    <string name="ctrl_fire_err">%1$s ✗  %2$s</string>
-    <string name="ctrl_lock">Blochează</string>
-    <string name="ctrl_unlock">Deblochează</string>
-    <string name="ctrl_quick_actions">Acțiuni rapide</string>
-    <string name="ctrl_climate">Climatizare</string>
-    <string name="ctrl_climate_on">Climatizare pornită</string>
-    <string name="ctrl_locate">Localizează</string>
-    <string name="ctrl_flash_horn">Semnalizare + Claxon</string>
-    <string name="ctrl_vehicle_status">Starea vehiculului</string>
-    <string name="ctrl_busy">…</string>
+    <!-- Shared refresh labels -->
     <string name="ctrl_refresh">Reîmprospătează</string>
-    <string name="ctrl_error_fmt">⚠ %1$s</string>
-    <string name="ctrl_status_hint">Atinge Reîmprospătează pentru a prelua cea mai recentă stare din cloud.</string>
-    <string name="ctrl_central_lock">Închidere centralizată</string>
-    <string name="ctrl_locked">Blocat</string>
-    <string name="ctrl_unlocked">Deblocat</string>
-    <string name="ctrl_soc">SOC</string>
-    <string name="ctrl_percent_fmt">%1$s%%</string>
-    <string name="ctrl_ev_range">Autonomie EV</string>
-    <string name="ctrl_km_fmt">%1$s km</string>
-    <string name="ctrl_charging">Se încarcă</string>
-    <string name="ctrl_charging_yes_kw">da · %1$.1f kW</string>
-    <string name="ctrl_yes">da</string>
-    <string name="ctrl_no">nu</string>
-    <string name="ctrl_time_to_full">Timp până la plin</string>
-    <string name="ctrl_odometer">Odometru</string>
-    <string name="ctrl_interior_temp">Temp. interior</string>
-    <string name="ctrl_celsius_fmt">%1$s °C</string>
-    <string name="ctrl_exterior_temp">Temp. exterior</string>
-    <string name="ctrl_door_driver">șofer</string>
-    <string name="ctrl_door_passenger">pasager</string>
-    <string name="ctrl_door_driver_rear">șofer-spate</string>
-    <string name="ctrl_door_passenger_rear">pasager-spate</string>
-    <string name="ctrl_door_trunk">portbagaj</string>
-    <string name="ctrl_doors_trunk">Uși/portbagaj</string>
-    <string name="ctrl_all_closed">Toate închise</string>
-    <string name="ctrl_open_fmt">Deschis: %1$s</string>
     <string name="ctrl_updated_fmt">actualizat %1$s</string>
-    <string name="ctrl_proximity_unlock">Deblocare la proximitate</string>
-    <string name="ctrl_rssi_approach">Apropiere / îndepărtare RSSI</string>
-    <string name="ctrl_calibrate_hint">Calibrează la mașina ta (fila Cheie) pentru a activa</string>
-    <string name="ctrl_zone_near">APROAPE → deblochează</string>
-    <string name="ctrl_zone_far">DEPARTE → blochează</string>
-    <string name="ctrl_zone_unknown">-</string>
-    <string name="ctrl_phase_passive">scanează (consum redus)</string>
-    <string name="ctrl_phase_connecting">se conectează…</string>
-    <string name="ctrl_phase_monitoring">monitorizează (conectat)</string>
-    <string name="ctrl_rssi_line_fmt">%1$s dBm   ·   %2$s</string>
-    <string name="ctrl_rssi_none">--</string>
-    <string name="ctrl_last_fmt">ultimul: %1$s</string>
-    <string name="ctrl_threshold_fmt">Deblochează la ≥ %1$d dBm   ·   blochează automat la ≤ %2$d dBm</string>
-    <string name="ctrl_ble_mac_label">MAC BLE vehicul (gol = cel mai puternic)</string>
-    <string name="ctrl_bg_unrestricted">Fundal: nerestricționat ✓</string>
-    <string name="ctrl_bg_restricted">Fundal: restricționat - poate fi oprit</string>
-    <string name="ctrl_allow">Permite</string>
 
     <!-- ===== JourneyScreen (journey_) ===== -->
     <string name="journey_cd_back">Înapoi</string>

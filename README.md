@@ -153,7 +153,7 @@ They're stored in `EncryptedSharedPreferences` on-device only.
 `getNativeSecret()` values from **your own** app's `libenv.so` (Frida-hook those, EU/PROD).
 Leave them blank and everything else works; only the bell/inbox stays off.
 
-Car notifications have separate categories in **Android Settings → Apps → OpenZeekr →
+Car notifications have separate categories in **Android Settings → Apps → ZeekrMate →
 Notifications**: **Charging & battery**, **Security & parking**, **Vehicle controls**,
 **Software updates**, **Service reminders**, **News & offers**, and **Car alerts (uncategorised)**.
 The persistent **Digital key** notification remains separate. Each category can be muted or
@@ -167,8 +167,16 @@ directly by Firebase also use this category unless Zeekr's server supplies a mat
 the app does not receive those messages before display and cannot sort them itself. This can
 include security alarms, so muting this category can silence background alarms too.
 
-While the digital key service is running, ZeekrMate checks the inbox summary every
-five minutes as a backup for missed pushes. It skips unchanged categories when
+**How to check alert delivery.** Open **Settings → Logs and diagnostics → Car alerts**
+(or **Settings → App** in the Classic layout). ZeekrMate shows whether this build
+supports push and whether the message service accepted registration. The last
+push and inbox times refer to alerts ZeekrMate posted to Android for this account.
+Silent updates, old inbox history and notifications displayed directly by Firebase
+do not count. If both paths carry the same message ID, only the first post counts.
+
+Without Firebase configuration, alerts rely on the inbox. While the digital key
+service is running and the inbox is configured, ZeekrMate checks the summary every
+five minutes, even when push is registered. It skips unchanged categories when
 the summary identifies the latest message or confirms zero unread messages.
 It rechecks each category at least every 30 minutes while online. Opening the
 inbox still loads the full page.
@@ -196,6 +204,11 @@ when a connection or scan needs another attempt. On phones without a working
 pair of motion and stationary sensors, ZeekrMate can use significant motion to
 wake up and step detection to track the walk. Five seconds without another
 movement signal ends the walking state. This timer is separate from door locking.
+
+When the car is parked in an exclusion zone or the watch has borrowed the key
+connection, the phone keeps only low-power Bluetooth discovery. Walking during
+that pause won’t start a high-power scan. When Bluetooth is off or there’s no key,
+the phone stops discovery. A pending walk-away lock can still finish its checks.
 
 ## Android Auto head-unit certificates
 

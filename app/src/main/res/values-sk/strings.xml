@@ -584,64 +584,9 @@
     <string name="parking_phase_connecting">Pripájanie</string>
     <string name="parking_phase_idle">Nečinné</string>
 
-    <!-- ===== ControlsScreen (ctrl_) ===== -->
-    <string name="ctrl_fire_progress">%1$s…</string>
-    <string name="ctrl_fire_ok">%1$s ✓</string>
-    <string name="ctrl_fire_err">%1$s ✗  %2$s</string>
-    <string name="ctrl_lock">Zamknúť</string>
-    <string name="ctrl_unlock">Odomknúť</string>
-    <string name="ctrl_quick_actions">Rýchle akcie</string>
-    <string name="ctrl_climate">Klimatizácia</string>
-    <string name="ctrl_climate_on">Klimatizácia zap.</string>
-    <string name="ctrl_locate">Nájsť</string>
-    <string name="ctrl_flash_horn">Bliknúť + Trúbiť</string>
-    <string name="ctrl_vehicle_status">Stav vozidla</string>
-    <string name="ctrl_busy">…</string>
+    <!-- Shared refresh labels -->
     <string name="ctrl_refresh">Obnoviť</string>
-    <string name="ctrl_error_fmt">⚠ %1$s</string>
-    <string name="ctrl_status_hint">Klepnutím na Obnoviť načítate najnovší stav z cloudu.</string>
-    <string name="ctrl_central_lock">Centrálne zamykanie</string>
-    <string name="ctrl_locked">Zamknuté</string>
-    <string name="ctrl_unlocked">Odomknuté</string>
-    <string name="ctrl_soc">SOC</string>
-    <string name="ctrl_percent_fmt">%1$s%%</string>
-    <string name="ctrl_ev_range">Dojazd EV</string>
-    <string name="ctrl_km_fmt">%1$s km</string>
-    <string name="ctrl_charging">Nabíjanie</string>
-    <string name="ctrl_charging_yes_kw">áno · %1$.1f kW</string>
-    <string name="ctrl_yes">áno</string>
-    <string name="ctrl_no">nie</string>
-    <string name="ctrl_time_to_full">Čas do plna</string>
-    <string name="ctrl_odometer">Tachometer</string>
-    <string name="ctrl_interior_temp">Teplota vnútri</string>
-    <string name="ctrl_celsius_fmt">%1$s °C</string>
-    <string name="ctrl_exterior_temp">Teplota vonku</string>
-    <string name="ctrl_door_driver">vodič</string>
-    <string name="ctrl_door_passenger">spolujazdec</string>
-    <string name="ctrl_door_driver_rear">vodič-vzadu</string>
-    <string name="ctrl_door_passenger_rear">spolujazdec-vzadu</string>
-    <string name="ctrl_door_trunk">kufor</string>
-    <string name="ctrl_doors_trunk">Dvere/kufor</string>
-    <string name="ctrl_all_closed">Všetko zatvorené</string>
-    <string name="ctrl_open_fmt">Otvorené: %1$s</string>
     <string name="ctrl_updated_fmt">aktualizované %1$s</string>
-    <string name="ctrl_proximity_unlock">Odomknutie priblížením</string>
-    <string name="ctrl_rssi_approach">RSSI príchod / odchod</string>
-    <string name="ctrl_calibrate_hint">Pre zapnutie kalibrujte pri aute (karta Kľúč)</string>
-    <string name="ctrl_zone_near">BLÍZKO → odomknúť</string>
-    <string name="ctrl_zone_far">ĎALEKO → zamknúť</string>
-    <string name="ctrl_zone_unknown">-</string>
-    <string name="ctrl_phase_passive">skenovanie (nízka spotreba)</string>
-    <string name="ctrl_phase_connecting">pripájanie…</string>
-    <string name="ctrl_phase_monitoring">monitorovanie (pripojené)</string>
-    <string name="ctrl_rssi_line_fmt">%1$s dBm   ·   %2$s</string>
-    <string name="ctrl_rssi_none">--</string>
-    <string name="ctrl_last_fmt">naposledy: %1$s</string>
-    <string name="ctrl_threshold_fmt">Odomknutie pri ≥ %1$d dBm   ·   auto-zamknutie pri ≤ %2$d dBm</string>
-    <string name="ctrl_ble_mac_label">BLE MAC vozidla (prázdne = najsilnejší)</string>
-    <string name="ctrl_bg_unrestricted">Pozadie: neobmedzené ✓</string>
-    <string name="ctrl_bg_restricted">Pozadie: obmedzené - môže byť ukončené</string>
-    <string name="ctrl_allow">Povoliť</string>
 
     <!-- ===== JourneyScreen (journey_) ===== -->
     <string name="journey_cd_back">Späť</string>
