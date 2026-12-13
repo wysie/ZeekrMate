@@ -69,4 +69,13 @@
     <string name="wear_err_no_response">nėra atsakymo</string>
     <string name="wear_err_failed">nepavyko</string>
     <string name="wear_update_phone_charging">Atnaujinkite „ZeekrMate“ telefone, kad galėtumėte patikrinti įkrovimo lizdą ir laidą.</string>
+
+    <string name="wear_lock_unknown">Užrakto būsena nežinoma</string>
+    <string name="wear_explicit_lock">Užrakinti automobilį</string>
+    <string name="wear_explicit_unlock">Atrakinti automobilį</string>
+    <string name="wear_port_unknown">Įkrovimo jungties būsena nežinoma</string>
+    <string name="wear_update_phone_climate">Atnaujinkite ZeekrMate telefone, kad matytumėte kondicionavimo sistemos būseną.</string>
+    <string name="wear_key_vehicle_mismatch">Laikrodžio raktas netinka pasirinktam automobiliui.</string>
+    <string name="wear_vehicle_vin">Transporto priemonė · VIN pabaiga %1$s</string>
+    <string name="watch_key_recovery">Laikrodis nebegali pasiekti išsaugoto rakto. Telefone atverkite „ZeekrMate“ ir sinchronizuokite raktą iš naujo.</string>
 </resources>

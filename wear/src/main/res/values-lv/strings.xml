@@ -69,4 +69,13 @@
     <string name="wear_err_no_response">nav atbildes</string>
     <string name="wear_err_failed">neizdevās</string>
     <string name="wear_update_phone_charging">Atjauniniet ZeekrMate tālrunī, lai pārbaudītu uzlādes pieslēgvietu un kabeli.</string>
+
+    <string name="wear_lock_unknown">Slēdzenes stāvoklis nav zināms</string>
+    <string name="wear_explicit_lock">Aizslēgt auto</string>
+    <string name="wear_explicit_unlock">Atslēgt auto</string>
+    <string name="wear_port_unknown">Lādēšanas porta statuss nezināms</string>
+    <string name="wear_update_phone_climate">Atjauniniet ZeekrMate tālrunī, lai redzētu klimata kontroles statusu.</string>
+    <string name="wear_key_vehicle_mismatch">Pulksteņa atslēga neatbilst izvēlētajam auto.</string>
+    <string name="wear_vehicle_vin">Transportlīdzeklis · VIN beigas %1$s</string>
+    <string name="watch_key_recovery">Pulkstenim ir zudusi piekļuve saglabātajai atslēgai. Atveriet ZeekrMate tālrunī, lai to sinhronizētu vēlreiz.</string>
 </resources>

@@ -69,4 +69,13 @@
     <string name="wear_err_no_response">لا رد</string>
     <string name="wear_err_failed">فشل</string>
     <string name="wear_update_phone_charging">حدّث ZeekrMate على هاتفك للتحقّق من منفذ الشحن والكابل.</string>
+
+    <string name="wear_lock_unknown">حالة القفل غير معروفة</string>
+    <string name="wear_explicit_lock">قفل السيارة</string>
+    <string name="wear_explicit_unlock">فتح قفل السيارة</string>
+    <string name="wear_port_unknown">حالة منفذ الشحن غير معروفة</string>
+    <string name="wear_update_phone_climate">حدث تطبيق ZeekrMate على هاتفك لعرض حالة التكييف.</string>
+    <string name="wear_key_vehicle_mismatch">مفتاح الساعة لا يتطابق مع السيارة المختارة.</string>
+    <string name="wear_vehicle_vin">المركبة · ينتهي رقم الهيكل VIN بـ %1$s</string>
+    <string name="watch_key_recovery">فقدت الساعة إمكانية الوصول إلى مفتاحها المحفوظ. افتح ZeekrMate على هاتفك لمزامنتها مرة أخرى.</string>
 </resources>

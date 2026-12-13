@@ -3,6 +3,13 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.27
+
+- Auto-unlock now checks for a recent report that the car is locked, stationary and powered off. If one refresh can’t confirm that, ZeekrMate skips this approach. You can still unlock manually.
+- Phones without a stationary sensor can return to idle after a walk. Bluetooth reconnects now wait for changes when the connection or scanner is healthy.
+- Background inbox checks skip categories with confirmed, unchanged summaries. ZeekrMate still checks for messages every five minutes and rechecks all categories every 30 minutes while online.
+- This update also improves charging controls, fridge status in the widget, journey exports, Android Auto permission handling and translations on phone and watch.
+
 ## ZeekrMate 0.4.26
 
 - When the phone moves clearly outside Home while the unlocked car is still nearby over Bluetooth, ZeekrMate checks once whether the car has left. Automatic locking and unlocking stay paused until the car confirms departure. This replaces repeated checks after unlocking.

@@ -10,6 +10,14 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class VehicleReadingsTest {
+    @Test fun watchHidesOutdatedOrWrongCarChargeLimits() {
+        val limit = ChargeLimitReading("009", 800, checkedAt = 10_000L)
+        assertEquals(800, limit.freshTenths("009", 69_999L))
+        assertNull(limit.freshTenths("009", 70_000L))
+        assertNull(limit.freshTenths("009", 9_999L))
+        assertNull(limit.freshTenths("7X", 20_000L))
+    }
+
     @Test fun chargeLimitReadsConfiguredSocInTenthsOnly() {
         fun reported(json: String) = parseChargeLimitTenths(Json.parseToJsonElement(json).jsonObject)
 

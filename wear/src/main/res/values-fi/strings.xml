@@ -69,4 +69,13 @@
     <string name="wear_err_no_response">ei vastausta</string>
     <string name="wear_err_failed">epäonnistui</string>
     <string name="wear_update_phone_charging">Tarkista latausportin ja kaapelin tila päivittämällä puhelimen ZeekrMate.</string>
+
+    <string name="wear_lock_unknown">Lukitustila tuntematon</string>
+    <string name="wear_explicit_lock">Lukitse auto</string>
+    <string name="wear_explicit_unlock">Avaa auton lukitus</string>
+    <string name="wear_port_unknown">Latausportin tila tuntematon</string>
+    <string name="wear_update_phone_climate">Päivitä ZeekrMate puhelimessasi nähdäksesi ilmastoinnin tilan.</string>
+    <string name="wear_key_vehicle_mismatch">Kellon avain ei vastaa valittua autoa.</string>
+    <string name="wear_vehicle_vin">Ajoneuvo · VIN päättyy %1$s</string>
+    <string name="watch_key_recovery">Kello menetti pääsyn tallennettuun avaimeen. Avaa ZeekrMate puhelimessasi synkronoidaksesi sen uudelleen.</string>
 </resources>

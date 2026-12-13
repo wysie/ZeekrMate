@@ -167,22 +167,35 @@ directly by Firebase also use this category unless Zeekr's server supplies a mat
 the app does not receive those messages before display and cannot sort them itself. This can
 include security alarms, so muting this category can silence background alarms too.
 
+While the digital key service is running, ZeekrMate checks the inbox summary every
+five minutes as a backup for missed pushes. It skips unchanged categories when
+the summary identifies the latest message or confirms zero unread messages.
+It rechecks each category at least every 30 minutes while online. Opening the
+inbox still loads the full page.
+
 ## Proximity unlock / walk-away lock
 
-Phone-side policy (we decide from RSSI, then issue an explicit DK command — not the
-car-side `DKB` switch). Configure on the **Controls** screen:
+**Auto-unlock on approach** uses the phone’s Bluetooth signal and the selected car’s
+status. The car must report that it is locked, stationary and powered off within the
+last 15 seconds. If the report is missing, incomplete or older, the phone checks
+once, sharing any ongoing parking check. A refresh that returns old data still
+counts as unconfirmed.
 
-- **Unlock at ≥ −65 dBm** (default) — closer = higher/less-negative RSSI.
-- **Lock at ≤ −85 dBm** (default) — farther = lower RSSI. The gap is hysteresis so
-  it doesn't flap at the boundary.
-- Signal-loss watchdog: NEAR and no advertisement for 8 s → walked-away → lock.
-- Optionally pin the vehicle's BLE MAC; blank ranges the strongest advertiser.
+If the car is in use, already unlocked or still unconfirmed, ZeekrMate skips that
+approach. It waits for you to leave and return before trying again. A brief signal
+dip or reconnect won’t trigger another unlock. If the car is asleep or the phone is
+offline, you can still unlock manually with the Bluetooth key.
 
-RSSI is exponentially smoothed (α=0.4). Zone transitions fire once: FAR→NEAR
-unlocks, NEAR→FAR locks — issuing **real DK lock/unlock** over the working BLE
-session. Screen-off approach is handled by a **hardware-offloaded presence scan**
-(zero-CPU wake, filtered on the car's advertised service UUID + manufacturer data),
-so the phone can wake and connect as you walk up without draining the battery.
+**Walk-away lock** has its own signal threshold and link-loss check. Both automatic
+actions pause when the car is parked in an exclusion zone. These settings control
+the phone’s digital key. The car’s own passive entry settings are separate.
+
+When Bluetooth is already connected or waiting for the car to come into range,
+the reconnect service waits for changes. It uses an eight-second retry delay
+when a connection or scan needs another attempt. On phones without a working
+pair of motion and stationary sensors, ZeekrMate can use significant motion to
+wake up and step detection to track the walk. Five seconds without another
+movement signal ends the walking state. This timer is separate from door locking.
 
 ## Android Auto head-unit certificates
 

@@ -32,6 +32,7 @@ import com.openzeekr.app.net.model.nextDepartureSlot
 import com.openzeekr.app.net.model.reportedGrilleFinish
 import com.openzeekr.app.net.model.InboxCursor
 import com.openzeekr.app.net.model.InboxPage
+import com.openzeekr.app.net.model.InboxPoll
 import com.openzeekr.app.net.model.readInboxPage
 import java.security.KeyFactory
 import java.security.spec.X509EncodedKeySpec
@@ -823,8 +824,18 @@ class InboxRepository(private val store: ConfigStore, private val client: ApiCli
     /** Inbox base URL, region-derived (…/overseas-app/member/inbox). See the companion note on auth. */
     private val INBOX: String get() = store.current().inboxUrl
 
-    suspend fun messagePage(cursor: InboxCursor? = null, polling: Boolean = false): CallResult<InboxPage> = withContext(Dispatchers.IO) {
+    suspend fun messagePage(cursor: InboxCursor? = null): CallResult<InboxPage> = readPage(cursor, null)
+
+    internal suspend fun pollMessages(poll: InboxPoll): CallResult<InboxPage> = readPage(null, poll)
+
+    private suspend fun readPage(cursor: InboxCursor?, poll: InboxPoll?): CallResult<InboxPage> = withContext(Dispatchers.IO) {
         guarded {
+            val pageSize = 30
+            suspend fun fetch(category: String): List<InboxMessage> {
+                val response = client.api.inbox(INBOX, pageNumber = cursor?.page ?: 1, pageSize = pageSize,
+                    customTypeId = category, vin = "").checked()
+                return if (poll == null) Inbox.parse(response.data) else Inbox.pollRows(response.data)
+            }
             val first = cursor ?: run {
                 require(store.current().overseasReady) { NOT_CONFIGURED }
                 try {
@@ -834,26 +845,13 @@ class InboxRepository(private val store: ConfigStore, private val client: ApiCli
                 } catch (_: Exception) {
                     // The inbox request can still succeed with the existing session.
                 }
-                val home = client.api.inboxHome("$INBOX/home").checked().data
+                val home = requireNotNull(client.api.inboxHome("$INBOX/home").checked().data) { "Missing inbox summary" }
+                if (poll != null) return@guarded poll.read(home, android.os.SystemClock.elapsedRealtime(), pageSize, ::fetch)
                 val categories = Inbox.homeCategories(home)
                 if (categories.isEmpty()) return@guarded InboxPage(Inbox.parseHome(home), null)
                 InboxCursor(1, categories)
             }
-            val failed = mutableSetOf<String>()
-            val page = readInboxPage(first, 30) { category ->
-                try {
-                    val response = client.api.inbox(INBOX, pageNumber = first.page, pageSize = 30, customTypeId = category, vin = "").checked()
-                    Inbox.parse(response.data)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (failure: Exception) {
-                    // The screen retries the whole page. Background alerts from other categories can still arrive.
-                    if (!polling) throw failure
-                    failed += category
-                    emptyList()
-                }
-            }
-            if (failed.isEmpty()) page else page.copy(feeds = page.feeds - failed)
+            readInboxPage(first, pageSize, ::fetch)
         }
     }
 
@@ -1041,7 +1039,7 @@ class JourneyRepository(private val store: ConfigStore, private val client: ApiC
                     val response = r.getOrThrow()
                     response.requireVehicleAcceptance("Journey history is unavailable.")
                     val raw = requireNotNull(response.data) { "Journey history is unavailable." }
-                    val pageData = com.openzeekr.app.net.model.Journey.parseTripsPage(raw)
+                    val pageData = com.openzeekr.app.net.model.Journey.parseTripsPage(raw, requestedPage = page)
                     // Issue #39 diagnostic (PII-safe: counts + top-level keys only, never trip coords/
                     // odometer). Lets a report distinguish "server returned no trips" (car-side: trip
                     // logging / location off, or nothing in the window) from a response shape we failed to
@@ -1212,7 +1210,7 @@ class ScheduleRepository(private val store: ConfigStore, private val client: Api
         val response = client.api.getChargingPlan(vehicle)
         requireSelectedVehicle(vehicle.vin)
         response.requireVehicleAcceptance("Charge schedule read failed")
-        return requireNotNull(response.data) { "The car hasn’t reported its charging schedule." }
+        return requireNotNull(response.data) { "The car hasn’t reported its charging schedule." }.validated()
     }
 
     /** Submit a window once, then wait briefly for the exact setting to appear in the read-back. */

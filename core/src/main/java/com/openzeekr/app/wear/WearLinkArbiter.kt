@@ -19,19 +19,28 @@ object WearLinkArbiter {
 
     @Volatile private var suspendedAtMs = 0L
 
+    @Synchronized
     fun suspendForWatch() {
-        suspendedAtMs = System.currentTimeMillis()
+        suspendedAtMs = android.os.SystemClock.elapsedRealtime()
         linkSuspended.value = true
     }
 
+    @Synchronized
     fun resume() {
         suspendedAtMs = 0L
         linkSuspended.value = false
     }
 
     /** Fail-safe: has the watch held the link past the auto-resume deadline without resuming? */
-    fun expired(nowMs: Long = System.currentTimeMillis()): Boolean =
-        linkSuspended.value && suspendedAtMs != 0L && nowMs - suspendedAtMs >= AUTO_RESUME_MS
+    internal fun remainingMs(nowMs: Long = android.os.SystemClock.elapsedRealtime()): Long =
+        if (linkSuspended.value) (AUTO_RESUME_MS - (nowMs - suspendedAtMs)).coerceIn(0L, AUTO_RESUME_MS) else 0L
+
+    @Synchronized
+    internal fun resumeIfExpired(): Boolean {
+        if (!linkSuspended.value || remainingMs() > 0) return false
+        resume()
+        return true
+    }
 
     /** If the watch never sends "resume" (app killed mid-handover), reclaim the link after this. */
     const val AUTO_RESUME_MS = 45_000L

@@ -125,7 +125,7 @@ internal class StudioHomeState(
     val statusLine: String,
     val detailedStatus: String,
     val charging: Boolean,
-    val plugged: Boolean,
+    val plugged: Boolean?,
     val powerKw: Double?,
     val phases: Int?,
     val timeToFullMin: Int?,
@@ -178,8 +178,9 @@ internal fun StudioHome(s: StudioHomeState, a: StudioHomeActions, shortcuts: @Co
         val climateColor = if (s.acOn != true) Brand.muted else if (s.acHeating) Brand.energy else Brand.accent
         val chargeStatus = when {
             s.charging -> R.string.vehicle_charging
-            s.plugged -> R.string.vehicle_status_plugged_in
-            else -> R.string.vehicle_status_unplugged
+            s.plugged == true -> R.string.vehicle_status_plugged_in
+            s.plugged == false -> R.string.vehicle_status_unplugged
+            else -> R.string.vehicle_status_unknown
         }
         Column(Modifier.fillMaxWidth().cardSurface().padding(horizontal = 14.dp)) {
             StudioNavRow(

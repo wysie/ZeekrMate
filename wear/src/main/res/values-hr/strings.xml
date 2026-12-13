@@ -69,4 +69,13 @@
     <string name="wear_err_no_response">nema odgovora</string>
     <string name="wear_err_failed">neuspjelo</string>
     <string name="wear_update_phone_charging">Ažurirajte ZeekrMate na telefonu da biste provjerili priključak za punjenje i kabel.</string>
+
+    <string name="wear_lock_unknown">Status zaključavanja nepoznat</string>
+    <string name="wear_explicit_lock">Zaključaj automobil</string>
+    <string name="wear_explicit_unlock">Otključaj automobil</string>
+    <string name="wear_port_unknown">Status priključka za punjenje nepoznat</string>
+    <string name="wear_update_phone_climate">Ažurirajte ZeekrMate na svom telefonu kako biste vidjeli status klima uređaja.</string>
+    <string name="wear_key_vehicle_mismatch">Ključ na satu se ne podudara s odabranim automobilom.</string>
+    <string name="wear_vehicle_vin">Vozilo · VIN završava s %1$s</string>
+    <string name="watch_key_recovery">Sat je izgubio pristup spremljenom ključu. Otvorite ZeekrMate na svom telefonu za ponovnu sinkronizaciju.</string>
 </resources>

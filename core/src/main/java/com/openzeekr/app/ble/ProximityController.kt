@@ -2,6 +2,7 @@ package com.openzeekr.app.ble
 
 import com.openzeekr.app.util.catchingFailure
 import com.openzeekr.app.config.ConfigStore
+import com.openzeekr.app.remote.VehicleSnapshot
 import com.openzeekr.app.util.Logx
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -75,6 +76,8 @@ class ProximityController(
     private val parkedZone: suspend (ParkingZoneCheck) -> Boolean? = { false },
     private val parkedInside: StateFlow<Boolean> = MutableStateFlow(false),
     private val clearLockAlert: () -> Unit = {},
+    private val approachSnapshot: () -> VehicleSnapshot? = { null },
+    private val refreshForApproach: suspend (String) -> Unit = {},
     private val onApproachUnlock: (vin: String, sentAt: Long) -> Unit = { _, _ -> },
 ) {
 
@@ -108,8 +111,6 @@ class ProximityController(
     private var gattEma: Double? = null
     @Volatile private var nextIntervalMs = MONITOR_MID_MS
 
-    // In-car detection: how long the "at the car" condition has held.
-    private var inCarSinceMs = 0L
     // RSSI-steadiness (fallback "still" detector when there are no motion sensors).
     private var steadyRef: Double? = null
     private var steadySinceMs = 0L
@@ -204,7 +205,7 @@ class ProximityController(
         pendingDepartureVin = null; linkLostAtMs = 0L
         sentryArmedThisLock = false
         gattEma = null; rssiNullStreak = 0
-        inCarSinceMs = 0L; steadyRef = null; steadySinceMs = 0L
+        steadyRef = null; steadySinceMs = 0L
         farAsleep = false; nearRefDist = null; nearStillSinceMs = 0L
         stillIdling = false; lastCadence = ""; nextIntervalMs = MONITOR_MID_MS
     }
@@ -423,7 +424,7 @@ class ProximityController(
                 cloudLockSafetyNet("walk-away (link lost)", droppedVin)
             }
             gattEma = null
-            inCarSinceMs = 0L; steadyRef = null; steadySinceMs = 0L; lastCadence = ""
+            steadyRef = null; steadySinceMs = 0L; lastCadence = ""
             rssiNullStreak = 0
             _state.value = _state.value.copy(
                 phase = Phase.PASSIVE, source = Source.NONE, zone = Zone.UNKNOWN,
@@ -637,19 +638,26 @@ class ProximityController(
         }
     }
 
-    /**
-     * Confirmed-unlock retry loop (replaces the old one-shot). Runs on its own coroutine until:
-     *  - the car CONFIRMS the unlock (latch [armedUnlocked], done), or
-     *  - we walk away ([approachUnlock.wanted] cleared by onSample), or
-     *  - we exhaust MAX_UNLOCK_ATTEMPTS.
-     * Each attempt reads the car's ACTUAL answer via [DkSession.control]: a write-fail, no-response, or
-     * reject all tear the link down (reusing the known device) and try again; only a confirm ends it.
-     * The "took the phone out, unlock errored, had to toggle BT" wedge is exactly a no-response/reject,
-     * so it now self-heals by reconnecting and retrying instead of silently "succeeding".
-     */
+    /** An approach may refresh the car report once. Recheck the result and the selected
+     * Bluetooth session after any wait, including a reconnect after a failed command. */
     private fun startUnlockLoop() {
-        val targetVin = store.current().vin.takeIf { it.isNotBlank() } ?: return
+        val owner = store.current()
+        val targetVin = owner.vin.takeIf { it.isNotBlank() } ?: return
         approachUnlock.start(scope) {
+            val vehicle = ApproachVehicleCheck(targetVin, approachSnapshot, refreshForApproach)
+            fun canUnlock(): Boolean {
+                val selected = store.current()
+                if (!isActive || !approachUnlock.wanted || !selected.proximityEnabled || !selected.autoUnlockOnApproach ||
+                    selected.vin != targetVin || selected.userId != owner.userId || selected.accountUuid != owner.accountUuid ||
+                    selected.baseUrl != owner.baseUrl || selected.accessToken.isBlank() ||
+                    ble.state.value != DkBleManager.State.SESSION_READY || ble.session.establishedVin != targetVin ||
+                    parkedInside.value || rpaBusy()) return false
+                val status = vehicle.state()
+                if (arrival.permitsUnlock(targetVin, status)) return true
+                Logx.d("prox", "approach-unlock skipped ($status); waiting for departure")
+                return false
+            }
+
             var attempt = 0
             while (isActive && approachUnlock.wanted && store.current().vin == targetVin && attempt < MAX_UNLOCK_ATTEMPTS) {
                 attempt++
@@ -660,12 +668,15 @@ class ProximityController(
                     }
                 }
                 if (attempt > 1 && !approachUnlock.awaitReturnSignal(UNLOCK_SESSION_WAIT_MS)) break
-                if (!approachUnlock.wanted || skipForExclusionZone("approach-unlock", ParkingZoneCheck.APPROACH)) break
-                val selected = store.current()
-                if (!approachUnlock.wanted || (attempt > 1 && !approachUnlock.stillNear) ||
-                    !selected.autoUnlockOnApproach || selected.vin != targetVin ||
-                    ble.state.value != DkBleManager.State.SESSION_READY || ble.session.establishedVin != targetVin ||
-                    parkedInside.value || rpaBusy()) break
+                if (!approachUnlock.wanted || parkedInside.value) break
+                vehicle.refreshIfNeeded()
+                // An unlocked or active reading ends the approach even if the car locks
+                // itself while a location check or another signal sample is pending.
+                if (!canUnlock() || skipForExclusionZone("approach-unlock", ParkingZoneCheck.APPROACH)) break
+                // A marginal sample during the check can recover on the very next reading.
+                // A real departure cancels the attempt even while waiting for the car.
+                if (!approachUnlock.stillNear && !approachUnlock.awaitReturnSignal(UNLOCK_SESSION_WAIT_MS)) break
+                if (!canUnlock()) break
                 // The owner is back. An old open-door retry must never race this unlock.
                 lockFollowUp.cancel()
                 val sentAt = System.currentTimeMillis()

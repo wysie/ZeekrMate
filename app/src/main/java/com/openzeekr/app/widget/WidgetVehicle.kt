@@ -1,5 +1,6 @@
 package com.openzeekr.app.widget
 
+import com.openzeekr.app.net.model.ChargeAction
 import com.openzeekr.app.net.model.FindCarMode
 import com.openzeekr.app.net.model.VehicleCapabilities
 import org.json.JSONArray
@@ -78,6 +79,7 @@ internal data class WidgetReport(
     val charging: Boolean,
     val trunk: TrunkReading,
     val chargePortOpen: Boolean?,
+    val canOpenPort: Boolean,
     val canClosePort: Boolean,
     val reportedAt: Long?,
     val checkedAt: Long?,
@@ -132,6 +134,7 @@ internal object WidgetVehicle {
                 charging = value.optBoolean("charging"),
                 trunk = TrunkReading(value.opt("trunkOpen") as? Boolean, value.opt("trunkLocked") as? Boolean),
                 chargePortOpen = value.opt("chargePortOpen") as? Boolean,
+                canOpenPort = value.optBoolean("canOpenPort", false),
                 canClosePort = value.optBoolean("canClosePort", false),
                 reportedAt = (value.opt("reportedAt") as? Number)?.toLong(),
                 checkedAt = checkedAt,
@@ -245,6 +248,7 @@ internal object WidgetVehicle {
                 .put("charging", electric?.chargingActive == true)
                 .put("trunkOpen", trunk.open).put("trunkLocked", trunk.locked)
                 .put("chargePortOpen", electric?.chargePortOpen)
+                .put("canOpenPort", electric?.availableChargeAction == ChargeAction.OPEN_PORT)
                 .put("canClosePort", electric?.canClosePort == true)
                 .put("locationIssue", restriction?.name)
                 .put("positionAt", position?.let { if (it.lastKnown) last?.positionAt else reportedAt })
@@ -347,7 +351,7 @@ internal object WidgetVehicle {
     suspend fun refresh(context: Context, deps: Deps, selection: WidgetSelection, timeout: Long = 8_000L,
                         worker: Boolean = false, locationRetry: Boolean = false): WidgetRefreshResult {
         if (WidgetSelection.from(deps.config.current()) != selection) return WidgetRefreshResult.UNAVAILABLE
-        deps.capabilities.ensureLoaded()
+        val capabilityRead = deps.capabilities.ensureLoaded()
         var outcome = WidgetRefreshResult.RETRYABLE
         withTimeoutOrNull(timeout) {
             sync.withLock {
@@ -383,20 +387,33 @@ internal object WidgetVehicle {
                     }
                     val wantsFridge = deps.config.current().vehicleShortcuts[selection.vin]
                         ?.contains(VehicleShortcut.FRIDGE.name) != false
-                    val refreshFridge = wantsFridge && hasFridge(context, selection)
-                    if (cached == null && (identity(context, selection) == null || refreshFridge)) launch {
-                        val info = (deps.control.vehicleInfo() as? CallResult.Ok)?.value
-                            ?.takeIf { it.vin == selection.vin } ?: return@launch
-                        if (WidgetSelection.from(deps.config.current()) != selection) return@launch
-                        rememberIdentity(context, selection, info)
-                        if (refreshFridge) {
+                    if (cached == null) launch {
+                        fun selected() = WidgetSelection.from(deps.config.current()) == selection
+                        val hadFridge = wantsFridge && hasFridge(context, selection)
+                        val needIdentity = identity(context, selection) == null
+                        suspend fun vehicleInfo() = (deps.control.vehicleInfo() as? CallResult.Ok)?.value
+                            ?.takeIf { it.vin == selection.vin }
+                        // Overlap the two requests for a known fridge without asking every car for identity.
+                        val info = if (hadFridge || needIdentity) async { vehicleInfo() } else null
+                        var refreshPower = hadFridge
+                        var power: Boolean? = null
+                        try {
+                            if (wantsFridge) capabilityRead?.join()
+                            if (!selected()) return@launch
                             val caps = deps.capabilities.state.value.forVehicle(selection.vin)
-                            val power = when (caps.fridgeProtocolFor(info)) {
+                            refreshPower = wantsFridge && (caps.fridge || hadFridge)
+                            if (!refreshPower && !needIdentity) return@launch
+                            val vehicle = (if (info != null) info.await() else vehicleInfo()) ?: return@launch
+                            if (!selected()) return@launch
+                            rememberIdentity(context, selection, vehicle)
+                            if (refreshPower) power = when (caps.fridgeProtocolFor(vehicle)) {
                                 FridgeProtocol.ZAJ -> (deps.control.fridgeStatus(selection.vin) as? CallResult.Ok)?.value?.on
                                 FridgeProtocol.ZAE -> readFridgeOn(context, selection.key)
-                                null -> return@launch
+                                null -> null
                             }
-                            if (WidgetSelection.from(deps.config.current()) == selection) rememberFridge(context, selection, power)
+                        } finally {
+                            // A failed or timed-out power read cannot verify the previous icon.
+                            if (refreshPower && selected()) rememberFridge(context, selection, power)
                         }
                     }
                 }

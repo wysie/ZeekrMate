@@ -153,6 +153,8 @@ class DkBleManager(base: Context) : DkTransport {
     }
 
     // ---- session (stable instance; reads the credential at establish() time) ----
+    private val _keyVin = MutableStateFlow<String?>(null)
+    internal val keyVin: StateFlow<String?> = _keyVin
     @Volatile private var credential: DkCredential? = null
 
     /** Per-car vehicle-cert pins (trust-on-first-use), keyed by VIN. The fingerprint is the car's
@@ -183,10 +185,14 @@ class DkBleManager(base: Context) : DkTransport {
     val session: DkSession by lazy { RealDkSession(this, { credential }, certPins = certPins) }
 
     /** Provide provisioned key material (from cloud provisioning / import). */
-    fun setCredential(cred: DkCredential) { credential = cred }
+    fun setCredential(cred: DkCredential) {
+        credential = cred
+        _keyVin.value = cred.vin
+    }
 
     fun clearCredential() {
         credential = null
+        _keyVin.value = null
         disconnect()
     }
 
@@ -629,8 +635,7 @@ class DkBleManager(base: Context) : DkTransport {
     }
 
     /** True while a hardware-offloaded presence scan (PendingIntent) is registered. */
-    @Volatile var presenceArmed: Boolean = false
-        private set
+    val presenceArmed: Boolean get() = presenceMode != null
 
     /**
      * How hard the presence scan listens. Screen-off Android downgrades LOW_POWER to 512 ms every 10.24 s
@@ -648,8 +653,9 @@ class DkBleManager(base: Context) : DkTransport {
     }
 
     /** Mode of the registered presence scan, null when not armed. */
-    @Volatile var presenceMode: PresenceMode? = null
-        private set
+    private val _registeredScan = MutableStateFlow<PresenceMode?>(null)
+    internal val registeredScan: StateFlow<PresenceMode?> = _registeredScan
+    val presenceMode: PresenceMode? get() = registeredScan.value
 
     /**
      * The car is in range per the offloaded presence scan: set on its FIRST_MATCH, cleared on its
@@ -717,14 +723,13 @@ class DkBleManager(base: Context) : DkTransport {
             .build()
         val res = runCatching { scanner.startScan(carScanFilters(), settings, presencePendingIntent()) }
         return if (res.getOrDefault(-1) == 0) {
-            presenceArmed = true
-            presenceMode = mode
+            _registeredScan.value = mode
             if (!switching) carInRange = false   // fresh registration: in range only once ITS FIRST_MATCH says so
             Logx.d("ble", "presence scan ${if (switching) "-> $mode" else "ARMED $mode"} " +
                 "(offloaded 0xFDFD/0x06FE, FIRST_MATCH/MATCH_LOST, CPU may sleep)")
             true
         } else {
-            presenceArmed = false; presenceMode = null; carInRange = false
+            _registeredScan.value = null; carInRange = false
             Logx.e("ble", "presence scan arm ($mode) failed (${res.exceptionOrNull()?.message ?: "startScan!=0"})")
             false
         }
@@ -736,8 +741,7 @@ class DkBleManager(base: Context) : DkTransport {
         if (!presenceArmed) return
         val scanner = adapter?.bluetoothLeScanner
         runCatching { scanner?.stopScan(presencePendingIntent()) }
-        presenceArmed = false
-        presenceMode = null
+        _registeredScan.value = null
         carInRange = false   // no registration = no presence knowledge
         Logx.d("ble", "presence scan DISARMED")
     }

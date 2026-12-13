@@ -1,5 +1,7 @@
 package com.openzeekr.app.remote
 
+import com.openzeekr.app.ble.ApproachArrival
+import com.openzeekr.app.net.model.BasicVehicleStatusVo
 import com.openzeekr.app.ble.DkBleManager
 import com.openzeekr.app.ble.WalkAwaySession
 import com.openzeekr.app.config.GeoZone
@@ -59,13 +61,15 @@ class HomeDepartureWatchTest {
                 emit(outside)
                 fail("Location listener should be gone after the first clear exit")
             }
-        }) { selected ->
+        }) { selected, at ->
+            assertEquals(outside.at, at)
             assertEquals("009", selected.vin)
             assertTrue(home.inside.value)
             lookup.start(car, verifyDeparture = true) {
                 reads += now
                 home.recordVehicle(now, false, null, odometer = 101)
-            }
+            }.join()
+            !home.inside.value
         }
         lookup.start(car) { error("unexpected duplicate read on reconnect") }.join()
         assertEquals(listOf(1_000L, 30_000L), reads)
@@ -77,7 +81,7 @@ class HomeDepartureWatchTest {
 
     @Test fun stayingAtHomeOrLackingAPhoneFixNeverStartsARead() = runBlocking {
         for (fixes in listOf(emptyFlow(), flowOf(inside, edge, inside, edge))) {
-            HomeDepartureWatch.observe(flowOf(target(), target(snapshot = report(600_000L))), { fixes }) {
+            HomeDepartureWatch.observe(flowOf(target(), target(snapshot = report(600_000L))), { fixes }) { _, _ ->
                 error("a new timestamp or a boundary fix must not trigger a read")
             }
         }
@@ -90,22 +94,88 @@ class HomeDepartureWatchTest {
         HomeDepartureWatch.observe(flowOf(target(), target(snapshot = report(32_000L)), target()), {
             subscriptions++
             flowOf(outside, outside.copy(at = 90_000L))
-        }) {
+        }) { _, at ->
             checks++
             home.recordVehicle(32_000L, false, true, 100)
+            home.confirmedHomeSince(at)
         }
         assertEquals(1, subscriptions)
         assertEquals(1, checks)
         assertTrue(home.inside.value)
     }
 
-    @Test fun failedVerificationDoesNotLiftHomeOrScheduleRetries() = runBlocking {
+    @Test fun duplicateOutsideFixDoesNotRetryFailedVerification() = runBlocking {
         var checks = 0
-        HomeDepartureWatch.observe(flowOf(target(), target()), { flowOf(outside, outside) }) {
-            checks++ // No vehicle response.
+        HomeDepartureWatch.observe(flowOf(target(), target()), { flowOf(outside, outside) }) { _, _ ->
+            checks++
+            false
         }
         assertEquals(1, checks)
         assertTrue(home.inside.value)
+    }
+
+    @Test fun earlyEncounterReplyCannotConsumeTheOnlyDepartureCheck() = runBlocking {
+        val lookup = EncounterParkingRead(this, now = { 20_000L })
+        val reply = CompletableDeferred<Unit>()
+        var requests = 0
+        lookup.start(car) {
+            requests++
+            reply.await()
+            home.recordVehicle(25_000L, false, true)
+        }
+        HomeDepartureWatch.observe(flowOf(target()), {
+            flowOf(outside, outside.copy(at = 45_000L))
+        }) { selected, at ->
+            val read = lookup.start(selected, verifyDeparture = true) {
+                requests++
+                home.recordVehicle(46_000L, true, null)
+            }
+            reply.complete(Unit)
+            read.join()
+            !home.inside.value || home.confirmedHomeSince(at)
+        }
+        assertEquals(2, requests)
+        assertFalse(home.inside.value)
+    }
+
+    @Test fun onlyOneNewPassiveFixMayRetryAnInconclusiveRead() = runBlocking {
+        val calls = mutableListOf<Long>()
+        HomeDepartureWatch.observe(flowOf(target()), {
+            flowOf(outside, outside, edge, outside.copy(at = 45_000L), outside.copy(at = 60_000L))
+        }) { _, at ->
+            calls += at
+            home.recordVehicle(25_000L, false, true) // response predates exit
+            home.confirmedHomeSince(at)
+        }
+        assertEquals(listOf(outside.at, outside.at), calls)
+        assertTrue(home.inside.value)
+    }
+
+    @Test fun freshTravelWithNearbyKeySuppressesReconnectRegardlessOfWhichReadWins() {
+        val moving = report(35_000L).let {
+            it.copy(status = it.status!!.copy(basicVehicleStatus = BasicVehicleStatusVo(speed = 32)))
+        }
+        for (nearby in listOf(true, false)) {
+            val zone = ParkedProximityZone().apply {
+                select("driver/009", zones)
+                recordVehicle(34_000L, false, true)
+            }
+            val arrival = ApproachArrival()
+            val trip = zone.recordReport(moving, "009", 36_000L, nearby) { _, _ -> true }
+            if (trip) arrival.onTripFromHome("009", 36_000L)
+            assertFalse(zone.recordReport(moving, "009", 36_100L, nearby) { _, _ -> true })
+            arrival.onAuthenticatedLink("009", 37_000L)
+            assertEquals(!nearby, arrival.sample(37_000L, true, false, true, false))
+        }
+    }
+
+    @Test fun staleTravelOrAnotherCarCannotSuppressAnApproach() {
+        val moving = report(35_000L).let {
+            it.copy(status = it.status!!.copy(basicVehicleStatus = BasicVehicleStatusVo(speed = 32)))
+        }
+        assertFalse(home.recordReport(moving, "7X", 36_000L, true) { _, _ -> false })
+        assertTrue(home.inside.value)
+        assertFalse(home.recordReport(moving, "009", 120_000L, true) { _, _ -> false })
     }
 
     @Test fun lossOfPresenceRelockAndSwitchingCarsEndTheOldSubscription() = runBlocking {
@@ -126,7 +196,7 @@ class HomeDepartureWatchTest {
                     events += "start"
                     try { awaitCancellation() } finally { events += "end" }
                 }
-            }) { error("lost encounter") }
+            }) { _, _ -> error("lost encounter") }
             assertEquals(List(4) { listOf("start", "end") }.flatten(), events)
         }
     }
@@ -146,6 +216,14 @@ class HomeDepartureWatchTest {
         assertNull(target(cfg.copy(accessToken = "")))
         assertNull(target(cfg.copy(proximityExclusionZones = emptyList())))
         assertNotEquals(target(), target(cfg.copy(accountUuid = "another account")))
+    }
+
+    @Test fun approachCanCheckTheVehicleEvenWithoutExclusionZones() {
+        val selected = cfg.copy(proximityExclusionZones = emptyList())
+        assertNull(ParkingTarget.from(selected))
+        assertEquals("009", ParkingTarget.from(selected, requireZones = false)?.vin)
+        assertNull(ParkingTarget.from(selected.copy(accessToken = ""), requireZones = false))
+        assertNull(ParkingTarget.from(selected.copy(proximityEnabled = false), requireZones = false))
     }
 
     @Test fun presenceChangesReachTheWatchWithoutConnectingTheKey() {

@@ -52,6 +52,19 @@ private fun chargePlanTime(value: String?): LocalTime? {
     return LocalTime.of(hour, minute)
 }
 
+/** Do not turn a partial server response into an editable schedule with default times. */
+internal fun ChargingPlanV1.validated(): ChargingPlanV1 {
+    val enabled = when (command?.trim()?.lowercase()) {
+        "start" -> true
+        "stop" -> false
+        else -> error("The car hasn’t reported whether scheduled charging is enabled.")
+    }
+    val start = chargePlanTime(startTime)
+    val end = chargePlanTime(endTime)
+    require(!enabled || (start != null && end != null)) { "The car hasn’t reported a complete charging window." }
+    return copy(startTime = start?.toString(), endTime = end?.toString())
+}
+
 internal fun ChargingPlanV1.confirms(request: ChargingPlanV1Request): Boolean {
     if (!command?.trim().equals(request.command, ignoreCase = true)) return false
     val reportedTimer = timerId?.trim()?.takeIf { it.isNotEmpty() }

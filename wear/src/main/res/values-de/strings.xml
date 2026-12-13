@@ -69,4 +69,13 @@
     <string name="wear_err_no_response">keine Antwort</string>
     <string name="wear_err_failed">fehlgeschlagen</string>
     <string name="wear_update_phone_charging">Aktualisiere ZeekrMate auf deinem Smartphone, um den Ladeanschluss und das Kabel zu prüfen.</string>
+
+    <string name="wear_lock_unknown">Verriegelungsstatus unbekannt</string>
+    <string name="wear_explicit_lock">Fahrzeug verriegeln</string>
+    <string name="wear_explicit_unlock">Fahrzeug entriegeln</string>
+    <string name="wear_port_unknown">Status Ladeanschluss unbekannt</string>
+    <string name="wear_update_phone_climate">Aktualisieren Sie ZeekrMate auf Ihrem Telefon, um den Klimastatus zu sehen.</string>
+    <string name="wear_key_vehicle_mismatch">Der Watch-Schlüssel passt nicht zum ausgewählten Fahrzeug.</string>
+    <string name="wear_vehicle_vin">Fahrzeug · VIN endet auf %1$s</string>
+    <string name="watch_key_recovery">Die Watch hat den Zugriff auf den gespeicherten Schlüssel verloren. Öffnen Sie ZeekrMate auf Ihrem Telefon, um ihn erneut zu synchronisieren.</string>
 </resources>

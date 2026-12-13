@@ -69,4 +69,13 @@
     <string name="wear_err_no_response">nincs válasz</string>
     <string name="wear_err_failed">sikertelen</string>
     <string name="wear_update_phone_charging">A töltőcsatlakozó és a kábel állapotának ellenőrzéséhez frissítsd a ZeekrMate alkalmazást a telefonodon.</string>
+
+    <string name="wear_lock_unknown">Zárolási állapot ismeretlen</string>
+    <string name="wear_explicit_lock">Autó bezárása</string>
+    <string name="wear_explicit_unlock">Autó kinyitása</string>
+    <string name="wear_port_unknown">A töltőnyílás állapota ismeretlen</string>
+    <string name="wear_update_phone_climate">Frissítse a ZeekrMate-et a telefonján a klíma állapotának ellenőrzéséhez.</string>
+    <string name="wear_key_vehicle_mismatch">Az órán lévő kulcs nem a kiválasztott autóhoz tartozik.</string>
+    <string name="wear_vehicle_vin">Jármű · A VIN vége %1$s</string>
+    <string name="watch_key_recovery">Az óra nem fér hozzá a mentett kulcshoz. Az újbóli szinkronizáláshoz nyissa meg a ZeekrMate alkalmazást a telefonján.</string>
 </resources>

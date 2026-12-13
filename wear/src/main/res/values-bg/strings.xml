@@ -69,4 +69,13 @@
     <string name="wear_err_no_response">няма отговор</string>
     <string name="wear_err_failed">неуспешно</string>
     <string name="wear_update_phone_charging">Актуализирайте ZeekrMate на телефона си, за да проверите порта за зареждане и кабела.</string>
+
+    <string name="wear_lock_unknown">Статусът на заключване е неизвестен</string>
+    <string name="wear_explicit_lock">Заключване на автомобила</string>
+    <string name="wear_explicit_unlock">Отключване на автомобила</string>
+    <string name="wear_port_unknown">Статусът на порта за зареждане е неизвестен</string>
+    <string name="wear_update_phone_climate">Обновете ZeekrMate на телефона си, за да виждате статуса на климатика.</string>
+    <string name="wear_key_vehicle_mismatch">Ключът от часовника не съвпада с избрания автомобил.</string>
+    <string name="wear_vehicle_vin">Автомобил · VIN завършващ на %1$s</string>
+    <string name="watch_key_recovery">Часовникът загуби достъп до запазения ключ. Отворете ZeekrMate на телефона си, за да го синхронизирате отново.</string>
 </resources>

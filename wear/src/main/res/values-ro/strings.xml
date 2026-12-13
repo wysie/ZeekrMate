@@ -69,4 +69,13 @@
     <string name="wear_err_no_response">niciun răspuns</string>
     <string name="wear_err_failed">eșuat</string>
     <string name="wear_update_phone_charging">Actualizează ZeekrMate pe telefon pentru a verifica portul de încărcare și cablul.</string>
+
+    <string name="wear_lock_unknown">Stare blocare necunoscută</string>
+    <string name="wear_explicit_lock">Blocare mașină</string>
+    <string name="wear_explicit_unlock">Deblocare mașină</string>
+    <string name="wear_port_unknown">Stare port încărcare necunoscută</string>
+    <string name="wear_update_phone_climate">Actualizați ZeekrMate pe telefon pentru a vedea starea climatizării.</string>
+    <string name="wear_key_vehicle_mismatch">Cheia de pe ceas nu corespunde cu mașina selectată.</string>
+    <string name="wear_vehicle_vin">Vehicul · VIN terminat în %1$s</string>
+    <string name="watch_key_recovery">Ceasul și-a pierdut accesul la cheia salvată. Deschideți ZeekrMate pe telefon pentru a o sincroniza din nou.</string>
 </resources>

@@ -69,4 +69,13 @@
     <string name="wear_err_no_response">l-ebda tweġiba</string>
     <string name="wear_err_failed">falla</string>
     <string name="wear_update_phone_charging">Aġġorna ZeekrMate fuq it-telefown tiegħek biex tiċċekkja l-port tal-iċċarġjar u l-kejbil.</string>
+
+    <string name="wear_lock_unknown">L-istat tas-serratura mhux magħruf</string>
+    <string name="wear_explicit_lock">Sakkar il-karozza</string>
+    <string name="wear_explicit_unlock">Iftaħ is-serratura tal-karozza</string>
+    <string name="wear_port_unknown">L-istat tal-port tal-iċċarġjar mhux magħruf</string>
+    <string name="wear_update_phone_climate">Aġġorna ZeekrMate fuq it-telefown biex tara l-istat tal-arja kkundizzjonata.</string>
+    <string name="wear_key_vehicle_mismatch">Iċ-ċavetta tal-arloġġ ma taqbilx mal-karozza magħżula.</string>
+    <string name="wear_vehicle_vin">Vettura · Il-VIN jispiċċa b’%1$s</string>
+    <string name="watch_key_recovery">L-arloġġ tilef l-aċċess għaċ-ċavetta ssejvjata. Iftaħ ZeekrMate fuq it-telefown biex terġa’ tissinkronizzaha.</string>
 </resources>

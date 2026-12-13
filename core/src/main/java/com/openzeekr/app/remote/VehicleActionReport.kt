@@ -58,7 +58,7 @@ fun VehicleSnapshot.confirmsAction(command: Command, extra: List<ServiceParamete
             }
         }
         Command.CHARGING_ON -> electric?.chargingActive == true
-        Command.CHARGING_OFF -> electric?.chargerState?.toIntOrNull() != null && !electric.chargingActive
+        Command.CHARGING_OFF -> electric?.reportedCharging == false
         Command.SET_CHARGE_CURRENT -> params["rcs.ac.current"]?.toDoubleOrNull()?.let { electric?.acSettingCurrent?.toDoubleOrNull() == it } == true
         Command.BATTERY_PREHEAT_ON, Command.BATTERY_PREHEAT_OFF -> electric?.hvBatteryPreHeatingActive == (command == Command.BATTERY_PREHEAT_ON)
         // Older vehicle reports can confirm A/C power but omit the setpoint.

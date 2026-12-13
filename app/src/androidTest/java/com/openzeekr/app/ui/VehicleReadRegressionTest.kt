@@ -106,9 +106,39 @@ class VehicleReadRegressionTest {
         assertEquals(1, writes)
     }
 
+    @Test fun coldWidgetWaitsForOneCapabilityReadAndUsesTheRightVehicle() = runBlocking {
+        val calls = AtomicInteger()
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val repo = RemoteControlRepository(store, client {
+            check(it == "vehicleCapability")
+            calls.incrementAndGet()
+            check(gate.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            BaseResponse(success = true, data = Json.parseToJsonElement(
+                """[{"functionCode":"ZK_remote_fridge_control_Advancer","paramCode":"refrigerator"}]"""))
+        })
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val caps = CapabilityHolder(repo, scope) { "CAR-A" }
+            val pending = checkNotNull(caps.ensureLoaded())
+            assertSame(pending, caps.ensureLoaded())
+            assertNull(caps.state.value.forVehicle("CAR-A").fridgeProtocol)
+            gate.countDown()
+            pending.join()
+            assertEquals(FridgeProtocol.ZAJ, caps.state.value.forVehicle("CAR-A").fridgeProtocol)
+            assertNull(caps.state.value.forVehicle("CAR-B").fridgeProtocol)
+            assertNull(caps.ensureLoaded())
+            assertEquals(1, calls.get())
+        } finally { gate.countDown(); scope.cancel() }
+    }
+
     @Test fun overlappingManualRetriesGetOneNewReading() = runBlocking {
         val reads = AtomicInteger()
+        val limits = AtomicInteger()
         val repo = RemoteControlRepository(store, client {
+            if (it == "chargeLimit") {
+                val limit = if (limits.incrementAndGet() == 1) 800 else 900
+                return@client BaseResponse(success = true, data = buildJsonObject { put("soc", limit) })
+            }
             check(it == "vehicleStatus")
             reads.incrementAndGet()
             BaseResponse(success = true, data = buildJsonObject { put("updateTime", System.currentTimeMillis()) })
@@ -117,12 +147,17 @@ class VehicleReadRegressionTest {
         try {
             val holder = VehicleStatusHolder(repo, scope, store)
             holder.refreshForWatch("CAR-A")
+            holder.refreshForWatch("CAR-A")
+            assertEquals(1, limits.get())
+            assertEquals(800, holder.chargeLimit.value?.tenths)
             coroutineScope {
                 launch { holder.refreshForWatch("CAR-A", refreshCharging = true) }
                 launch { holder.refreshForWatch("CAR-A", refreshClimate = true) }
                 launch { holder.refreshForWatch("CAR-A", refreshCharging = true) }
             }
             assertEquals(2, reads.get())
+            assertEquals(2, limits.get())
+            assertEquals(900, holder.chargeLimit.value?.tenths)
         } finally { scope.cancel() }
     }
 

@@ -143,7 +143,7 @@ public class MainTaskService extends Service implements ServiceThreadPair {
         String action = intent != null ? intent.getAction() : null;
         Log.d(TAG, "onStartCommand action=" + action);
 
-        if ("io.aawireless.ACTION_STOP".equals(action)) {
+        if ("io.aawireless.ACTION_STOP".equals(action) || !BluetoothReceiver.enhancementEnabled(this)) {
             Log.d(TAG, "Stopping service...");
             running = false;              // your loop breaker
             stopSelf();
@@ -152,8 +152,8 @@ public class MainTaskService extends Service implements ServiceThreadPair {
 
 
         // The only legitimate start carries the car's address (from BluetoothReceiver, ACL path).
-        if (targetAddress == null) {
-            updateNotification("No target address");
+        if (!BluetoothReceiver.isAclConnected(targetAddress)) {
+            updateNotification("No active Bluetooth connection");
             stopSelf();
             return START_NOT_STICKY;
         }

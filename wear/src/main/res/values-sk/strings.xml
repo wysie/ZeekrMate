@@ -69,4 +69,13 @@
     <string name="wear_err_no_response">bez odpovede</string>
     <string name="wear_err_failed">zlyhalo</string>
     <string name="wear_update_phone_charging">Ak chcete skontrolovať nabíjací port a kábel, aktualizujte ZeekrMate v telefóne.</string>
+
+    <string name="wear_lock_unknown">Stav zamknutia neznámy</string>
+    <string name="wear_explicit_lock">Zamknúť auto</string>
+    <string name="wear_explicit_unlock">Odomknúť auto</string>
+    <string name="wear_port_unknown">Stav nabíjacieho portu neznámy</string>
+    <string name="wear_update_phone_climate">Ak chcete vidieť stav klimatizácie, aktualizujte ZeekrMate v telefóne.</string>
+    <string name="wear_key_vehicle_mismatch">Kľúč v hodinkách nezodpovedá vybranému autu.</string>
+    <string name="wear_vehicle_vin">Vozidlo · VIN končiac %1$s</string>
+    <string name="watch_key_recovery">Hodinky stratili prístup k uloženému kľúču. Otvorte ZeekrMate v telefóne a znova ho synchronizujte.</string>
 </resources>

@@ -69,4 +69,13 @@
     <string name="wear_err_no_response">intet svar</string>
     <string name="wear_err_failed">mislykkedes</string>
     <string name="wear_update_phone_charging">Opdater ZeekrMate på din telefon for at tjekke ladeporten og kablet.</string>
+
+    <string name="wear_lock_unknown">Lågestatus ukendt</string>
+    <string name="wear_explicit_lock">Lås bilen</string>
+    <string name="wear_explicit_unlock">Lås bilen op</string>
+    <string name="wear_port_unknown">Status for ladeport ukendt</string>
+    <string name="wear_update_phone_climate">Opdater ZeekrMate på din telefon for at se status for klimaanlæg.</string>
+    <string name="wear_key_vehicle_mismatch">Urets nøgle matcher ikke det valgte køretøj.</string>
+    <string name="wear_vehicle_vin">Køretøj · VIN slutter på %1$s</string>
+    <string name="watch_key_recovery">Uret mistede adgangen til sin gemte nøgle. Åbn ZeekrMate på din telefon for at synkronisere igen.</string>
 </resources>

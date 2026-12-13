@@ -102,7 +102,7 @@ private class WatchMessages(private val context: android.content.Context) {
             WearControl.FLASH_HORN -> Command.FLASH_HORN to emptyList<ServiceParameter>()
         }
         deps.appScope.launch {
-            val result = runVehicleAction(context, deps, selection, cmd, extra, verifyChargingAction = true)
+            val result = runVehicleAction(context, deps, selection, cmd, extra)
             reply(when (result) {
                 is CallResult.Err -> result.message
                 is CallResult.Ok -> context.getString(result.value)
@@ -155,7 +155,7 @@ private class WatchMessages(private val context: android.content.Context) {
             acOn = bean?.additionalVehicleStatus?.climateStatus?.preClimateActive,
             insideTempC = bean?.additionalVehicleStatus?.climateStatus?.interiorTemp?.toDoubleOrNull(),
             updatedAt = bean?.updateTime?.takeIf { it > 0 } ?: snapshot?.checkedAt ?: 0L,
-            chargeLimit = deps.vehicleState.chargeLimit.value?.takeIf { it.vin == cfg.vin }?.tenths?.div(10),
+            chargeLimit = deps.vehicleState.chargeLimit.value?.freshTenths(cfg.vin, System.currentTimeMillis())?.div(10),
             minutesToFull = ev?.timeToFullyCharged?.takeIf { it > 0 && ev.chargingActive },
             distanceUnit = cfg.distanceUnit,
             tempUnit = cfg.tempUnit,

@@ -4,7 +4,9 @@ import com.openzeekr.app.ble.shouldSkipProximityAction
 import com.openzeekr.app.config.GeoZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlinx.coroutines.CompletableDeferred
@@ -35,6 +37,26 @@ class ParkedProximityZoneTest {
         approach.join()
         assertEquals(1, reads)
         assertTrue(shouldSkipProximityAction(park.state(1_100)))
+    }
+
+    @Test fun approachCanRefreshOldParkingDataAndShareTheNewRead() = runBlocking {
+        var now = 0L
+        var reads = 0
+        val lookup = EncounterParkingRead(this, now = { now })
+        val first = lookup.start(target) { reads++ }
+        first.join()
+        now = 37_000L // The phone detected the car well before reaching the door.
+        assertSame(first, lookup.start(target) { error("ordinary presence should reuse the result") })
+        val reply = CompletableDeferred<Unit>()
+        val check = lookup.start(target, verifyApproach = true) { reads++; reply.await() }
+        assertNotSame(first, check)
+        yield()
+        assertSame(check, lookup.start(target) { error("duplicate Home read") })
+        assertSame(check, lookup.start(target, verifyApproach = true) { error("duplicate approach read") })
+        reply.complete(Unit)
+        check.join()
+        assertSame(check, lookup.start(target, verifyApproach = true) { error("duplicate near-entry read") })
+        assertEquals(2, reads)
     }
 
     @Test fun unavailableEncounterReadTimesOutAndDoesNotBlockUnknownParking() = runBlocking {

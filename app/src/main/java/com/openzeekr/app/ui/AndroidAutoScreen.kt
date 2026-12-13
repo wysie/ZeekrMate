@@ -53,6 +53,7 @@ import com.openzeekr.app.AaCertMaintenance
 import com.openzeekr.app.Deps
 import com.openzeekr.app.R
 import com.openzeekr.app.ui.theme.Brand
+import io.aawireless.wirelessaamanipulator.receivers.BluetoothReceiver
 import io.aawireless.wirelessaamanipulator.helpers.GearheadSettings
 import io.aawireless.wirelessaamanipulator.helpers.energymodel.EnergyProfiles
 import io.aawireless.wirelessaamanipulator.helpers.ssl.CertProvider
@@ -151,6 +152,7 @@ fun AndroidAutoScreen(deps: Deps, modifier: Modifier = Modifier) {
         prefs.edit().putBoolean(AaCertMaintenance.KEY_ENABLED, on).apply()
         // Turning the feature on kicks off the same silent cert upkeep as app start.
         if (on) AaCertMaintenance.maintain(context, deps.appScope)
+        else BluetoothReceiver.stopEnhancement(context)
     }
     val reextractingDetail = stringResource(R.string.aa_reextracting_detail)
     fun reextractCert() {

@@ -12,6 +12,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BluetoothPermissionTest {
+    @Test fun disablingEnhancementStopsOnlyTheBridgeAndInvalidatesLateConnections() {
+        val addresses = BluetoothReceiver::class.java.getDeclaredField("ACL_CONNECTED_ADDRS").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val live = addresses.get(null) as MutableSet<String>
+        var stops = 0
+        val disabled = object : ContextWrapper(InstrumentationRegistry.getInstrumentation().context) {
+            override fun checkSelfPermission(permission: String) = PackageManager.PERMISSION_GRANTED
+            override fun stopService(service: Intent): Boolean {
+                assertEquals(io.aawireless.wirelessaamanipulator.services.MainTaskService::class.java.name, service.component?.className)
+                stops++
+                return true
+            }
+        }
+        val address = "02:00:00:00:00:01"
+        live.add(address)
+        BluetoothReceiver.stopEnhancement(disabled)
+        assertFalse(BluetoothReceiver.isAclConnected(address))
+        assertEquals(1, stops)
+        live.add(address)
+        BluetoothReceiver().onSupportedDevice(disabled, Intent(BluetoothDevice.ACTION_ACL_DISCONNECTED))
+        assertFalse(BluetoothReceiver.isAclConnected(address))
+        assertEquals(2, stops)
+    }
+
     @Test fun deniedBluetoothPermissionClearsLiveConnectionBeforeAccessingDeviceOrSettings() {
         val addresses = BluetoothReceiver::class.java.getDeclaredField("ACL_CONNECTED_ADDRS").apply { isAccessible = true }
         @Suppress("UNCHECKED_CAST")

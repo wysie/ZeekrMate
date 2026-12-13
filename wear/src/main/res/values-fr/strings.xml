@@ -69,4 +69,13 @@
     <string name="wear_err_no_response">pas de réponse</string>
     <string name="wear_err_failed">échec</string>
     <string name="wear_update_phone_charging">Mettez à jour ZeekrMate sur votre téléphone pour vérifier la prise de charge et le câble.</string>
+
+    <string name="wear_lock_unknown">État de verrouillage inconnu</string>
+    <string name="wear_explicit_lock">Verrouiller le véhicule</string>
+    <string name="wear_explicit_unlock">Déverrouiller le véhicule</string>
+    <string name="wear_port_unknown">État de la trappe de charge inconnu</string>
+    <string name="wear_update_phone_climate">Mettez à jour ZeekrMate sur votre téléphone pour voir l\'état de la climatisation.</string>
+    <string name="wear_key_vehicle_mismatch">La clé de la montre ne correspond pas au véhicule sélectionné.</string>
+    <string name="wear_vehicle_vin">Véhicule · VIN se terminant par %1$s</string>
+    <string name="watch_key_recovery">La montre a perdu l\'accès à sa clé enregistrée. Ouvrez ZeekrMate sur votre téléphone pour la synchroniser à nouveau.</string>
 </resources>

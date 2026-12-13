@@ -69,4 +69,13 @@
     <string name="wear_err_no_response">καμία απάντηση</string>
     <string name="wear_err_failed">απέτυχε</string>
     <string name="wear_update_phone_charging">Ενημερώστε το ZeekrMate στο τηλέφωνό σας για να ελέγξετε τη θύρα φόρτισης και το καλώδιο.</string>
+
+    <string name="wear_lock_unknown">Κατάσταση κλειδώματος άγνωστη</string>
+    <string name="wear_explicit_lock">Κλείδωμα αυτοκινήτου</string>
+    <string name="wear_explicit_unlock">Ξεκλείδωμα αυτοκινήτου</string>
+    <string name="wear_port_unknown">Κατάσταση θυρίδας φόρτισης άγνωστη</string>
+    <string name="wear_update_phone_climate">Ενημερώστε το ZeekrMate στο τηλέφωνό σας για να δείτε την κατάσταση κλιματισμού.</string>
+    <string name="wear_key_vehicle_mismatch">Το κλειδί του ρολογιού δεν ταιριάζει με το επιλεγμένο αυτοκίνητο.</string>
+    <string name="wear_vehicle_vin">Όχημα · VIN με τέλος %1$s</string>
+    <string name="watch_key_recovery">Το ρολόι έχασε την πρόσβαση στο αποθηκευμένο κλειδί του. Ανοίξτε το ZeekrMate στο τηλέφωνό σας για να το συγχρονίσετε ξανά.</string>
 </resources>

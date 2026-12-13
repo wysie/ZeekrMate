@@ -130,7 +130,7 @@ internal fun StudioJourney(s: StudioJourneyState, a: StudioJourneyActions, modif
                     stringResource(R.string.journey_empty_subtitle), null, a.onReload)
             }
             else -> {
-                items(s.trips, key = { "${it.reportTime}-${it.tripId}" }) { t -> StudioTripCard(tripView(t, s.distanceUnit)) }
+                items(s.trips, key = { it.listKey }) { t -> StudioTripCard(tripView(t, s.distanceUnit)) }
                 if (s.hasMore) item("load-more") {
                     StudioButton(stringResource(R.string.journey_load_more), Modifier.fillMaxWidth(), StudioButtonStyle.Outline,
                         busy = s.loadingMore, onClick = a.onLoadMore)

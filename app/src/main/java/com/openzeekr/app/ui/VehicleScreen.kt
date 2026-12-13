@@ -1,5 +1,6 @@
 package com.openzeekr.app.ui
 
+import com.openzeekr.app.net.model.ChargeAction
 import com.openzeekr.app.net.model.CabinSetpoint
 
 import com.openzeekr.app.net.model.FindCarMode
@@ -609,7 +610,7 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
                     avgConsumption = elec?.avgConsumption?.let { fmt1(it) },
                     hasDriveStatus = !basic?.engineStatus.isNullOrBlank() || basic?.speed != null,
                     statusLine = compactStatus, detailedStatus = statusLine,
-                    charging = charging, plugged = plugged, powerKw = powerKw,
+                    charging = charging, plugged = elec?.reportedPluggedIn, powerKw = powerKw,
                     phases = elec?.chargePhases, timeToFullMin = elec?.timeToFullyCharged,
                     chargeAmps = wholeOrNull(elec?.dcChargePileIAct) ?: wholeOrNull(elec?.chargeIAct),
                     chargeVolts = wholeOrNull(elec?.dcChargePileUAct) ?: wholeOrNull(elec?.chargeUAct),
@@ -1088,6 +1089,13 @@ private fun ChargeSheet(
     val context = LocalContext.current
     val dash = stringResource(R.string.vehicle_dash)
     val portOpen = elec?.chargePortOpen
+    val action = elec?.availableChargeAction
+    val statusLabel = stringResource(when {
+        charging -> R.string.vehicle_charging
+        elec?.reportedPluggedIn == null -> R.string.vehicle_status_unknown
+        plugged -> R.string.vehicle_status_plugged_in
+        else -> R.string.vehicle_status_unplugged
+    })
     var draftLimit by remember { mutableStateOf<Float?>(null) }
     val ampsMin = currentRange?.first ?: 0
     val ampsMax = currentRange?.last ?: 0
@@ -1099,19 +1107,19 @@ private fun ChargeSheet(
     if (Brand.isStudio) {
         StudioSheet(onDismiss, stringResource(R.string.vehicle_charging), trailing = {
             StudioPill(
-                stringResource(when { charging -> R.string.vehicle_charging; plugged -> R.string.vehicle_status_plugged_in; else -> R.string.vehicle_status_unplugged }),
+                statusLabel,
                 when { charging -> Brand.energy; plugged -> Brand.accent; else -> Brand.muted },
             )
         }) {
             feedback()
             StudioChargeBody(
                 StudioChargeState(
-                    soc = soc, range = range, charging = charging, plugged = plugged, powerKw = powerKw, phases = elec?.chargePhases,
+                    soc = soc, range = range, charging = charging, powerKw = powerKw, phases = elec?.chargePhases,
                     amps = wholeOrNull(elec?.dcChargePileIAct) ?: wholeOrNull(elec?.chargeIAct),
                     volts = wholeOrNull(elec?.dcChargePileUAct) ?: wholeOrNull(elec?.chargeUAct),
                     timeToFullMin = elec?.timeToFullyCharged, limitPct = confirmedLimit,
                     pendingLimit = pendingLimit, limitError = limitError,
-                    batteryConditioning = batteryConditioning, preheatOn = elec?.hvBatteryPreHeatingActive, portOpen = portOpen, portSupported = portSupported, canClosePort = elec?.canClosePort == true, currentRange = currentRange,
+                    batteryConditioning = batteryConditioning, preheatOn = elec?.hvBatteryPreHeatingActive, portOpen = portOpen, portSupported = portSupported, action = action, currentRange = currentRange,
                     carAmpsLine = elec?.acSettingCurrent?.let { context.getString(R.string.vehicle_car_reports_amps, it) }
                         ?: stringResource(R.string.vehicle_car_reports_not_set),
                     setAmps = amps,
@@ -1139,7 +1147,7 @@ private fun ChargeSheet(
             Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(soc?.let { context.getString(R.string.vehicle_pct, fmt(it)) } ?: dash, fontSize = 30.sp, fontWeight = FontWeight.Bold)
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(if (charging) (chargePowerLabel(context, powerKw, elec?.chargePhases) ?: stringResource(R.string.vehicle_charging)) else if (plugged) stringResource(R.string.vehicle_status_plugged_in) else stringResource(R.string.vehicle_status_unplugged),
+                    Text(if (charging) (chargePowerLabel(context, powerKw, elec?.chargePhases) ?: stringResource(R.string.vehicle_charging)) else statusLabel,
                         color = if (charging) Brand.energy else Brand.muted, fontWeight = FontWeight.SemiBold)
                     status?.additionalVehicleStatus?.electricVehicleStatus?.distanceToEmptyOnBatteryOnly?.let { Text(stringResource(R.string.vehicle_km_range, it), color = Brand.muted, fontSize = 12.sp) }
                 }
@@ -1201,12 +1209,17 @@ private fun ChargeSheet(
                     Text(stringResource(when (portOpen) { true -> R.string.vehicle_label_open; false -> R.string.vehicle_label_closed; null -> R.string.vehicle_status_unknown }), color = if (portOpen == true) Brand.good else Brand.muted, fontWeight = FontWeight.SemiBold)
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GhostButton(stringResource(R.string.vehicle_open_port), Modifier.weight(1f), enabled = portOpen == false, tint = Brand.good) { onCmd(Command.CHARGE_LID_OPEN, emptyList()) }
-                    GhostButton(stringResource(R.string.vehicle_close_port), Modifier.weight(1f), enabled = elec?.canClosePort == true) { onCmd(Command.CHARGE_LID_CLOSE, emptyList()) }
+                    GhostButton(stringResource(R.string.vehicle_open_port), Modifier.weight(1f), enabled = action == ChargeAction.OPEN_PORT, tint = Brand.good) { onCmd(Command.CHARGE_LID_OPEN, emptyList()) }
+                    GhostButton(stringResource(R.string.vehicle_close_port), Modifier.weight(1f), enabled = action == ChargeAction.CLOSE_PORT) { onCmd(Command.CHARGE_LID_CLOSE, emptyList()) }
                 }
             }
-            if (charging) GhostButton(stringResource(R.string.vehicle_stop_charging), Modifier.fillMaxWidth().padding(top = 12.dp), tint = Brand.crit) { onCmd(Command.CHARGING_OFF, emptyList()) }
-            else PrimaryButton(stringResource(R.string.vehicle_start_charging), Modifier.fillMaxWidth().padding(top = 12.dp)) { onCmd(Command.CHARGING_ON, emptyList()) }
+            val button = Modifier.fillMaxWidth().padding(top = 12.dp)
+            when (action) {
+                ChargeAction.STOP -> GhostButton(stringResource(R.string.vehicle_stop_charging), button, tint = Brand.crit) { onCmd(Command.CHARGING_OFF, emptyList()) }
+                ChargeAction.START -> PrimaryButton(stringResource(R.string.vehicle_start_charging), button) { onCmd(Command.CHARGING_ON, emptyList()) }
+                null -> GhostButton(stringResource(R.string.ctrl_refresh), button, onClick = onRefresh)
+                else -> Unit
+            }
         }
     }
 }

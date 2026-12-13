@@ -55,6 +55,7 @@ import androidx.core.content.FileProvider
 import com.openzeekr.app.Deps
 import com.openzeekr.app.R
 import com.openzeekr.app.config.Units
+import com.openzeekr.app.net.model.JourneyHistory
 import com.openzeekr.app.net.model.JourneyTrip
 import com.openzeekr.app.remote.CallResult
 import com.openzeekr.app.ui.theme.Brand
@@ -94,6 +95,7 @@ private fun VehicleJourneyScreen(deps: Deps, onBack: () -> Unit, snackbar: (Stri
     // System back closes this screen (returns to Security), not the whole app.
     BackHandler { onBack() }
     val cfg by deps.config.config.collectAsState()
+    var history by remember { mutableStateOf(JourneyHistory()) }
     var trips by remember { mutableStateOf<List<JourneyTrip>>(emptyList()) }
     var page by remember { mutableStateOf(0) }
     var hasMore by remember { mutableStateOf(false) }
@@ -113,10 +115,12 @@ private fun VehicleJourneyScreen(deps: Deps, onBack: () -> Unit, snackbar: (Stri
         val next = if (reset) 1 else page + 1
         when (val r = deps.journey.trips(page = next)) {
             is CallResult.Ok -> {
-                val pg = r.value
-                trips = if (reset) pg.trips else (trips + pg.trips).distinctBy { "${it.reportTime}-${it.tripId}" }
-                page = next // trust the page we actually requested, not the echoed `current`
-                hasMore = pg.hasMore
+                if (reset) history = JourneyHistory()
+                history.append(r.value)
+                trips = history.trips
+                page = next
+                hasMore = history.hasMore
+                if (history.incomplete) snackbar(ctx.getString(R.string.journey_load_more_failed))
                 error = null
             }
             is CallResult.Err -> if (reset) error = r.message else snackbar(ctx.getString(R.string.journey_load_more_failed))
@@ -150,15 +154,16 @@ private fun VehicleJourneyScreen(deps: Deps, onBack: () -> Unit, snackbar: (Stri
         scope.launch {
             exporting = true
             snackbar(ctx.getString(R.string.journey_preparing_export))
-            val all = LinkedHashMap<String, JourneyTrip>()
+            val all = JourneyHistory()
             var p = 1
             var more = true
             var failed = false
             while (more && p <= MAX_EXPORT_PAGES) {
                 when (val r = deps.journey.trips(page = p, startMs = startMs, endMs = endMs)) {
                     is CallResult.Ok -> {
-                        r.value.trips.forEach { all["${it.reportTime}-${it.tripId}"] = it }
-                        more = r.value.hasMore
+                        all.append(r.value)
+                        more = all.hasMore
+                        failed = all.incomplete
                         p++
                     }
                     is CallResult.Err -> { failed = true; more = false }
@@ -166,10 +171,10 @@ private fun VehicleJourneyScreen(deps: Deps, onBack: () -> Unit, snackbar: (Stri
             }
             exporting = false
             when {
-                all.isEmpty() && failed -> snackbar(ctx.getString(R.string.journey_export_none_failed))
-                all.isEmpty() -> snackbar(ctx.getString(R.string.journey_export_empty))
+                all.size == 0 && failed -> snackbar(ctx.getString(R.string.journey_export_none_failed))
+                all.size == 0 -> snackbar(ctx.getString(R.string.journey_export_empty))
                 else -> {
-                    shareCsv(all.values.toList())
+                    shareCsv(all.trips)
                     if (failed) snackbar(ctx.getString(R.string.journey_export_partial, all.size))
                     else if (more) snackbar(ctx.getString(R.string.journey_export_limit, all.size))
                 }
@@ -293,7 +298,7 @@ private fun VehicleJourneyScreen(deps: Deps, onBack: () -> Unit, snackbar: (Stri
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                items(trips, key = { "${it.reportTime}-${it.tripId}" }) { t -> TripCard(t, cfg.distanceUnit) }
+                items(trips, key = { it.listKey }) { t -> TripCard(t, cfg.distanceUnit) }
                 if (hasMore) item("load-more") {
                     Box(Modifier.fillMaxWidth().padding(top = 6.dp), Alignment.Center) {
                         if (loadingMore) CircularProgressIndicator(color = Brand.accent, modifier = Modifier.size(26.dp))

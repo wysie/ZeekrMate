@@ -25,6 +25,14 @@ class ChargePlanConfirmationTest {
     private val request = chargePlanRequest(true, "23:00", "07:00", true, previous, now)
     private val applied = previous.copy(startTime = "23:00", endTime = "7:00:00", target = "1")
 
+    @Test fun incompleteOrUnknownPlanCannotPopulateTheEditor() {
+        listOf(ChargingPlanV1(), previous.copy(command = "?"), previous.copy(startTime = null),
+            previous.copy(endTime = null), previous.copy(startTime = "24:00"), previous.copy(endTime = "05:60")
+        ).forEach { assertTrue(runCatching { it.validated() }.isFailure) }
+        assertEquals("07:00", applied.validated().endTime)
+        assertNull(ChargingPlanV1(command = "stop").validated().endTime)
+    }
+
     @Test fun endTimeEditsPreserveEachConditioningOption() {
         for (cycle in listOf(true, false)) for (temp in listOf(true, false)) {
             val plan = previous.copy(bcCycleActive = cycle, bcTempActive = temp)

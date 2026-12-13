@@ -50,6 +50,18 @@ public class BluetoothReceiver extends BroadcastReceiver {
         return address != null && ACL_CONNECTED_ADDRS.contains(address);
     }
 
+    public static boolean enhancementEnabled(Context context) {
+        return context.getSharedPreferences("AA_SETTINGS", Context.MODE_PRIVATE)
+                .getBoolean("aa_enabled", false);
+    }
+
+    /** Release only our optional projection bridge. Keep the saved device selection. */
+    public static void stopEnhancement(Context context) {
+        ACL_CONNECTED_ADDRS.clear();
+        ourDevice = null;
+        context.stopService(new Intent(context, MainTaskService.class));
+    }
+
     @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -83,11 +95,9 @@ public class BluetoothReceiver extends BroadcastReceiver {
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.TIRAMISU)
     @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
     private void handleBroadcast(Context context, Intent intent) {
-        // Master on/off gate: the Android Auto Enhancement feature is opt-in (default off). The
-        // host app stores it in the same AA_SETTINGS prefs store under "aa_enabled". When off, do
-        // nothing at all - no projection service is ever started.
-        if (!context.getSharedPreferences("AA_SETTINGS", Context.MODE_PRIVATE)
-                .getBoolean("aa_enabled", false)) {
+        // An opt-out cancels the live association even if disconnect arrives after the toggle.
+        if (!enhancementEnabled(context)) {
+            if (ourDevice != null || !ACL_CONNECTED_ADDRS.isEmpty()) stopEnhancement(context);
             return;
         }
 
@@ -126,9 +136,8 @@ public class BluetoothReceiver extends BroadcastReceiver {
             ACL_CONNECTED_ADDRS.remove(device.getAddress());
             if (ourDevice != null && device.getAddress().equals(ourDevice.getAddress())) {
                 Log.d(TAG, "It was our device, stopping service");
-                Intent stop = new Intent(context, MainTaskService.class);
-                stop.setAction("io.aawireless.ACTION_STOP");
-                context.stopService(stop);
+                ourDevice = null;
+                context.stopService(new Intent(context, MainTaskService.class));
             }
         }
     }

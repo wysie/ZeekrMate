@@ -803,7 +803,11 @@ object Inbox {
 
     /** Tolerant parse of the (shape-varying) inbox `data` into a message list. */
     fun parse(data: JsonElement?): List<InboxMessage> =
-        listNode(data).mapNotNull { (it as? JsonObject)?.let(::message) }
+        listNode(data).orEmpty().mapNotNull { (it as? JsonObject)?.let(::message) }
+
+    /** A missing list must not count as a successful background read. */
+    internal fun pollRows(data: JsonElement?): List<InboxMessage> =
+        requireNotNull(listNode(data)) { "Missing inbox list" }.map { message(it as JsonObject) }
 
     /**
      * Tolerant parse of the `/inbox/home` grouped response (`InBoxHomeBean`). The list query
@@ -944,7 +948,7 @@ object Inbox {
         hints.filter { it.uppercase(java.util.Locale.ROOT) in groupTypes }
 
     /** Find the message array wherever it lives in the response wrapper. */
-    private fun listNode(data: JsonElement?): List<JsonElement> = when (data) {
+    private fun listNode(data: JsonElement?): List<JsonElement>? = when (data) {
         is JsonArray -> data
         is JsonObject -> {
             val direct = (data["objects"] ?: data["records"] ?: data["list"] ?: data["rows"]
@@ -952,10 +956,10 @@ object Inbox {
             when {
                 direct != null -> direct
                 data["data"] != null && data["data"] !is JsonPrimitive -> listNode(data["data"])
-                else -> data.values.firstOrNull { it is JsonArray } as? JsonArray ?: emptyList()
+                else -> data.values.firstOrNull { it is JsonArray } as? JsonArray
             }
         }
-        else -> emptyList()
+        else -> null
     }
 
     private fun parseIso(s: String): Long? = runCatching {
@@ -1034,13 +1038,40 @@ data class JourneyTrip(
     val endLat: Double? = null,
     val endLon: Double? = null,
 ) {
+    /** Some trail services omit both identifiers. Keep distinct journeys in the list and CSV. */
+    val listKey: String get() = if (reportTime != null || tripId != null) "id/$reportTime/$tripId"
+        else "trip/$startTime/$endTime/$startOdometer/$endOdometer/$distanceKm/${hashCode()}"
+
     /** Trip length in ms, or null if either endpoint is missing. */
     val durationMs: Long? get() = if (startTime != null && endTime != null && endTime >= startTime) endTime - startTime else null
 }
 
-/** One page of the trip list + whether more pages exist (for "Load more"). */
-data class JourneyPage(val trips: List<JourneyTrip>, val current: Int, val pages: Int) {
-    val hasMore: Boolean get() = current < pages && trips.isNotEmpty()
+/** Keep the service's page count and row count separate. Some regions supply only one. */
+data class JourneyPage(val trips: List<JourneyTrip>, val current: Int, val pages: Int?, val total: Int? = null)
+
+/** Count distinct journeys across pages, even when later pages omit the original total. */
+class JourneyHistory {
+    private val rows = linkedMapOf<String, JourneyTrip>()
+    private var expected: Int? = null
+    private var lastPage: Int? = null
+    val trips get() = rows.values.toList()
+    val size get() = rows.size
+    var hasMore = false
+        private set
+    var incomplete = false
+        private set
+
+    fun append(page: JourneyPage) {
+        val before = size
+        page.trips.forEach { rows[it.listKey] = it }
+        if (page.total != null) expected = maxOf(expected ?: 0, page.total)
+        if (page.pages != null) lastPage = page.pages
+        val missing = expected?.let { size < it } == true
+        val anotherPage = lastPage?.let { page.current < it } ?: missing
+        hasMore = anotherPage && size > before
+        // Stop if the service repeats a page, or calls a short result complete.
+        incomplete = !hasMore && (missing || anotherPage)
+    }
 }
 
 /** One GPS sample of a trip. */
@@ -1073,17 +1104,16 @@ object Journey {
         }
 
     /** Like [parseTrips] but keeps the paging cursor (`current`/`pages`) so the UI can "Load more". */
-    fun parseTripsPage(data: JsonElement?): JourneyPage {
+    fun parseTripsPage(data: JsonElement?, requestedPage: Int? = null): JourneyPage {
         val trips = parseTrips(data)
         val obj = data as? JsonObject
-        val current = obj?.intOf("current") ?: 1
-        // `pages` = total page count. If the server omits it we can't know there's more, so treat
-        // this as the last page (pages == current) — better than offering an endless "Load more".
-        val pages = obj?.intOf("pages") ?: current
-        require(trips.isNotEmpty() || (current >= pages && (current > 1 || (obj?.intOf("total") ?: 0) == 0))) {
+        val current = requestedPage ?: obj?.intOf("current") ?: 1
+        val pages = obj?.intOf("pages")
+        val total = obj?.intOf("total")
+        require(trips.isNotEmpty() || ((pages == null || current >= pages) && (total == null || total == 0))) {
             "The trip list is incomplete. Refresh and try again."
         }
-        return JourneyPage(trips, current, pages)
+        return JourneyPage(trips, current, pages, total)
     }
 
     /** Tolerant parse of the trackpoint/list `data` (a bare array) → point list. */

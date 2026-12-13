@@ -69,4 +69,13 @@
     <string name="wear_err_no_response">geen antwoord</string>
     <string name="wear_err_failed">mislukt</string>
     <string name="wear_update_phone_charging">Werk ZeekrMate op je telefoon bij om de laadpoort en de kabel te controleren.</string>
+
+    <string name="wear_lock_unknown">Status vergrendeling onbekend</string>
+    <string name="wear_explicit_lock">Auto vergrendelen</string>
+    <string name="wear_explicit_unlock">Auto ontgrendelen</string>
+    <string name="wear_port_unknown">Status laadpoort onbekend</string>
+    <string name="wear_update_phone_climate">Update ZeekrMate op je telefoon om de airco-status te zien.</string>
+    <string name="wear_key_vehicle_mismatch">De watch-sleutel komt niet overeen met de geselecteerde auto.</string>
+    <string name="wear_vehicle_vin">Voertuig · VIN eindigt op %1$s</string>
+    <string name="watch_key_recovery">De watch is de toegang tot de opgeslagen sleutel verloren. Open ZeekrMate op je telefoon om deze opnieuw te synchroniseren.</string>
 </resources>

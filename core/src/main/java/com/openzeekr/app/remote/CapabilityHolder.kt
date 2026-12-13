@@ -26,22 +26,23 @@ class CapabilityHolder(
     private var loaded = false
 
     /** Fetch once per selection and allow retry after a failed refresh. */
-    fun ensureLoaded() {
+    @Synchronized
+    fun ensureLoaded(): Job? {
         val vin = activeVin()
-        if (_state.value.vin != vin) {
-            reload()
-            return
-        }
-        if (vin.isBlank() || loaded || loadJob?.isActive == true) return
+        if (_state.value.vin != vin) return reload()
+        if (vin.isBlank() || loaded) return null
+        loadJob?.takeIf { it.isActive }?.let { return it }
         loadJob = scope.launch {
             val r = control.capabilities(vin)
-            ensureActive()
-            if (vin != activeVin()) return@launch
             when (r) {
                 is CallResult.Ok -> if (r.value.known) {
-                    loaded = true
-                    confirmed[vin] = r.value
-                    _state.value = Snapshot(vin, r.value)
+                    synchronized(this@CapabilityHolder) {
+                        ensureActive()
+                        if (vin != activeVin()) return@launch
+                        confirmed[vin] = r.value
+                        _state.value = Snapshot(vin, r.value)
+                        loaded = true
+                    }
                     // Diagnostic: which fridge-related codes did THIS car report? Lets us tell a
                     // genuinely fridge-less car from a detection bug when the tile is missing.
                     val fridgeCodes = r.value.codes.filter {
@@ -57,19 +58,21 @@ class CapabilityHolder(
                         "loaded ${r.value.codes.size} codes; fridge=${r.value.fridge} matched=$fridgeCodes")
                     com.openzeekr.app.util.Logx.d("caps",
                         "roof: sunroof=${r.value.sunroof} sunshade=${r.value.sunshade} codes=$roofCodes")
-                } else loaded = false
-                is CallResult.Err -> loaded = false
+                }
+                is CallResult.Err -> Unit
             }
         }
+        return loadJob
     }
 
     /** Force a re-fetch — capabilities are per-VIN, so call this after switching the active car. */
-    fun reload() {
+    @Synchronized
+    fun reload(): Job? {
         loadJob?.cancel()
         loadJob = null
         loaded = false
         val vin = activeVin()
         _state.value = Snapshot(vin, confirmed[vin] ?: VehicleCapabilities.UNKNOWN)
-        ensureLoaded()
+        return ensureLoaded()
     }
 }

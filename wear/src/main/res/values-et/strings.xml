@@ -69,4 +69,13 @@
     <string name="wear_err_no_response">vastust pole</string>
     <string name="wear_err_failed">ebaõnnestus</string>
     <string name="wear_update_phone_charging">Laadimispesa ja kaabli oleku kontrollimiseks uuenda telefonis ZeekrMate’i.</string>
+
+    <string name="wear_lock_unknown">Lukustuse olek pole teada</string>
+    <string name="wear_explicit_lock">Lukusta auto</string>
+    <string name="wear_explicit_unlock">Ava auto lukk</string>
+    <string name="wear_port_unknown">Laadimispesa olek pole teada</string>
+    <string name="wear_update_phone_climate">Kliimaseadme oleku nägemiseks uuenda telefonis rakendust ZeekrMate.</string>
+    <string name="wear_key_vehicle_mismatch">Kella võti ei vasta valitud sõidukile.</string>
+    <string name="wear_vehicle_vin">Sõiduk · VIN lõpp %1$s</string>
+    <string name="watch_key_recovery">Kell kaotas juurdepääsu salvestatud võtmele. Ava telefonis ZeekrMate, et võti uuesti sünkroonida.</string>
 </resources>

@@ -69,4 +69,13 @@
     <string name="wear_err_no_response">brak odpowiedzi</string>
     <string name="wear_err_failed">nie udało się</string>
     <string name="wear_update_phone_charging">Zaktualizuj ZeekrMate na telefonie, aby sprawdzić gniazdo ładowania i przewód.</string>
+
+    <string name="wear_lock_unknown">Status blokady nieznany</string>
+    <string name="wear_explicit_lock">Zablokuj samochód</string>
+    <string name="wear_explicit_unlock">Odblokuj samochód</string>
+    <string name="wear_port_unknown">Status portu ładowania nieznany</string>
+    <string name="wear_update_phone_climate">Zaktualizuj ZeekrMate w telefonie, aby widzieć status klimatyzacji.</string>
+    <string name="wear_key_vehicle_mismatch">Klucz w zegarku nie pasuje do wybranego samochodu.</string>
+    <string name="wear_vehicle_vin">Pojazd · VIN kończący się na %1$s</string>
+    <string name="watch_key_recovery">Zegarek utracił dostęp do zapisanego klucza. Otwórz ZeekrMate w telefonie, aby ponownie go zsynchronizować.</string>
 </resources>

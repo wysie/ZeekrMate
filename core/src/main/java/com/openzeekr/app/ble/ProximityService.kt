@@ -32,14 +32,18 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import com.openzeekr.app.net.model.InboxPoll
 import com.openzeekr.app.net.model.InboxWatermark
 import com.openzeekr.app.net.model.notificationDigest
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -139,9 +143,7 @@ class ProximityService : Service() {
                         deps.ble.adapterEnabled, deps.ble.presence) { cfg, report, inside, enabled, nearby ->
                         HomeDepartureWatch.target(cfg, inside, enabled && deps.ble.hasKeyFor(cfg.vin), nearby, report)
                     }
-                    HomeDepartureWatch.observe(targets, deps.sentryAutoArm::passiveZoneFixes) { target ->
-                        deps.recheckParkingOnEncounter(target)
-                    }
+                    HomeDepartureWatch.observe(targets, deps.sentryAutoArm::passiveZoneFixes, deps::verifyDeparture)
                 }
                 launch {
                     combine(deps.parkedInKeyExclusion, deps.motion.state, deps.config.config, deps.ble.adapterEnabled) { inside, motion, cfg, enabled ->
@@ -155,7 +157,6 @@ class ProximityService : Service() {
                     }
                 }
                 launch { presenceByWalking(deps) }
-                launch { sigMotionBaseline(deps) }
                 launch { deps.motion.significantMotion.collect { enterSigActive(deps, lowLatency = true, "sig-motion") } }
                 launch { deps.proximity.walkAwayLocked.collect { enterSigActive(deps, lowLatency = false, "walk-away-lock") } }
                 // A demand connect (e.g. "At the car") that found nothing hands off here: open an active
@@ -241,84 +242,83 @@ class ProximityService : Service() {
 
     private suspend fun keepConnected(deps: Deps) {
         // A car already in range may not generate a new presence edge when Bluetooth returns.
-        var didInitialProbe = false
+        var probedVin: String? = null
+        val scanMissing = missingPresenceScan(desiredScan, deps.ble.registeredScan)
         while (currentCoroutineContext().isActive) {
             // The watch is borrowing the car link (only one BLE peer allowed): stand down —
             // release our session and don't reconnect until it resumes us (or the fail-safe
             // deadline passes, in case the watch app died mid-handover).
             if (WearLinkArbiter.linkSuspended.value) {
-                if (WearLinkArbiter.expired()) {
+                if (WearLinkArbiter.resumeIfExpired()) {
                     Logx.d("svc", "keep-alive: watch link-borrow expired — reclaiming")
-                    WearLinkArbiter.resume()
-                } else {
-                    when (deps.ble.state.value) {
-                        DkBleManager.State.IDLE, DkBleManager.State.ERROR -> {}
-                        else -> { Logx.d("svc", "keep-alive: releasing link for watch"); runCatching { deps.ble.disconnect() } }
-                    }
-                    delay(WATCH_YIELD_POLL_MS)
                     continue
                 }
+                if (!deps.ble.state.value.idle) {
+                    Logx.d("svc", "keep-alive: releasing link for watch")
+                    runCatching { deps.ble.disconnect() }
+                }
+                WearLinkArbiter.linkSuspended.awaitWatchReturn(deps.ble.state, WearLinkArbiter.remainingMs())
+                continue
             }
             // No auto-proximity option enabled -> nothing consumes the scan, so stop it entirely (0 battery)
             // and don't keep-connect; manual control connects on demand. A live GATT (if any) is cheap and
             // left to drop on its own.
             if (!autoProximityWanted(deps)) {
+                probedVin = null
                 if (deps.ble.presenceArmed) runCatching { deps.ble.disarmPresenceScan() }
-                wantedPresenceMode = null
+                desiredScan.value = null
                 combine(deps.config.config, WearLinkArbiter.linkSuspended) { cfg, watchHasLink ->
                     cfg.isAutoProximityEnabled || watchHasLink
                 }.first { it }
                 continue
             }
             val offload = deps.config.config.value.presenceOffloadEnabled
-            if (offload && deps.motion.source == MotionMonitor.Source.SIGMOTION && wantedPresenceMode == null) {
-                wantedPresenceMode = DkBleManager.PresenceMode.BACKGROUND
-            }
             if (deps.parkedInKeyExclusion.value) {
                 // Leaving an exclusion is a new encounter even if we scanned once before
                 // arriving home and the presence scan never produces a second FIRST_MATCH.
-                didInitialProbe = false
+                probedVin = null
                 // An initial read also covers a restarted service with the car already in range.
                 deps.recheckParkingOnEncounter()
                 // Offload may listen for a return, but must never present a key at home.
                 val resume = combine(deps.parkedInKeyExclusion, WearLinkArbiter.linkSuspended, deps.config.config) { inside, borrowed, cfg ->
                     !inside || borrowed || !cfg.isAutoProximityEnabled || cfg.presenceOffloadEnabled != offload
                 }
-                resume.awaitParkedKeyChange(RECONNECT_INTERVAL_MS) { !offload || ensurePresenceArmed(deps) }
+                resume.awaitParkedKeyChange(RECONNECT_INTERVAL_MS, if (offload) scanMissing else flowOf(false)) {
+                    !offload || ensurePresenceArmed(deps)
+                }
                 continue
             }
-            if (deps.ble.hasCredential && deps.ble.bluetoothAvailable) {
-                when (deps.ble.state.value) {
-                    DkBleManager.State.IDLE, DkBleManager.State.ERROR -> {
-                        if (!offload) {
-                            // Legacy (offload off): no presence signal, plain foreground scan-connect.
-                            Logx.d("svc", "keep-alive: (re)connecting DK session")
-                            runCatching { deps.ble.connect(null) }
-                        } else if (!didInitialProbe) {
-                            // First idle tick: the car may already be in range (app launched next to it),
-                            // where FIRST_MATCH won't fire — do one foreground probe.
-                            didInitialProbe = true
-                            Logx.d("svc", "keep-alive: initial presence probe (already-at-car case)")
-                            runCatching { deps.ble.connect(null) }
-                        } else if (deps.motion.state.value == MotionMonitor.Motion.MOVING && deps.ble.carInRange) {
-                            // Walking with the car in range but no link: reconnect aggressively (filtered
-                            // scan-connect, back to back) so the session is up before you reach the door -
-                            // or, walking away, so the walk-away lock can still go over BLE.
-                            Logx.d("svc", "keep-alive: walking + car in range, no link — aggressive scan-connect")
-                            runCatching { deps.ble.connect(null) }
-                        }
-                        // Otherwise nothing: still, or the car isn't in range. The walk-driven presence
-                        // scan (presenceByWalking) + its FIRST_MATCH engage do the waiting.
-                        ensurePresenceArmed(deps)
-                    }
-                    // Engaged (scanning/connecting/connected/session): the wakelock is owned by
-                    // manageWakeLock (held while establishing, then handed to the proximity controller's
-                    // need). We do NOT proactively cycle the link — a genuine stall is caught reactively by
-                    // the controller's liveness check.
-                    else -> ensurePresenceArmed(deps)
-                }
+            val radio = deps.ble
+            val key = radio.keyVin.value
+            val policyChanged = combine(
+                deps.config.config, WearLinkArbiter.linkSuspended, deps.parkedInKeyExclusion, radio.keyVin,
+            ) { cfg, borrowed, inside, currentKey ->
+                !cfg.isAutoProximityEnabled || cfg.presenceOffloadEnabled != offload || borrowed || inside || key != currentKey
             }
-            delay(RECONNECT_INTERVAL_MS)
+            if (key == null) {
+                probedVin = null
+                policyChanged.first { it }
+                continue
+            }
+
+            val probe = probedVin != key && offload
+            val connect = needsKeyConnection(radio.state.value, offload, probe, deps.motion.state.value, radio.carInRange)
+            if (connect && radio.bluetoothAvailable) {
+                if (probe) probedVin = key
+                Logx.d("svc", "keep-alive: " + when {
+                    !offload -> "legacy reconnect"
+                    probe -> "initial presence probe"
+                    else -> "walking with car in range"
+                })
+                runCatching { radio.connect(null) }
+            }
+            val listening = !offload || ensurePresenceArmed(deps)
+            // Wake on actionable events only. A healthy session or an armed scanner waiting for
+            // the car needs no periodic check. Back off after a failed scan/connection.
+            val needed = combine(radio.state, deps.motion.state, radio.presence, scanMissing) { state, motion, nearby, missing ->
+                needsKeyConnection(state, offload, probedVin != key, motion, nearby) || (offload && missing)
+            }
+            policyChanged.awaitKeyWork(needed, if (connect || !listening) RECONNECT_INTERVAL_MS else 0L)
         }
     }
 
@@ -334,11 +334,11 @@ class ProximityService : Service() {
 
     /** Presence-scan mode the walk logic wants right now (null = off); re-applied by [ensurePresenceArmed]
      *  after Bluetooth comes back or the controller drops the scan. */
-    @Volatile private var wantedPresenceMode: DkBleManager.PresenceMode? = null
+    private val desiredScan = MutableStateFlow<DkBleManager.PresenceMode?>(null)
 
     private fun ensurePresenceArmed(deps: Deps): Boolean {
-        val mode = wantedPresenceMode ?: return true
-        return deps.ble.presenceArmed || (deps.ble.bluetoothAvailable && deps.ble.armPresenceScan(mode))
+        val mode = desiredScan.value ?: return true
+        return deps.ble.presenceMode == mode || (deps.ble.bluetoothAvailable && deps.ble.armPresenceScan(mode))
     }
 
     /**
@@ -359,7 +359,7 @@ class ProximityService : Service() {
         var longWalkJob: Job? = null
         var endJob: Job? = null
         fun want(mode: DkBleManager.PresenceMode?) {
-            wantedPresenceMode = mode
+            desiredScan.value = mode
             if (mode == null) deps.ble.disarmPresenceScan()
             else if (deps.ble.bluetoothAvailable) deps.ble.armPresenceScan(mode)
         }
@@ -368,31 +368,34 @@ class ProximityService : Service() {
             longWalkJob?.cancel(); longWalkJob = null
             endJob?.cancel(); endJob = null
         }
-        combine(deps.motion.state, deps.config.config) { m, cfg ->
-            Triple(m, cfg.presenceOffloadEnabled, cfg.isAutoProximityEnabled)
-        }.distinctUntilChanged().collect { (m, offload, active) ->
+        combine(deps.motion.state, deps.motion.sources, deps.config.config) { m, source, cfg ->
+            Triple(m, source, cfg.presenceOffloadEnabled && cfg.isAutoProximityEnabled)
+        }.distinctUntilChanged().collect { (m, source, enabled) ->
+            if (source != MotionMonitor.Source.SIGMOTION || !enabled) {
+                sigActiveJob?.cancel()
+                sigActiveJob = null
+                sigMotionActive.value = false
+            }
             when {
-                // No auto option enabled -> stop the scan entirely (0 battery). `active` is in the distinct
-                // key so toggling a proximity option re-evaluates this promptly.
-                !active || !offload -> {
-                    sigActiveJob?.cancel()
-                    sigActiveJob = null
-                    sigMotionActive.value = false
+                !enabled -> {
                     stopWalk()
                     want(null)
                 }
-                // SIGMOTION tier (no wake-up sensor): the presence scan is owned by [sigMotionBaseline] +
-                // [enterSigActive] (LOW_POWER baseline + wakelock-held ACTIVE windows), so this
-                // walk-state-driven path stands aside to avoid fighting it over the scan registration.
-                deps.motion.source == MotionMonitor.Source.SIGMOTION -> stopWalk()
+                // Significant motion wakes the phone. Keep the low-power fallback between walks.
+                source == MotionMonitor.Source.SIGMOTION -> {
+                    stopWalk()
+                    if (sigActiveJob?.isActive != true && desiredScan.value != DkBleManager.PresenceMode.BACKGROUND) {
+                        want(DkBleManager.PresenceMode.BACKGROUND)
+                    }
+                }
                 // A motion source that merely EXISTS isn't enough: non-wake-up motion/step detectors
                 // (Galaxy Z Fold8, Pixel 10a - issue #21) never fire with the screen off, so the
                 // walk-gated scan would never re-arm in Doze. Treat "no WAKE-UP source" like "no
                 // source": keep the offloaded presence scan always on (controller-level, wakes on
                 // FIRST_MATCH regardless of motion/screen).
-                !deps.motion.hasWakeUpSource -> {
+                !source.wakesPhone -> {
                     stopWalk()
-                    if (wantedPresenceMode != DkBleManager.PresenceMode.BACKGROUND) {
+                    if (desiredScan.value != DkBleManager.PresenceMode.BACKGROUND) {
                         Logx.d("svc", "walk: no WAKE-UP motion source (screen-off motion can't re-arm) — always-on background presence scan")
                         want(DkBleManager.PresenceMode.BACKGROUND)
                     }
@@ -433,27 +436,6 @@ class ProximityService : Service() {
     }
 
     /**
-     * SIGMOTION tier (no wake-up motion sensor). Keeps the always-on LOW_POWER baseline presence scan armed
-     * while idle, so out-of-range returns are caught via FIRST_MATCH. The aggressive scanning + wakelock
-     * only happen inside an ACTIVE window (see [enterSigActive]); this just maintains the baseline between
-     * windows and re-asserts it after a session ends.
-     */
-    private suspend fun sigMotionBaseline(deps: Deps) {
-        deps.ble.state.collect { st ->
-            if (deps.motion.source != MotionMonitor.Source.SIGMOTION) return@collect
-            if (!autoProximityWanted(deps)) return@collect   // no auto option -> no baseline scan (0 battery)
-            if ((st == DkBleManager.State.IDLE || st == DkBleManager.State.ERROR) &&
-                sigActiveJob?.isActive != true &&
-                deps.config.config.value.presenceOffloadEnabled && deps.ble.bluetoothAvailable &&
-                !deps.ble.presenceArmed
-            ) {
-                wantedPresenceMode = DkBleManager.PresenceMode.BACKGROUND
-                deps.ble.armPresenceScan(DkBleManager.PresenceMode.BACKGROUND)
-            }
-        }
-    }
-
-    /**
      * Open a SIGMOTION ACTIVE window (no-wake-up phones). Entered by significant motion ([lowLatency] =
      * true: approach - LOW_LATENCY for [SIG_LOWLAT_MS] then BALANCED), by a walk-away lock, or by a car-BT
      * (HFP) disconnect on exit ([lowLatency] = false: BALANCED throughout).
@@ -473,12 +455,12 @@ class ProximityService : Service() {
         sigActiveJob = scope.launch {
             sigMotionActive.value = true   // manageWakeLock holds the CPU for the whole window
             val mode = if (lowLatency) DkBleManager.PresenceMode.WALKING else DkBleManager.PresenceMode.LONG_WALK
-            wantedPresenceMode = mode
+            desiredScan.value = mode
             if (deps.ble.bluetoothAvailable) deps.ble.armPresenceScan(mode)
             Logx.d("svc", "sig-active ENTER ($reason) scan=$mode")
             val easeScan = if (lowLatency) launch {
                 delay(SIG_LOWLAT_MS)
-                wantedPresenceMode = DkBleManager.PresenceMode.LONG_WALK
+                desiredScan.value = DkBleManager.PresenceMode.LONG_WALK
                 if (deps.ble.bluetoothAvailable) deps.ble.armPresenceScan(DkBleManager.PresenceMode.LONG_WALK)
                 Logx.d("svc", "sig-active: scan BALANCED")
             } else null
@@ -492,7 +474,7 @@ class ProximityService : Service() {
                 if (sigActiveJob === coroutineContext[Job]) {
                     sigMotionActive.value = false
                     if (isActive && autoProximityWanted(deps) && deps.config.config.value.presenceOffloadEnabled) {
-                        wantedPresenceMode = DkBleManager.PresenceMode.BACKGROUND
+                        desiredScan.value = DkBleManager.PresenceMode.BACKGROUND
                         if (deps.ble.bluetoothAvailable) deps.ble.armPresenceScan(DkBleManager.PresenceMode.BACKGROUND)
                     }
                     sigActiveJob = null
@@ -538,34 +520,41 @@ class ProximityService : Service() {
     /** Inbox fallback. Seed the first successful page of each feed without replaying history. */
     private suspend fun pollCarMessages(deps: Deps) {
         val prefs = getSharedPreferences(CAR_MSG_PREFS, Context.MODE_PRIVATE)
-        while (currentCoroutineContext().isActive) {
-            com.openzeekr.app.util.catchingFailure {
-                val cfg = deps.config.current()
-                if (!cfg.overseasReady) return@catchingFailure
-                val account = CarNotifier.accountKey(cfg)
-                val firstPoll = System.currentTimeMillis()
-                val result = deps.inbox.messagePage(polling = true)
-                if (result !is com.openzeekr.app.remote.CallResult.Ok) return@catchingFailure
-                val current = deps.config.current()
-                if (!current.overseasReady || CarNotifier.accountKey(current) != account) return@catchingFailure
-                val baselineKey = "since_$account"
-                val initialPoll = !prefs.contains(baselineKey)
-                val baseline = prefs.getLong(baselineKey, firstPoll)
-                if (initialPoll) prefs.edit().putLong(baselineKey, baseline).apply()
-                for ((feed, rows) in result.value.feeds) {
-                    val key = account + "_" + notificationDigest(feed)
-                    val known = prefs.contains(key)
-                    val last = InboxWatermark(prefs.getLong(key, baseline), prefs.getStringSet(key + "_ids", null).orEmpty())
-                    if (known || !initialPoll) {
-                        rows.filter(last::isNew).sortedBy { it.timeMs }.forEach { CarNotifier.notify(this@ProximityService, it) }
+        deps.config.config.map { cfg ->
+            if (cfg.overseasReady && cfg.accessToken.isNotBlank()) CarNotifier.accountKey(cfg) to cfg.vin else null
+        }.distinctUntilChanged().collectLatest { target ->
+            val (account, vin) = target ?: return@collectLatest
+            var poll = InboxPoll()
+            while (currentCoroutineContext().isActive) {
+                com.openzeekr.app.util.catchingFailure {
+                    val firstPoll = System.currentTimeMillis()
+                    val result = deps.inbox.pollMessages(poll)
+                    if (result !is com.openzeekr.app.remote.CallResult.Ok) return@catchingFailure
+                    val current = deps.config.current()
+                    if (!current.overseasReady || current.accessToken.isBlank() || current.vin != vin ||
+                        CarNotifier.accountKey(current) != account) return@catchingFailure
+                    val baselineKey = "since_$account"
+                    val initialPoll = !prefs.contains(baselineKey)
+                    val baseline = prefs.getLong(baselineKey, firstPoll)
+                    if (initialPoll) prefs.edit().putLong(baselineKey, baseline).apply()
+                    for ((feed, rows) in result.value.feeds) {
+                        val key = account + "_" + notificationDigest(feed)
+                        val known = prefs.contains(key)
+                        val last = InboxWatermark(prefs.getLong(key, baseline), prefs.getStringSet(key + "_ids", null).orEmpty())
+                        if (known || !initialPoll) {
+                            rows.filter(last::isNew).sortedBy { it.timeMs }.forEach { CarNotifier.notify(this@ProximityService, it) }
+                        }
+                        val next = if (known) last.advance(rows) else InboxWatermark.seed(rows)
+                        if (!known || next != last) {
+                            prefs.edit().putLong(key, next.time).putStringSet(key + "_ids", next.ids).apply()
+                        }
                     }
-                    val next = if (known) last.advance(rows) else InboxWatermark.seed(rows)
-                    if (!known || next != last) {
-                        prefs.edit().putLong(key, next.time).putStringSet(key + "_ids", next.ids).apply()
-                    }
+                }.onFailure {
+                    poll = InboxPoll()
+                    Logx.w("messages", "Inbox refresh failed")
                 }
-            }.onFailure { Logx.w("messages", "Inbox refresh failed") }
-            delay(CAR_MSG_POLL_MS)
+                delay(CAR_MSG_POLL_MS)
+            }
         }
     }
 
@@ -605,9 +594,7 @@ class ProximityService : Service() {
         /** Still for this long (after the step detector's own ~5 s) = walk over: presence scan stopped. */
         private const val WALK_END_STILL_MS = 30_000L
         private const val WALK_END_WAKELOCK_TAG = "openzeekr:walk-end"
-        /** While yielded to the watch, poll faster so we notice resume/expiry promptly. */
-        private const val WATCH_YIELD_POLL_MS = 1_000L
-        /** Car message-centre poll cadence (no server push, so we pull). */
+        /** Inbox fallback also covers missed push alerts. */
         private const val CAR_MSG_POLL_MS = 5 * 60 * 1000L
         private const val CAR_MSG_PREFS = "car_notify"
 
@@ -661,12 +648,51 @@ internal suspend fun Flow<MotionMonitor.Motion>.awaitSustainedStillness(dwellMs:
 internal suspend fun Flow<Boolean>.whileBluetoothOn(keepConnected: suspend () -> Unit) =
     distinctUntilChanged().collectLatest { enabled -> if (enabled) keepConnected() }
 
-/** The scanner can lag the adapter's ON signal. Retry locally, then sleep until the policy changes. */
-internal suspend fun Flow<Boolean>.awaitParkedKeyChange(retryMs: Long, restoreScan: () -> Boolean) {
-    var retries = 0
-    while (!restoreScan() && retries < 2) {
+internal fun missingPresenceScan(
+    desired: Flow<DkBleManager.PresenceMode?>,
+    registered: Flow<DkBleManager.PresenceMode?>,
+): Flow<Boolean> = combine(desired, registered) { wanted, active -> wanted != null && wanted != active }
+    .distinctUntilChanged()
+
+/** A scanner failure at Home needs local recovery only. Never exit the pause to reconnect or read the car. */
+internal suspend fun Flow<Boolean>.awaitParkedKeyChange(
+    retryMs: Long,
+    scanMissing: Flow<Boolean> = flowOf(false),
+    restoreScan: () -> Boolean,
+) {
+    var failures = 0
+    while (true) {
+        if (restoreScan()) {
+            failures = 0
+            val event = combine(this, scanMissing) { resume, missing -> resume to missing }
+                .first { (resume, missing) -> resume || missing }
+            if (event.first) return
+        } else if (++failures >= 3) {
+            first { it }
+            return
+        }
         if (withTimeoutOrNull(retryMs) { first { it } } == true) return
-        retries++
     }
-    first { it }
+}
+
+private val DkBleManager.State.idle get() = this == DkBleManager.State.IDLE || this == DkBleManager.State.ERROR
+
+internal fun needsKeyConnection(
+    state: DkBleManager.State, offload: Boolean, initialProbe: Boolean, motion: MotionMonitor.Motion, nearby: Boolean,
+): Boolean = state.idle && (!offload || initialProbe || (motion == MotionMonitor.Motion.MOVING && nearby))
+
+/** Policy changes interrupt even the retry delay. Recheck the current state after backing off. */
+internal suspend fun Flow<Boolean>.awaitKeyWork(needed: Flow<Boolean>, retryMs: Long) {
+    if (retryMs > 0 && withTimeoutOrNull(retryMs) { first { it } } == true) return
+    combine(this, needed) { changed, work -> changed || work }.first { it }
+}
+
+/** A new connection during a handover must yield too. The deadline covers a watch that never resumes. */
+internal suspend fun Flow<Boolean>.awaitWatchReturn(link: StateFlow<DkBleManager.State>, remainingMs: Long) {
+    val afterRelease = link.value
+    withTimeoutOrNull(remainingMs) {
+        combine(this@awaitWatchReturn, link) { suspended, state ->
+            !suspended || (!state.idle && state != afterRelease)
+        }.first { it }
+    }
 }

@@ -17,7 +17,10 @@ internal class ParkedProximityZone(
     private val onHomeCleared: (String) -> Unit = {},
 ) {
     data class SavedHome(val at: Long, val odometer: Int?)
-    private data class Evidence(val inside: Boolean, val at: Long, val source: String, val since: Long)
+    private enum class Source(val label: String) {
+        SAVED("saved parking"), VEHICLE("vehicle"), PHONE("nearby phone")
+    }
+    private data class Evidence(val inside: Boolean, val at: Long, val source: Source, val since: Long)
 
     private var vehicleKey = ""
     private var zones = emptyList<GeoZone>()
@@ -41,12 +44,38 @@ internal class ParkedProximityZone(
         this.vehicleKey = vehicleKey
         this.zones = zones
         val saved = if (zones.isEmpty()) null else loadHome(vehicleKey, zones)
-        parking = saved?.let { Evidence(true, it.at, "saved parking", it.at) }
+        parking = saved?.let { Evidence(true, it.at, Source.SAVED, it.at) }
         latestVehicleReportAt = saved?.at
         odometerKm = saved?.odometer
         odometerAt = saved?.takeIf { it.odometer != null }?.at
         lastTravelAt = null
         vehicleMovingAt = null
+    }
+
+    fun confirmedHomeSince(at: Long): Boolean =
+        parking?.let { it.inside && it.source == Source.VEHICLE && it.at >= at } == true
+
+    /** All status sources use the same Home transition. Historical travel can invalidate
+     * old parking evidence, but only a current report with the key nearby implies a ride. */
+    fun recordReport(
+        snapshot: VehicleSnapshot, vin: String, now: Long, nearbyKey: Boolean,
+        inZone: (Double, Double) -> Boolean,
+    ): Boolean {
+        if (zones.isEmpty() || snapshot.vin != vin) return false
+        val status = snapshot.status ?: return false
+        val at = status.updateTime ?: return false
+        if (at <= 0 || at > now) return false
+        val basic = status.basicVehicleStatus
+        val moving = (basic?.speed ?: 0) > 0
+        val parked = basic?.engineStatus.isNullOrBlank() || basic?.engineStatus.equals("engine-off", true)
+        val position = snapshot.recentProximityPosition(vin, now)
+        val lat = position?.latitude
+        val lng = position?.longitude
+        val inside = if (!moving && parked && lat != null && lng != null) inZone(lat, lng) else null
+        val wasHome = _inside.value
+        recordVehicle(at, moving, inside, status.additionalVehicleStatus?.maintenanceStatus?.odometer)
+        return wasHome && !_inside.value && nearbyKey && snapshot.error == null &&
+            now - at <= PROXIMITY_POSITION_MAX_AGE_MS && (moving || snapshot.locked == false)
     }
 
     fun recordVehicle(at: Long, moving: Boolean, inside: Boolean?, odometer: Int? = null) {
@@ -76,7 +105,7 @@ internal class ParkedProximityZone(
             vehicleMovingAt = at
         } else if (inside != null && vehicleMovingAt != at) {
             vehicleMovingAt = null
-            recordParking(at, inside, "vehicle")
+            recordParking(at, inside, Source.VEHICLE)
         }
     }
 
@@ -88,10 +117,10 @@ internal class ParkedProximityZone(
         // a fresh outside fix on a later encounter can establish a new parking location.
         val parked = parking
         val recentlyInside = parked?.inside == true && at - parked.at in 0L..EVIDENCE_MAX_AGE_MS
-        if (inside || clearlyAway || !recentlyInside) recordParking(at, inside, "nearby phone")
+        if (inside || clearlyAway || !recentlyInside) recordParking(at, inside, Source.PHONE)
     }
 
-    private fun recordParking(at: Long, inside: Boolean, source: String) {
+    private fun recordParking(at: Long, inside: Boolean, source: Source) {
         val previous = parking
         if (previous != null && at < previous.at) return
         val since = previous?.takeIf { it.inside == inside }?.since ?: at
@@ -99,7 +128,7 @@ internal class ParkedProximityZone(
             saveHome(vehicleKey, zones, SavedHome(at, odometerKm?.takeIf { (odometerAt ?: Long.MIN_VALUE) >= since }))
         }
         if (!inside && previous?.inside == true) {
-            onHomeCleared("$source reported parking outside the zone")
+            onHomeCleared("${source.label} reported parking outside the zone")
             saveHome(vehicleKey, zones, null)
         }
         parking = Evidence(inside, at, source, since)
@@ -121,7 +150,7 @@ internal class ParkedProximityZone(
             false -> "outside"
             null -> "unknown"
         }
-        return "$result (${evidence.source}, age=${(now - evidence.at) / 1000}s)"
+        return "$result (${evidence.source.label}, age=${(now - evidence.at) / 1000}s)"
     }
 
     private companion object {
@@ -142,7 +171,10 @@ internal class EncounterParkingRead(
     private var current: Read? = null
     private var pending: Job? = null
 
-    fun start(target: ParkingTarget, verifyDeparture: Boolean = false, read: suspend (Read) -> Unit): Job {
+    fun start(
+        target: ParkingTarget, verifyDeparture: Boolean = false, verifyApproach: Boolean = false,
+        read: suspend (Read) -> Unit,
+    ): Job {
         val at = now()
         val previous = current
         val job = pending
@@ -153,7 +185,10 @@ internal class EncounterParkingRead(
                 if (verifyDeparture) previous.departure = true
                 return job
             }
-            if (!verifyDeparture && at - previous.startedAt < 90_000L) return job
+            // A parking lookup made at first radio contact can predate an approach by
+            // minutes. Share a simultaneous near-entry check, including its timeout.
+            val reuseMs = if (verifyApproach) timeoutMs else 90_000L
+            if (!verifyDeparture && at - previous.startedAt <= reuseMs) return job
         }
         job?.cancel()
         val check = Read(target, at, verifyDeparture)

@@ -63,9 +63,14 @@ internal fun VehicleSnapshot.recentProximityPosition(vin: String, now: Long): Po
     }
 }
 
-private const val PROXIMITY_POSITION_MAX_AGE_MS = 60_000L
+internal const val PROXIMITY_POSITION_MAX_AGE_MS = 60_000L
 
-data class ChargeLimitReading(val vin: String, val tenths: Int? = null, val pendingPercent: Int? = null)
+data class ChargeLimitReading(
+    val vin: String, val tenths: Int? = null, val pendingPercent: Int? = null, val checkedAt: Long? = null,
+) {
+    fun freshTenths(vehicle: String, now: Long): Int? =
+        tenths?.takeIf { vin == vehicle && checkedAt != null && now - checkedAt in 0L until 60_000L }
+}
 
 internal fun parseChargeLimitTenths(data: JsonObject?): Int? =
     (data?.get("soc") as? JsonPrimitive)?.contentOrNull?.trim()?.toIntOrNull()?.takeIf { it in 1..1000 }
@@ -131,7 +136,31 @@ class VehicleStatusHolder(
 
     @Volatile private var lastWatchAttempt: Pair<String, Long>? = null
 
-    suspend fun refreshForWatch(vin: String, refreshClimate: Boolean = false, refreshCharging: Boolean = false) {
+    suspend fun refreshForWatch(vin: String, refreshClimate: Boolean = false, refreshCharging: Boolean = false) = coroutineScope {
+        // The charge limit is a separate endpoint and the foreground reader may be stopped.
+        launch { refreshWatchLimit(vin, refreshCharging) }
+        refreshWatchStatus(vin, refreshClimate, refreshCharging)
+    }
+
+    @Volatile private var lastWatchLimitAttempt: Pair<String, Long>? = null
+
+    private suspend fun refreshWatchLimit(vin: String, explicit: Boolean) {
+        val previous = lastWatchLimitAttempt
+        if (_chargeLimit.value?.pendingPercent != null) return
+        chargeMutex.withLock {
+            if (!isSelected(vin) || _chargeLimit.value?.pendingPercent != null) return
+            if (previous !== lastWatchLimitAttempt && lastWatchLimitAttempt?.first == vin) return
+            if (!explicit) {
+                if (_chargeLimit.value?.freshTenths(vin, System.currentTimeMillis()) != null) return
+                // Avoid hammering the endpoint when a watch is open and the last read failed.
+                if (previous?.first == vin && android.os.SystemClock.elapsedRealtime() - previous.second < 15_000L) return
+            }
+            readChargeLimit(vin)
+            lastWatchLimitAttempt = vin to android.os.SystemClock.elapsedRealtime()
+        }
+    }
+
+    private suspend fun refreshWatchStatus(vin: String, refreshClimate: Boolean, refreshCharging: Boolean) {
         val atRequest = lastWatchAttempt
         val (attempt, waitMs) = statusMutex.withLock {
             if (!isSelected(vin)) return
@@ -235,7 +264,7 @@ class VehicleStatusHolder(
         val result = control.chargeLimit(vin)
         if (!isSelected(vin) || result !is CallResult.Ok) return null
         val previous = _chargeLimit.value?.takeIf { it.vin == vin } ?: ChargeLimitReading(vin)
-        _chargeLimit.value = previous.copy(tenths = result.value)
+        _chargeLimit.value = previous.copy(tenths = result.value, checkedAt = System.currentTimeMillis())
         return result.value
     }
 

@@ -69,4 +69,13 @@
     <string name="wear_err_no_response">inget svar</string>
     <string name="wear_err_failed">misslyckades</string>
     <string name="wear_update_phone_charging">Uppdatera ZeekrMate på telefonen för att kontrollera ladduttaget och kabeln.</string>
+
+    <string name="wear_lock_unknown">Låsstatus okänd</string>
+    <string name="wear_explicit_lock">Lås bilen</string>
+    <string name="wear_explicit_unlock">Lås upp bilen</string>
+    <string name="wear_port_unknown">Status för laddport okänd</string>
+    <string name="wear_update_phone_climate">Uppdatera ZeekrMate på din telefon för att se AC-status.</string>
+    <string name="wear_key_vehicle_mismatch">Klocknyckeln matchar inte den valda bilen.</string>
+    <string name="wear_vehicle_vin">Fordon · VIN slutar på %1$s</string>
+    <string name="watch_key_recovery">Klockan förlorade åtkomsten till sin sparade nyckel. Öppna ZeekrMate på din telefon för att synkronisera igen.</string>
 </resources>

@@ -69,4 +69,13 @@
     <string name="wear_err_no_response">gan freagra</string>
     <string name="wear_err_failed">theip</string>
     <string name="wear_update_phone_charging">Nuashonraigh ZeekrMate ar do ghuthán chun an port luchtaithe agus an cábla a sheiceáil.</string>
+
+    <string name="wear_lock_unknown">Stádas an ghlais anaithnid</string>
+    <string name="wear_explicit_lock">Glasáil an carr</string>
+    <string name="wear_explicit_unlock">Díghlasáil an carr</string>
+    <string name="wear_port_unknown">Stádas an phoirt luchtaithe anaithnid</string>
+    <string name="wear_update_phone_climate">Nuashonraigh ZeekrMate ar do ghuthán chun stádas an aerchóirithe a fheiceáil.</string>
+    <string name="wear_key_vehicle_mismatch">Ní oireann eochair an uaireadóra don charr roghnaithe.</string>
+    <string name="wear_vehicle_vin">Feithicil · Deireadh an VIN %1$s</string>
+    <string name="watch_key_recovery">Chaill an t-uaireadóir rochtain ar an eochair shábháilte. Oscail ZeekrMate ar do ghuthán chun í a shioncronú arís.</string>
 </resources>

@@ -33,11 +33,27 @@ internal class ApproachArrival {
 
     fun onTripFromHome(vin: String, now: Long) {
         if (unlockedVin != null || waitingForDeparture) return
-        ridingVin = vin
+        holdUntilDeparture(vin)
         // Don't suppress a later approach if this phone never connects during the trip.
         reconnectUntil = now + FIRST_TRIP_LINK_MS
+    }
+
+    /** A strong signal inside the car is not another arrival. Reuse the trip guard without
+     * pretending we sent an unlock or taking ownership of walk-away locking. */
+    private fun holdUntilDeparture(vin: String) {
+        ridingVin = vin
+        reconnectUntil = null
         cancelRetry()
         clearRange()
+    }
+
+    /** Recheck after any asynchronous work. Even a later locked report while still inside
+     * (e.g. the doors lock when driving off) must not turn this into a new approach. */
+    fun permitsUnlock(vin: String, state: ApproachVehicleCheck.State): Boolean {
+        if (ridingVin != null || waitingForDeparture || unlockedByApproach) return false
+        if (state == ApproachVehicleCheck.State.PARKED_LOCKED) return true
+        holdUntilDeparture(vin)
+        return false
     }
 
     fun onAuthenticatedDrop(vin: String, now: Long, lossDelay: Long) {

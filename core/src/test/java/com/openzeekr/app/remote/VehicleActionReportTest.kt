@@ -28,6 +28,17 @@ class VehicleActionReportTest {
         }
     }
 
+    @Test fun stopRequiresKnownIdleOrDisconnectedChargingState() {
+        fun confirmed(code: String?, cable: String? = "1") =
+            snapshot(electric = ElectricStatusVo(chargerState = code, statusOfChargerConnection = cable))
+                .confirmsAction(Command.CHARGING_OFF, emptyList())
+        assertFalse(confirmed("99"))
+        assertFalse(confirmed(null))
+        assertFalse(confirmed("2"))
+        assertTrue(confirmed("4"))
+        assertTrue(confirmed(null, "0"))
+    }
+
     @Test fun confirmationRequiresVehicleTimeFromThisActionAndVehicle() {
         val before = snapshot(ClimateStatusVo(preClimateActive = false))
         fun matches(reported: Long?, fetched: Long = 1300, prior: Long? = 900, vin: String = "test", error: String? = null): Boolean {

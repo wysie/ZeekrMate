@@ -41,12 +41,12 @@ private val actionsWithoutStatus = setOf(
 
 internal suspend fun runVehicleAction(
     ctx: Context, deps: Deps, selection: WidgetSelection, command: Command,
-    params: List<ServiceParameter> = emptyList(), cloudOnly: Boolean = false, verifyChargingAction: Boolean = false,
+    params: List<ServiceParameter> = emptyList(), cloudOnly: Boolean = false,
 ): CallResult<Int> {
     fun selected() = WidgetSelection.from(deps.config.current()) == selection
     if (!selected()) return CallResult.Err(ctx.getString(R.string.result_vehicle_changed))
     val chargingAction = chargingActions[command]
-    if (chargingAction != null && (chargingAction == ChargeAction.CLOSE_PORT || verifyChargingAction)) {
+    if (chargingAction != null) {
         val response = deps.vehicleState.refresh(selection.vin)
         if (!selected()) return CallResult.Err(ctx.getString(R.string.result_vehicle_changed))
         if (response is CallResult.Err) return response

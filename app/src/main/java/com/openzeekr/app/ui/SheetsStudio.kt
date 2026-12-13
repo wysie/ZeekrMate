@@ -1,5 +1,6 @@
 package com.openzeekr.app.ui
 
+import com.openzeekr.app.net.model.ChargeAction
 import com.openzeekr.app.net.model.RoofShadeState
 import com.openzeekr.app.net.model.WindowControls
 import com.openzeekr.app.net.model.WindowState
@@ -54,7 +55,6 @@ internal class StudioChargeState(
     /** Range in the user's unit, or null when the car reports none. */
     val range: String?,
     val charging: Boolean,
-    val plugged: Boolean,
     val powerKw: Double?,
     val phases: Int?,
     val amps: Int?,
@@ -65,7 +65,7 @@ internal class StudioChargeState(
     val limitError: String?,
     val batteryConditioning: Boolean, val preheatOn: Boolean?,
     val portOpen: Boolean?,
-    val canClosePort: Boolean,
+    val action: ChargeAction?,
     val portSupported: Boolean,
     /** Developer mode: show the AC charge-current control. */
     val currentRange: IntRange?,
@@ -140,8 +140,8 @@ internal fun ColumnScope.StudioChargeBody(s: StudioChargeState, a: StudioChargeA
                 when (s.portOpen) { true -> Brand.energy; false -> Brand.good; null -> Brand.muted })
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StudioButton(stringResource(R.string.vehicle_open_port), Modifier.weight(1f), StudioButtonStyle.Tonal, enabled = s.portOpen == false, onClick = a.onPortOpen)
-            StudioButton(stringResource(R.string.vehicle_close_port), Modifier.weight(1f), StudioButtonStyle.Tonal, enabled = s.canClosePort, onClick = a.onPortClose)
+            StudioButton(stringResource(R.string.vehicle_open_port), Modifier.weight(1f), StudioButtonStyle.Tonal, enabled = s.action == ChargeAction.OPEN_PORT, onClick = a.onPortOpen)
+            StudioButton(stringResource(R.string.vehicle_close_port), Modifier.weight(1f), StudioButtonStyle.Tonal, enabled = s.action == ChargeAction.CLOSE_PORT, onClick = a.onPortClose)
         }
     }
 
@@ -161,8 +161,12 @@ internal fun ColumnScope.StudioChargeBody(s: StudioChargeState, a: StudioChargeA
         StudioButton(stringResource(R.string.vehicle_set_charge_current, s.setAmps), Modifier.fillMaxWidth(), StudioButtonStyle.Tonal, onClick = a.onSetAmps)
     }
 
-    if (s.charging) StudioButton(stringResource(R.string.vehicle_stop_charging), Modifier.fillMaxWidth(), StudioButtonStyle.Danger, onClick = a.onStop)
-    else StudioButton(stringResource(R.string.vehicle_start_charging), Modifier.fillMaxWidth(), onClick = a.onStart)
+    when (s.action) {
+        ChargeAction.STOP -> StudioButton(stringResource(R.string.vehicle_stop_charging), Modifier.fillMaxWidth(), StudioButtonStyle.Danger, onClick = a.onStop)
+        ChargeAction.START -> StudioButton(stringResource(R.string.vehicle_start_charging), Modifier.fillMaxWidth(), onClick = a.onStart)
+        null -> StudioButton(stringResource(R.string.ctrl_refresh), Modifier.fillMaxWidth(), StudioButtonStyle.Tonal, onClick = a.onRefresh)
+        else -> Unit
+    }
 }
 
 // -------------------------------------------------------------------------------------------- windows

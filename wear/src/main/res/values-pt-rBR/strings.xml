@@ -69,4 +69,13 @@
     <string name="wear_err_no_response">sem resposta</string>
     <string name="wear_err_failed">falhou</string>
     <string name="wear_update_phone_charging">Atualize o ZeekrMate no celular para verificar a porta de carregamento e o cabo.</string>
+
+    <string name="wear_lock_unknown">Status de travamento desconhecido</string>
+    <string name="wear_explicit_lock">Travar carro</string>
+    <string name="wear_explicit_unlock">Destravar carro</string>
+    <string name="wear_port_unknown">Status da porta de carga desconhecido</string>
+    <string name="wear_update_phone_climate">Atualize o ZeekrMate no seu telefone para ver o status do ar-condicionado.</string>
+    <string name="wear_key_vehicle_mismatch">A chave do relógio não corresponde ao carro selecionado.</string>
+    <string name="wear_vehicle_vin">Veículo · VIN termina em %1$s</string>
+    <string name="watch_key_recovery">O relógio perdeu o acesso à chave salva. Abra o ZeekrMate no seu telefone para sincronizá-la novamente.</string>
 </resources>
