@@ -187,7 +187,8 @@ Place the slide-to-lock control after the car when lock state is known. Group Cl
 - Location puts the reported position, timestamp and actions above the map. The map shrinks to a short availability message during loading or failure. Directions opens a maps app. Find car offers Flash lights and Honk and flash.
 - Security leads with reported lock state. Digital Key sits under Access. Sentry, auto-arm and supported PIN-controlled features sit under Protection.
 - Schedule keeps departure editing and enabling as separate actions and confirms deletion by schedule name. The charging overview shows the window, timeline and current setting. Edit charging schedule reveals the time and switch controls. The timeline handles overnight periods.
-- Settings opens with Appearance and Units, then lists Android Auto and supported Vehicle updates. Diagnostics expands on request. App updates sit in About.
+- Settings groups the active vehicle, preferences and support below Account. Use flat rows with 48 dp touch targets, monochrome icons and muted values. Longer values wrap below the label.
+- Appearance, Units and Quick actions & widget open bottom sheets. Slide to unlock stays on the main page. Account, Vehicle appearance, Logs and diagnostics, App updates and About ZeekrMate open dedicated pages. Both themes use this navigation.
 
 ### Home-screen widget
 

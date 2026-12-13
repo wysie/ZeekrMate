@@ -3,6 +3,14 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.29
+
+- Settings now groups your account, vehicle, preferences and support in one list. Classic, Light and Dark share the same layout.
+- Open **Settings → Vehicle appearance** to preview paint colours and, on the 009, grille finishes.
+- Customise the dashboard and widget together under **Quick actions & widget**. Slide to unlock stays on the main Settings screen.
+- Find release notes and downloads under **App updates**. Alert delivery and encrypted log exports are under **Logs and diagnostics**.
+- Long settings values wrap below their labels. The bottom navigation keeps labels on one line at larger text sizes.
+
 ## ZeekrMate 0.4.28
 
 - When your car is parked in an exclusion zone such as Home, walking nearby no longer starts a high-power Bluetooth scan. The same applies while your watch is using the key. The phone also stops scanning when Bluetooth is off or the key is removed.

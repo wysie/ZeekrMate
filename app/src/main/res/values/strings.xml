@@ -37,6 +37,11 @@
     <string name="settings_slide_to_unlock">Slide to unlock</string>
     <string name="settings_slide_to_unlock_hint">Turn off to unlock with one tap in Vehicle and the widget.</string>
     <string name="inbox_older">Load older messages</string>
+    <string name="settings_vehicle_appearance" tools:ignore="MissingTranslation">Vehicle appearance</string>
+    <string name="settings_shortcuts_widget" tools:ignore="MissingTranslation">Quick actions &amp; widget</string>
+    <string name="settings_support" tools:ignore="MissingTranslation">Support</string>
+    <string name="settings_app_updates" tools:ignore="MissingTranslation">App updates</string>
+    <string name="settings_about_zeekrmate" tools:ignore="MissingTranslation">About ZeekrMate</string>
     <string name="settings_vehicle_tools">Vehicle tools</string>
     <string name="settings_vehicle_updates">Vehicle updates</string>
     <string name="sec_digital_key_sub">Set up and manage your phone key</string>
@@ -580,7 +585,7 @@
     <string name="onb_region_desc">Pick the market your car and account belong to. This selects the right Zeekr servers. Each region also needs its OWN extracted keys (zeekr_key_extractor --region %1$s) - you\'ll add them next.</string>
     <string name="onb_region_status_verified">"%1$s  ·  verified"</string>
     <string name="onb_region_status_experimental">"%1$s  ·  experimental"</string>
-    <string name="onb_region_unverified_warn">⚠️ This region is reconstructed from the stock app\'s host tables and has not been verified against a real car. Login and the digital key may need a host corrected later under Settings › Region › Advanced.</string>
+    <string name="onb_region_unverified_warn">⚠️ This region is reconstructed from the stock app\'s host tables and has not been verified against a real car. Login and the digital key may need a host corrected later under Settings › Account › Region › Advanced.</string>
     <string name="onb_secrets_title">App keys</string>
     <string name="onb_secrets_desc">This build ships with no keys. Paste your own extracted zeekr_secrets.json to reach the cloud. Nothing is sent anywhere - it\'s stored encrypted on this device.</string>
     <string name="onb_secrets_hint">Paste zeekr_secrets.json</string>

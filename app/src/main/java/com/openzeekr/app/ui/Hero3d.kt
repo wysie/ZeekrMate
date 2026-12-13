@@ -291,28 +291,35 @@ object Hero3dAssets {
 
     private val thumbnails = android.util.LruCache<String, Bitmap>(4)
 
+    /** A single full-size frame for the Settings preview. The widget caches a scaled copy below. */
+    internal suspend fun preview(ctx: Context, renderKey: String, paint: Color, fallback: String?): Bitmap? =
+        withContext(Dispatchers.Default) { decodePreview(ctx, renderKey, paint, fallback) }
+
+    private fun decodePreview(ctx: Context, renderKey: String, paint: Color, fallback: String?): Bitmap? {
+        val key = packKey(renderKey)
+        return sequenceOf("$key/orbit", key).firstNotNullOfOrNull { candidate ->
+            val dir = packDirectory(ctx, candidate) ?: return@firstNotNullOfOrNull null
+            runCatching {
+                val manifest = JSONObject(ctx.assets.open("$dir/manifest.json").bufferedReader().use { it.readText() })
+                val angle = if (manifest.has("orbit")) {
+                    manifest.optJSONObject("thumbnail") ?: manifest.optJSONObject("body")
+                } else {
+                    val frames = manifest.optJSONObject("spin")?.optJSONArray("frames") ?: return@runCatching null
+                    (1 until frames.length()).firstNotNullOfOrNull { frames.optJSONObject(it) }
+                }
+                val (tint, curve) = paintProfile(manifest, paint)
+                painted(ctx, dir, angle, tint, curve)?.bmp?.asAndroidBitmap()
+            }.getOrNull()
+        } ?: fallback?.let { path ->
+            runCatching { ctx.assets.open(path).use { BitmapFactory.decodeStream(it) } }.getOrNull()
+        }
+    }
+
     internal suspend fun thumbnail(ctx: Context, renderKey: String, paint: Color, fallback: String?): Bitmap? =
         withContext(Dispatchers.Default) {
             val id = "$renderKey|${paint.value}|$fallback"
             thumbnails.get(id)?.let { return@withContext it }
-            val key = packKey(renderKey)
-            val frame = sequenceOf("$key/orbit", key).firstNotNullOfOrNull { candidate ->
-                val dir = packDirectory(ctx, candidate) ?: return@firstNotNullOfOrNull null
-                runCatching {
-                    val manifest = JSONObject(ctx.assets.open("$dir/manifest.json").bufferedReader().use { it.readText() })
-                    val angle = if (manifest.has("orbit")) {
-                        manifest.optJSONObject("thumbnail") ?: manifest.optJSONObject("body")
-                    } else {
-                        val frames = manifest.optJSONObject("spin")?.optJSONArray("frames") ?: return@runCatching null
-                        (1 until frames.length()).firstNotNullOfOrNull { frames.optJSONObject(it) }
-                    }
-                    val (tint, curve) = paintProfile(manifest, paint)
-                    painted(ctx, dir, angle, tint, curve)?.bmp?.asAndroidBitmap()
-                }.getOrNull()
-            } ?: fallback?.let { path ->
-                runCatching { ctx.assets.open(path).use { BitmapFactory.decodeStream(it) } }.getOrNull()
-            }
-            if (frame == null) return@withContext null
+            val frame = decodePreview(ctx, renderKey, paint, fallback) ?: return@withContext null
             val scale = minOf(1f, 480f / frame.width, 256f / frame.height)
             val resized = if (scale < 1f) Bitmap.createScaledBitmap(
                 frame, (frame.width * scale).roundToInt().coerceAtLeast(1),

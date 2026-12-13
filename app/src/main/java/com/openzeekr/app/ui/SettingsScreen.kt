@@ -2,17 +2,17 @@ package com.openzeekr.app.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -22,34 +22,30 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,37 +59,43 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.openzeekr.app.App
 import com.openzeekr.app.Deps
 import com.openzeekr.app.R
-import androidx.compose.runtime.key
-import com.openzeekr.app.net.model.VehicleInfo
-import com.openzeekr.app.net.model.GrilleFinish
+import com.openzeekr.app.config.ConfigStore
 import com.openzeekr.app.config.SecretsConfig
+import com.openzeekr.app.net.Region
+import com.openzeekr.app.net.UpdateResult
+import com.openzeekr.app.net.model.GrilleFinish
+import com.openzeekr.app.net.model.VehicleInfo
 import com.openzeekr.app.remote.CallResult
 import com.openzeekr.app.ui.theme.Brand
 import com.openzeekr.app.ui.theme.ThemeKeys
 import com.openzeekr.app.ui.theme.paletteFor
-import com.openzeekr.app.net.UpdateResult
-import com.openzeekr.app.App
 import com.openzeekr.app.util.Logx
+import java.util.Locale
 import kotlinx.coroutines.launch
 
-/** The part of the Settings page a status line is about (the Studio layout shows it in that card). */
-internal enum class SettingsStatusArea { Account, Diagnostics, Secrets, About, Developer }
+/** Each action reports to its own section, even if another check completes in the meantime. */
+private enum class SettingsStatusArea { Account, Diagnostics, Secrets, Updates, Developer }
 
 /** One unit setting: its label, the choices as key to label, the stored key and the setter. */
-internal class UnitChoice(val label: String, val options: List<Pair<String, String>>, val selected: String, val onSelect: (String) -> Unit) {
+private class UnitChoice(val label: String, val options: List<Pair<String, String>>, val selected: String, val onSelect: (String) -> Unit) {
     val selectedIndex: Int get() = options.indexOfFirst { selected.equals(it.first, ignoreCase = true) }
 }
 
@@ -103,12 +105,7 @@ internal class SettingsField(
     val isError: Boolean = false, val onChange: (String) -> Unit,
 )
 
-/**
- * Settings — profile (login/logout), display units, app options (debug log), app-secret
- * configuration (only for clean-repo builds), and about/credits. All working logic (login,
- * import/export, log) is written once here; the Classic layout is below and the Studio layout
- * is in SettingsStudio.kt.
- */
+/** One Settings hierarchy for every theme. Keep the actions alive while navigating between pages. */
 @Composable
 fun SettingsScreen(
     deps: Deps,
@@ -117,13 +114,15 @@ fun SettingsScreen(
     onOpenAndroidAuto: () -> Unit,
     onShowAppUpdate: () -> Unit,
     onOpenVehicleUpdates: (() -> Unit)?,
+    store: ConfigStore = deps.config,
 ) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
-    val store = deps.config
     val liveCfg by store.config.collectAsState()
     var cfg by remember { mutableStateOf(store.current()) }
-    var status by remember { mutableStateOf("") }
+    val messages = remember { androidx.compose.runtime.mutableStateMapOf<SettingsStatusArea, String>() }
+    var destination by rememberSaveable { mutableStateOf(SettingsDestination.Home) }
+    val homeScroll = rememberScrollState()
     var signingIn by remember { mutableStateOf(false) }
     var signingOut by remember { mutableStateOf(false) }
     var showHeroLab by remember { mutableStateOf(false) }
@@ -133,10 +132,8 @@ fun SettingsScreen(
     // Hidden developer-mode unlock: tap the version 10x (like Android's build-number trick).
     var verTaps by remember { mutableStateOf(0) }
 
-    // Which part of the page the status line is about. Classic prints the line in one fixed place and ignores
-    // this; the Studio layout shows it in the card that caused it.
-    var statusArea by remember { mutableStateOf(SettingsStatusArea.Account) }
-    fun say(area: SettingsStatusArea, text: String) { statusArea = area; status = text }
+    fun say(area: SettingsStatusArea, text: String) { messages[area] = text }
+    fun back() { destination = SettingsDestination.Home }
 
     fun set(update: (SecretsConfig) -> SecretsConfig) { cfg = update(cfg) }
     val loggedIn = liveCfg.accessToken.isNotBlank()
@@ -183,7 +180,7 @@ fun SettingsScreen(
     fun pickTheme(key: String) {
         store.update { it.copy(theme = key) }
         // The home-screen widget wears the same look; redraw any that are placed.
-        scope.launch { com.openzeekr.app.widget.QuickActionWidget.refreshAll(ctx.applicationContext) }
+        deps.appScope.launch { com.openzeekr.app.widget.QuickActionWidget.refreshAll(ctx.applicationContext) }
     }
 
     // Turning OFF is immediate; turning ON first shows the sensitive-data warning.
@@ -259,19 +256,26 @@ fun SettingsScreen(
         store.update { it.copy(devMode = false) }; verTaps = 0; say(SettingsStatusArea.Developer, ctx.getString(R.string.settings_dev_mode_off))
     }
 
+    var checkingUpdates by remember { mutableStateOf(false) }
     fun checkUpdates() {
-        say(SettingsStatusArea.About, ctx.getString(R.string.settings_checking_updates))
+        if (checkingUpdates) return
+        checkingUpdates = true
+        say(SettingsStatusArea.Updates, ctx.getString(R.string.settings_checking_updates))
         scope.launch {
-            val message = when (val result = deps.checkForUpdate()) {
-                is UpdateResult.Available -> {
-                    onShowAppUpdate()
-                    ctx.getString(R.string.settings_update_found, result.release.version)
+            try {
+                val message = when (val result = deps.checkForUpdate()) {
+                    is UpdateResult.Available -> {
+                        onShowAppUpdate()
+                        ctx.getString(R.string.settings_update_available) + " · " + result.release.version
+                    }
+                    UpdateResult.Current -> ctx.getString(R.string.settings_update_latest)
+                    UpdateResult.NoRelease -> ctx.getString(R.string.settings_update_no_release)
+                    UpdateResult.Unavailable -> ctx.getString(R.string.settings_update_unavailable)
                 }
-                UpdateResult.Current -> ctx.getString(R.string.settings_update_latest)
-                UpdateResult.NoRelease -> ctx.getString(R.string.settings_update_no_release)
-                UpdateResult.Unavailable -> ctx.getString(R.string.settings_update_unavailable)
+                say(SettingsStatusArea.Updates, message)
+            } finally {
+                checkingUpdates = false
             }
-            say(SettingsStatusArea.About, message)
         }
     }
     fun openLink(url: String) {
@@ -285,7 +289,11 @@ fun SettingsScreen(
         }
     }
 
-    if (showHeroLab) { HeroLabScreen(modifier, onBack = { showHeroLab = false }); return }
+    if (showHeroLab && liveCfg.devMode) {
+        BackHandler { showHeroLab = false }
+        HeroLabScreen(modifier, onBack = { showHeroLab = false })
+        return
+    }
 
     // ---- what both looks show ----
 
@@ -301,14 +309,13 @@ fun SettingsScreen(
         if (liveCfg.vin.isNotBlank()) { if (isNotEmpty()) append(accountSeparator); append(vinPrefix).append(liveCfg.vin.takeLast(4)) }
         if (isEmpty()) append(accountConnected)
     } else signInPrompt
-    val initial = liveCfg.email.trim().firstOrNull()?.uppercaseChar()
     val canSignIn = !signingIn && cfg.email.isNotBlank() && cfg.password.isNotBlank()
     val signInLabel = if (signingIn) stringResource(R.string.settings_signing_in) else stringResource(R.string.settings_sign_in)
 
     val units = listOf(
         UnitChoice(stringResource(R.string.settings_unit_distance), listOf("km" to stringResource(R.string.settings_unit_km), "mi" to stringResource(R.string.settings_unit_miles)), liveCfg.distanceUnit) { v -> store.update { it.copy(distanceUnit = v) } },
-        UnitChoice(stringResource(R.string.settings_unit_tyre_pressure), listOf("bar" to stringResource(R.string.settings_unit_bar), "psi" to stringResource(R.string.settings_unit_psi), "kpa" to stringResource(R.string.settings_unit_kpa)), liveCfg.pressureUnit) { v -> store.update { it.copy(pressureUnit = v) } },
         UnitChoice(stringResource(R.string.settings_unit_temperature), listOf("c" to stringResource(R.string.settings_unit_celsius), "f" to stringResource(R.string.settings_unit_fahrenheit)), liveCfg.tempUnit) { v -> store.update { it.copy(tempUnit = v) } },
+        UnitChoice(stringResource(R.string.settings_unit_tyre_pressure), listOf("bar" to stringResource(R.string.settings_unit_bar), "psi" to stringResource(R.string.settings_unit_psi), "kpa" to stringResource(R.string.settings_unit_kpa)), liveCfg.pressureUnit) { v -> store.update { it.copy(pressureUnit = v) } },
     )
 
     val dashFallback = stringResource(R.string.settings_value_dash)
@@ -316,237 +323,158 @@ fun SettingsScreen(
     val buildLabel = if (baked) stringResource(R.string.settings_build_private) else stringResource(R.string.settings_build_clean)
     // In-app update check against the GitHub releases (runs once on launch; button re-checks).
     val update by deps.updateAvailable.collectAsState()
-    var showShortcutPicker by remember(liveCfg.vin) { mutableStateOf(false) }
-    if (showShortcutPicker) VehicleShortcutSettings(deps, liveCfg) { showShortcutPicker = false }
-    val vehicleAppearance: @Composable () -> Unit = {
-        val vin = liveCfg.vin
-        if (loggedIn && vin.isNotBlank()) {
-            StudioNavRow(stringResource(R.string.shortcut_edit), onClick = { showShortcutPicker = true })
-        }
-        val model = vehicleInfo?.takeIf { vin.isNotBlank() && it.vin == vin }?.let {
-            CarCatalog.findModel(it.model, it.appModelCode, it.appInnerCode)
-        }
-        if (model != null) key(vin) {
-            val savedPaint = liveCfg.vehiclePaintOverrides[vin]
-            val paint = CarCatalog.colorFor(model, vehicleInfo.colorName, vehicleInfo.alternatePaintValues, savedPaint)
-            VehiclePaintPicker(model, paint, savedPaint) { choice ->
-                store.update { current ->
-                    val overrides = current.vehiclePaintOverrides
-                    if (current.vin != vin) current else current.copy(
-                        vehiclePaintOverrides = if (choice == null) overrides - vin else overrides + (vin to choice),
-                    )
+    val vin = liveCfg.vin
+    val hasCar = loggedIn && vin.isNotBlank()
+    val info = vehicleInfo?.takeIf { hasCar && it.vin == vin }
+    val model = info?.let { CarCatalog.findModel(it.model, it.appModelCode, it.appInnerCode) }
+    val savedPaint = liveCfg.vehiclePaintOverrides[vin]
+    val paint = model?.let { CarCatalog.colorFor(it, info.colorName, info.alternatePaintValues, savedPaint) }
+    val savedGrille = liveCfg.vehicleGrilleOverrides[vin]
+    val grille = savedGrille ?: info?.grilleFinish ?: GrilleFinish.BODY_COLOUR
+
+    val page = when (destination) {
+        SettingsDestination.Vehicle -> destination.takeIf { model != null }
+        SettingsDestination.Shortcuts -> destination.takeIf { hasCar }
+        else -> destination
+    } ?: SettingsDestination.Home
+    val detail = when (page) {
+        SettingsDestination.Home, SettingsDestination.Theme, SettingsDestination.Units, SettingsDestination.Shortcuts -> false
+        else -> true
+    }
+    BackHandler(enabled = detail, onBack = ::back)
+    if (detail) key(page) {
+        SettingsDetail(modifier, stringResource(page.title), ::back) {
+            when (page) {
+                SettingsDestination.Account -> {
+                    if (loggedIn) {
+                        StudioCardTitle(accountTitle, accountLine)
+                        StudioButton(stringResource(R.string.settings_check_for_shared_cars), Modifier.fillMaxWidth(),
+                            StudioButtonStyle.Tonal, onClick = ::checkSharedCars)
+                    } else {
+                        StudioCardTitle(stringResource(R.string.settings_sign_in), accountLine)
+                        LoginField(cfg.email, { v -> set { it.copy(email = v) } }, LoginFieldKind.Email, Modifier.fillMaxWidth())
+                        LoginField(cfg.password, { v -> set { it.copy(password = v) } }, LoginFieldKind.Password,
+                            Modifier.fillMaxWidth(), onDone = ::signIn)
+                        StudioButton(signInLabel, Modifier.fillMaxWidth(), enabled = canSignIn || signingIn,
+                            busy = signingIn, onClick = ::signIn)
+                    }
+                    messages[SettingsStatusArea.Account]?.let { SettingsStatusNote(it) }
+                    RegionSection(liveCfg, store) { deps.onEndpointChanged() }
+                    if (!baked) {
+                        SecretsSection(cfg, { upd -> cfg = upd(cfg) }, messages[SettingsStatusArea.Secrets], ::saveSecrets)
+                        if (!Brand.isStudio) messages[SettingsStatusArea.Secrets]?.let { SettingsStatusNote(it) }
+                        importExport(store) { cfg = store.current() }
+                    }
+                    if (loggedIn) TextButton(
+                        onClick = { confirmSignOut = true }, enabled = !signingOut,
+                        colors = ButtonDefaults.textButtonColors(contentColor = Brand.crit),
+                    ) { Text(stringResource(R.string.settings_sign_out)) }
                 }
+                SettingsDestination.Vehicle -> if (model != null && paint != null) key(vin) {
+                    SettingsVehiclePreview(model, paint, grille)
+                    VehiclePaintPicker(model, paint, savedPaint) { choice ->
+                        store.update { current ->
+                            val overrides = current.vehiclePaintOverrides
+                            if (current.vin != vin) current else current.copy(
+                                vehiclePaintOverrides = if (choice == null) overrides - vin else overrides + (vin to choice),
+                            )
+                        }
+                    }
+                    if (model.key == "009") {
+                        VehicleGrillePicker(grille, savedGrille) { choice ->
+                            store.update { current ->
+                                val overrides = current.vehicleGrilleOverrides
+                                if (current.vin != vin) current else current.copy(
+                                    vehicleGrilleOverrides = if (choice == null) overrides - vin else overrides + (vin to choice),
+                                )
+                            }
+                        }
+                    }
+                }
+                SettingsDestination.Diagnostics -> {
+                    if (loggedIn) AlertDiagnostics()
+                    StudioSwitchRow(stringResource(R.string.settings_http_logging), liveCfg.logHttp,
+                        subtitle = stringResource(R.string.settings_http_logging_desc), onCheckedChange = ::setHttpLogging)
+                    StudioSwitchRow(stringResource(R.string.settings_ble_logging), liveCfg.logBle,
+                        subtitle = stringResource(R.string.settings_ble_logging_desc), onCheckedChange = ::setBleLogging)
+                    if (liveCfg.logHttp || liveCfg.logBle) LogViewer()
+                    StudioRow(stringResource(R.string.settings_check_key_connection), onClick = ::pingVehicle)
+                    StudioRow(stringResource(R.string.settings_ccc_btn), onClick = ::fetchCcc)
+                    messages[SettingsStatusArea.Diagnostics]?.let { SettingsStatusNote(it) }
+                }
+                SettingsDestination.Updates -> {
+                    StudioCardTitle(stringResource(R.string.settings_studio_version_line, ver), buildLabel)
+                    StudioNavRow(stringResource(R.string.ota_release_notes)) {
+                        openLink("https://github.com/wysie/ZeekrMate/releases/tag/v" + Uri.encode(ver))
+                    }
+                    update?.let {
+                        StudioNavRow(stringResource(R.string.settings_update_available), icon = Icons.Filled.Download,
+                            value = it.version, valueColor = Brand.accent, onClick = onShowAppUpdate)
+                    }
+                    StudioButton(stringResource(R.string.settings_check_updates_btn), Modifier.fillMaxWidth(),
+                        enabled = !checkingUpdates, busy = checkingUpdates, onClick = ::checkUpdates)
+                    messages[SettingsStatusArea.Updates]?.let { SettingsStatusNote(it) }
+                }
+                SettingsDestination.About -> {
+                    ProjectCredits(::openLink)
+                    // Keep the tap target still while the countdown and developer options appear below.
+                    Column(
+                        Modifier.fillMaxWidth().clickable(onClick = ::versionTap).padding(vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(stringResource(R.string.settings_studio_version_line, ver), fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold, color = Brand.muted)
+                        Text(buildLabel, fontSize = 12.sp, color = Brand.muted)
+                        Text(messages[SettingsStatusArea.Developer].orEmpty(), fontSize = 13.sp, color = Brand.accent,
+                            textAlign = TextAlign.Center, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    }
+                    if (liveCfg.devMode) {
+                        StudioCardTitle(stringResource(R.string.settings_studio_dev_tools), stringResource(R.string.settings_studio_dev_hint))
+                        StudioSwitchRow(stringResource(R.string.settings_developer_mode), true,
+                            subtitle = stringResource(R.string.settings_dev_mode_on_tap), onCheckedChange = { devModeOff() })
+                        StudioNavRow(stringResource(R.string.settings_hero_lab), onClick = { showHeroLab = true })
+                    }
+                }
+                else -> Unit
             }
-            if (model.key == "009") {
-                val savedGrille = liveCfg.vehicleGrilleOverrides[vin]
-                VehicleGrillePicker(savedGrille ?: vehicleInfo.grilleFinish ?: GrilleFinish.BODY_COLOUR, savedGrille) { choice ->
-                    store.update { current ->
-                        val overrides = current.vehicleGrilleOverrides
-                        if (current.vin != vin) current else current.copy(
-                            vehicleGrilleOverrides = if (choice == null) overrides - vin else overrides + (vin to choice),
-                        )
+        }
+    } else {
+        val locale = LocalConfiguration.current.locales[0]
+        val country = Locale("", liveCfg.countryCode).getDisplayCountry(locale)
+            .ifBlank { Region.byCode(liveCfg.regionCode).displayName }
+        val carTitle = listOfNotNull(liveCfg.carNickname.takeIf { hasCar && it.isNotBlank() }, model?.displayName)
+            .distinctBy { it.lowercase() }.joinToString(" · ").ifBlank { stringResource(R.string.nav_tab_vehicle) }
+        SettingsHome(
+            modifier = modifier, scroll = homeScroll,
+            accountSummary = if (loggedIn) signedInFallback + " · " + country else accountTitle,
+            vehicleTitle = carTitle,
+            paintName = if (model != null && paint != null) paintLabel(model, paint, savedPaint) else null,
+            hasCar = hasCar, slideToUnlock = liveCfg.slideToUnlock, themeName = themeLabel(liveCfg.theme),
+            unitSummary = units.joinToString(" · ") { u ->
+                u.options.getOrNull(u.selectedIndex)?.second ?: dashFallback
+            },
+            version = ver, updateAvailable = update != null, onOpen = { destination = it },
+            onSlideToUnlock = { enabled ->
+                store.update { it.copy(slideToUnlock = enabled) }
+                deps.appScope.launch { com.openzeekr.app.widget.QuickActionWidget.refreshAll(ctx.applicationContext) }
+            },
+            onAndroidAuto = onOpenAndroidAuto, onVehicleUpdates = onOpenVehicleUpdates,
+        )
+        when (page) {
+            SettingsDestination.Shortcuts -> VehicleShortcutSettings(store, liveCfg, ::back)
+            SettingsDestination.Theme -> StudioSheet(::back, stringResource(page.title), stringResource(R.string.settings_appearance_hint)) {
+                ThemePicker(liveCfg.theme) { pickTheme(it); back() }
+            }
+            SettingsDestination.Units -> StudioSheet(::back, stringResource(page.title)) {
+                units.forEach { u ->
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(u.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Brand.muted)
+                        StudioSegmented(u.options.map { it.second }, u.selectedIndex) { i -> u.onSelect(u.options[i].first) }
                     }
                 }
             }
+            else -> Unit
         }
-    }
-    val vehicleTools: @Composable () -> Unit = {
-        val rows: @Composable () -> Unit = {
-            StudioSwitchRow(
-                stringResource(R.string.settings_slide_to_unlock), liveCfg.slideToUnlock,
-                subtitle = stringResource(R.string.settings_slide_to_unlock_hint),
-            ) { enabled ->
-                store.update { it.copy(slideToUnlock = enabled) }
-                scope.launch { com.openzeekr.app.widget.QuickActionWidget.refreshAll(ctx.applicationContext) }
-            }
-            StudioDivider()
-            StudioNavRow(stringResource(R.string.nav_tab_android_auto), icon = Icons.Filled.Cast, onClick = onOpenAndroidAuto)
-            onOpenVehicleUpdates?.let {
-                StudioDivider()
-                StudioNavRow(stringResource(R.string.settings_vehicle_updates), icon = Icons.Filled.SystemUpdate, onClick = it)
-            }
-        }
-        if (Brand.isStudio) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                StudioCardTitle(stringResource(R.string.settings_vehicle_tools), modifier = Modifier.padding(bottom = 4.dp))
-                StudioDivider()
-                rows()
-                StudioDivider()
-            }
-        } else {
-            SettingsCard {
-                CardTitle(stringResource(R.string.settings_vehicle_tools))
-                rows()
-            }
-        }
-    }
-
-    if (Brand.isStudio) {
-        // The Studio look: same state, same actions, same dialogs; only the layout is different.
-        StudioSettingsPage(
-            modifier,
-            StudioSettingsState(
-                loggedIn = loggedIn, accountTitle = accountTitle, accountLine = accountLine, initial = initial,
-                email = cfg.email, password = cfg.password, signingIn = signingIn, canSignIn = canSignIn, signInLabel = signInLabel,
-                units = units, logHttp = liveCfg.logHttp, logBle = liveCfg.logBle, devMode = liveCfg.devMode,
-                status = status, statusArea = statusArea,
-                version = ver, build = buildLabel, updateVersion = update?.version,
-            ),
-            StudioSettingsActions(
-                onEmail = { v -> set { it.copy(email = v) } }, onPassword = { v -> set { it.copy(password = v) } }, onSignIn = ::signIn,
-                onCheckSharedCars = ::checkSharedCars, onSignOut = { if (!signingOut) confirmSignOut = true },
-                onHttpLogging = ::setHttpLogging, onBleLogging = ::setBleLogging, onPing = ::pingVehicle, onCcc = ::fetchCcc,
-                onHeroLab = { showHeroLab = true }, onDevModeOff = ::devModeOff, onVersionTap = ::versionTap,
-                onOpenUpdate = onShowAppUpdate, onCheckUpdates = ::checkUpdates, onOpenLink = ::openLink,
-            ),
-            appearance = {
-                ThemePicker(liveCfg.theme, ::pickTheme)
-                vehicleAppearance()
-            },
-            vehicleTools = vehicleTools,
-            region = { RegionSection(liveCfg, store) { deps.onEndpointChanged() } },
-            secrets = if (baked) null else {
-                {
-                    SecretsSection(cfg, { upd -> cfg = upd(cfg) },
-                        status.takeIf { statusArea == SettingsStatusArea.Secrets && it.isNotBlank() }, ::saveSecrets)
-                    importExport(store) { cfg = store.current() }
-                }
-            },
-            logViewer = { LogViewer() },
-        )
-    } else Column(
-        modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        // -------- profile / account --------
-        SettingsCard {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.size(48.dp).clip(CircleShape)
-                        .background(if (loggedIn) Brand.accent.copy(alpha = 0.20f) else Brand.surface3),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (loggedIn && initial != null) Text("$initial", color = Brand.accent, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                    else Icon(Icons.Filled.Person, null, tint = Brand.muted, modifier = Modifier.size(26.dp))
-                }
-                Spacer(Modifier.size(13.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        accountTitle,
-                        fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        accountLine,
-                        color = Brand.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Box(Modifier.size(8.dp).clip(CircleShape).background(if (loggedIn) Brand.good else Brand.faint))
-            }
-
-            if (!loggedIn) {
-                LoginField(cfg.email, { v -> set { it.copy(email = v) } }, LoginFieldKind.Email, Modifier.fillMaxWidth())
-                LoginField(cfg.password, { v -> set { it.copy(password = v) } }, LoginFieldKind.Password,
-                    Modifier.fillMaxWidth(), onDone = ::signIn)
-                PrimaryButton(
-                    signInLabel, Modifier.fillMaxWidth(),
-                    enabled = canSignIn,
-                    onClick = ::signIn,
-                )
-            } else {
-                OutlinedButton(
-                    onClick = ::checkSharedCars,
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text(stringResource(R.string.settings_check_for_shared_cars)) }
-                OutlinedButton(
-                    onClick = { confirmSignOut = true },
-                    enabled = !signingOut,
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text(stringResource(R.string.settings_sign_out)) }
-            }
-        }
-
-        vehicleTools()
-
-        // -------- appearance --------
-        SettingsCard {
-            CardTitle(stringResource(R.string.settings_appearance))
-            Text(stringResource(R.string.settings_appearance_hint), color = Brand.muted, fontSize = 12.5.sp)
-            ThemePicker(liveCfg.theme, ::pickTheme)
-            vehicleAppearance()
-        }
-
-        // -------- units --------
-        SettingsCard {
-            CardTitle(stringResource(R.string.settings_units))
-            units.forEach { u -> UnitRow(u.label, u.options, u.selected, u.onSelect) }
-        }
-
-        // -------- region --------
-        RegionSection(liveCfg, store) { deps.onEndpointChanged() }
-
-        // -------- app --------
-        SettingsCard {
-            CardTitle(stringResource(R.string.settings_app))
-            if (loggedIn) AlertDiagnostics()
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.settings_http_logging), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    Text(stringResource(R.string.settings_http_logging_desc),
-                        color = Brand.muted, fontSize = 12.sp)
-                }
-                Switch(
-                    checked = liveCfg.logHttp,
-                    onCheckedChange = ::setHttpLogging,
-                    colors = brandSwitchColors(),
-                )
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.settings_ble_logging), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    Text(stringResource(R.string.settings_ble_logging_desc),
-                        color = Brand.muted, fontSize = 12.sp)
-                }
-                Switch(
-                    checked = liveCfg.logBle,
-                    onCheckedChange = ::setBleLogging,
-                    colors = brandSwitchColors(),
-                )
-            }
-            if (liveCfg.logHttp || liveCfg.logBle) LogViewer()
-            // In-development tool: gated behind developer mode (tap the version 10x in About) so it
-            // isn't shown to normal users between releases.
-            if (liveCfg.devMode) OutlinedButton(onClick = { showHeroLab = true }, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.settings_hero_lab))
-            }
-            OutlinedButton(onClick = ::pingVehicle, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.settings_check_key_connection))
-            }
-            OutlinedButton(onClick = ::fetchCcc, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.settings_ccc_btn))
-            }
-        }
-
-        if (!baked) {
-            SecretsSection(cfg, { upd -> cfg = upd(cfg) }, null, ::saveSecrets)
-            importExport(store) { cfg = store.current() }
-        }
-
-        if (status.isNotBlank()) Text(status, color = Brand.muted, fontSize = 13.sp)
-
-        // -------- about --------
-        SettingsCard {
-            CardTitle(stringResource(R.string.settings_about))
-            Box(Modifier.fillMaxWidth().clickable(onClick = ::versionTap)) { InfoRow(stringResource(R.string.settings_version), ver) }
-            if (liveCfg.devMode) Box(Modifier.fillMaxWidth().clickable(onClick = ::devModeOff)) { InfoRow(stringResource(R.string.settings_developer_mode), stringResource(R.string.settings_dev_mode_on_tap)) }
-            InfoRow(stringResource(R.string.settings_build), buildLabel)
-            update?.let { u ->
-                Box(Modifier.fillMaxWidth().clickable(onClick = onShowAppUpdate)) { InfoRow(stringResource(R.string.settings_update_available), stringResource(R.string.settings_update_download, u.version)) }
-            }
-            OutlinedButton(onClick = ::checkUpdates, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.settings_check_updates_btn)) }
-            Spacer(Modifier.size(4.dp))
-            ProjectCredits(::openLink)
-        }
-        Spacer(Modifier.height(16.dp))
     }
 
     if (confirmSignOut) {
@@ -793,16 +721,12 @@ private fun importExport(store: com.openzeekr.app.config.ConfigStore, onChanged:
 }
 
 @Composable
-private fun UnitRow(label: String, options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Text(label, fontSize = 14.sp, modifier = Modifier.weight(1f))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            options.forEach { (key, text) ->
-                SelectChip(text, selected = selected.equals(key, ignoreCase = true)) { onSelect(key) }
-            }
-        }
-    }
-}
+private fun themeLabel(key: String) = stringResource(when (key) {
+    ThemeKeys.LIGHT -> R.string.settings_theme_light
+    ThemeKeys.DARK -> R.string.settings_theme_dark
+    ThemeKeys.CLASSIC -> R.string.settings_theme_classic
+    else -> R.string.settings_theme_auto
+})
 
 /** The four looks. Give labels more room on narrow screens or at large font sizes. */
 @Composable
@@ -816,12 +740,7 @@ private fun ThemePicker(selectedKey: String, onSelect: (String) -> Unit) {
             ThemeKeys.ALL.chunked(optionsPerRow).forEach { row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { key ->
-                        val label = stringResource(when (key) {
-                            ThemeKeys.LIGHT -> R.string.settings_theme_light
-                            ThemeKeys.DARK -> R.string.settings_theme_dark
-                            ThemeKeys.CLASSIC -> R.string.settings_theme_classic
-                            else -> R.string.settings_theme_auto
-                        })
+                        val label = themeLabel(key)
                         val selectedOption = key == selected
                         val shape = MaterialTheme.shapes.small
                         val option = Modifier.weight(1f).clip(shape).background(
@@ -872,14 +791,6 @@ private fun ThemeSwatch(key: String) {
             }
         }
         drawRoundRect(outline, cornerRadius = r, style = Stroke(1.dp.toPx()))
-    }
-}
-
-@Composable
-private fun InfoRow(label: String, value: String) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, color = Brand.muted, fontSize = 13.sp)
-        Text(value, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 

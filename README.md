@@ -4,7 +4,7 @@ ZeekrMate is a fork of **OpenZeekr**, the Android companion app created by **Emi
 
 [ZeekrMate on GitHub](https://github.com/wysie/ZeekrMate) · [OpenZeekr on GitHub](https://github.com/borconi/openzeekr)
 
-Open **Settings → Check for updates** to see the release notes and download the latest stable phone APK. Tap **Install update** to open the Android installer. ZeekrMate verifies the download and signing certificate first. [ZeekrMate releases](https://github.com/wysie/ZeekrMate/releases) For help reading an encrypted diagnostic export, see the [log guide](scripts/README.md).
+Open **Settings → App updates → Check for updates** to see the release notes and download the latest stable phone APK. Tap **Install update** to open the Android installer. ZeekrMate verifies the download and signing certificate first. [ZeekrMate releases](https://github.com/wysie/ZeekrMate/releases) For help reading an encrypted diagnostic export, see the [log guide](scripts/README.md).
 
 > 🧪 **Beta — testing in progress.** This is an experimental research project
 > under active development. It's usable and being tested by early users, but expect
@@ -27,7 +27,7 @@ Emil developed OpenZeekr by studying his own vehicle and app for interoperabilit
 > picks the right Zeekr servers, project-id, country and push region for your market. Only **EU**
 > has been verified end-to-end on a real car and account; **SEA / LA / ME** are reconstructed
 > from the stock app's own host tables and are **untested** — bring your region's own extracted
-> secrets, and use Settings › Region › Advanced to correct a host if login or the digital key
+> secrets, and use Settings › Account › Region › Advanced to correct a host if login or the digital key
 > fail for your market.
 
 ## ⚠️ Read this before you start
@@ -134,7 +134,7 @@ for the current recipe per app version.
 
 Then put them into the app (nothing is compiled in):
 
-- **Settings** screen → paste each value, or
+- **Settings → Account** → paste each value, or
 - **Import JSON** in the same shape as [`secrets.example.json`](secrets.example.json).
 
 They're stored in `EncryptedSharedPreferences` on-device only.
@@ -167,8 +167,7 @@ directly by Firebase also use this category unless Zeekr's server supplies a mat
 the app does not receive those messages before display and cannot sort them itself. This can
 include security alarms, so muting this category can silence background alarms too.
 
-**How to check alert delivery.** Open **Settings → Logs and diagnostics → Car alerts**
-(or **Settings → App** in the Classic layout). ZeekrMate shows whether this build
+**How to check alert delivery.** Open **Settings → Logs and diagnostics → Car alerts**. ZeekrMate shows whether this build
 supports push and whether the message service accepted registration. The last
 push and inbox times refer to alerts ZeekrMate posted to Android for this account.
 Silent updates, old inbox history and notifications displayed directly by Firebase

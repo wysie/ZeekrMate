@@ -31,7 +31,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import com.openzeekr.app.Deps
+import com.openzeekr.app.config.ConfigStore
 import com.openzeekr.app.config.SecretsConfig
 import com.openzeekr.app.widget.WidgetSelection
 import com.openzeekr.app.widget.WidgetVehicle
@@ -263,12 +263,12 @@ internal fun rememberControls(selection: WidgetSelection?, slideToUnlock: Boolea
 }
 
 @Composable
-internal fun VehicleShortcutSettings(deps: Deps, cfg: SecretsConfig, dismiss: () -> Unit) {
+internal fun VehicleShortcutSettings(store: ConfigStore, cfg: SecretsConfig, dismiss: () -> Unit) {
     val selection = WidgetSelection.from(cfg) ?: return
     val options = rememberControls(selection, cfg.slideToUnlock)
     key(selection) {
         ShortcutPicker(options, selectedControls(cfg, options), dismiss) { ids ->
-            deps.config.update { current ->
+            store.update { current ->
                 if (WidgetSelection.from(current) != selection) current
                 else current.copy(vehicleShortcuts = current.vehicleShortcuts + (selection.vin to ids))
             }

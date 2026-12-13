@@ -82,7 +82,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -100,7 +99,7 @@ import com.openzeekr.app.remote.CallResult
 import com.openzeekr.app.widget.WidgetSelection
 import kotlinx.coroutines.launch
 
-private enum class Tab(@StringRes val labelRes: Int, val icon: ImageVector, val parent: Tab? = null) {
+internal enum class Tab(@StringRes val labelRes: Int, val icon: ImageVector, val parent: Tab? = null) {
     VEHICLE(R.string.nav_tab_vehicle, Icons.Filled.DirectionsCar),
     PARKING(R.string.nav_tab_location, Icons.Filled.LocationOn),
     SECURITY(R.string.nav_tab_security, Icons.Filled.Shield),
@@ -335,7 +334,7 @@ internal fun AppRoot(
                     val connColor = when { bleReady -> Brand.good; loggedIn -> Brand.accent; else -> Brand.faint }
                     val studio = Brand.isStudio
                     val barColor = if (studio) Brand.bg else MaterialTheme.colorScheme.surface
-                    if (studio && page != Tab.VEHICLE) {
+                    if (page == Tab.SETTINGS || (studio && page != Tab.VEHICLE)) {
                         Box(Modifier.fillMaxWidth().background(barColor).statusBarsPadding())
                         return@topBar
                     }
@@ -689,7 +688,7 @@ private fun formatShareDate(epoch: Long): String {
 }
 
 @Composable
-private fun VehicleNavigation(selected: Tab, settingsAttention: Boolean, rail: Boolean, onSelect: (Tab) -> Unit) {
+internal fun VehicleNavigation(selected: Tab, settingsAttention: Boolean, rail: Boolean, onSelect: (Tab) -> Unit) {
     val surface = if (Brand.isStudio) Brand.bg else MaterialTheme.colorScheme.surface
     val destinations = Tab.entries.filter { it.parent == null }
     val icon: @Composable (Tab, Boolean) -> Unit = { tab, active ->
@@ -701,7 +700,12 @@ private fun VehicleNavigation(selected: Tab, settingsAttention: Boolean, rail: B
         }
     }
     val label: @Composable (Tab) -> Unit = { tab ->
-        Text(stringResource(tab.labelRes), fontWeight = if (tab == selected) FontWeight.Bold else FontWeight.Normal, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        // Keep each destination on one line, even when the system text size is enlarged.
+        AutoSizeText(
+            stringResource(tab.labelRes), color = androidx.compose.material3.LocalContentColor.current,
+            maxFontSize = 12.sp, minFontSize = with(androidx.compose.ui.platform.LocalDensity.current) { 11.dp.toSp() },
+            fontWeight = if (tab == selected) FontWeight.Bold else FontWeight.Normal,
+        )
     }
     if (rail) {
         NavigationRail(containerColor = surface) {

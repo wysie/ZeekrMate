@@ -192,14 +192,14 @@ fun StudioNavRow(
 @Composable
 fun StudioSwitchRow(
     title: String, checked: Boolean, modifier: Modifier = Modifier, subtitle: String? = null, icon: ImageVector? = null,
-    enabled: Boolean = true, onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true, iconTint: Color = if (checked) Brand.accent else Brand.text, onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
         modifier.fillMaxWidth().heightIn(min = 48.dp).clip(MaterialTheme.shapes.small)
             .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (icon != null) Icon(icon, null, tint = if (checked) Brand.accent else Brand.text, modifier = Modifier.size(22.dp))
+        if (icon != null) Icon(icon, null, tint = iconTint, modifier = Modifier.size(22.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (enabled) Brand.text else Brand.faint)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = if (enabled) Brand.muted else Brand.faint)

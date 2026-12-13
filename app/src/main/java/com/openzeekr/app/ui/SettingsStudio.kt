@@ -1,236 +1,217 @@
 package com.openzeekr.app.ui
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.Cast
+import androidx.compose.material.icons.outlined.Contrast
+import androidx.compose.material.icons.outlined.DirectionsCar
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.Straighten
+import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.SystemUpdateAlt
+import androidx.compose.material.icons.outlined.Troubleshoot
+import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.Icon
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.Text
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.expand
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openzeekr.app.R
+import com.openzeekr.app.net.model.GrilleFinish
 import com.openzeekr.app.ui.theme.Brand
+import java.util.Locale
 
-/*
- * The Settings tab in the Studio look: a page header, then one card per subject (account, appearance, units,
- * region, the bring-your-own-keys cards of a clean build, logs and diagnostics, about), the version as a quiet
- * line that takes the developer-mode taps, and under it the developer card once that mode is on.
- *
- * It is layout only. SettingsScreen owns the state, the actions and the dialogs for both looks and hands them
- * in here, so the two cannot drift apart in what they do.
- */
+internal enum class SettingsDestination(val title: Int) {
+    Home(R.string.nav_tab_settings),
+    Account(R.string.design_account),
+    Vehicle(R.string.settings_vehicle_appearance),
+    Shortcuts(R.string.settings_shortcuts_widget),
+    Theme(R.string.settings_appearance),
+    Units(R.string.settings_units),
+    Diagnostics(R.string.settings_studio_diagnostics),
+    Updates(R.string.settings_app_updates),
+    About(R.string.settings_about_zeekrmate),
+}
 
-/** Everything the Studio page draws, already resolved by SettingsScreen. */
-internal class StudioSettingsState(
-    val loggedIn: Boolean,
-    /** The account's email, or "Signed in" / "Not signed in". */
-    val accountTitle: String,
-    /** "ID 123 · VIN ••••1234" when signed in, the invitation to sign in otherwise. */
-    val accountLine: String,
-    val initial: Char?,
-    /** The credentials being typed. */
-    val email: String,
-    val password: String,
-    val signingIn: Boolean,
-    val canSignIn: Boolean,
-    val signInLabel: String,
-    val units: List<UnitChoice>,
-    val logHttp: Boolean,
-    val logBle: Boolean,
-    val devMode: Boolean,
-    /** The result of the last action, and the card it belongs to. */
-    val status: String,
-    val statusArea: SettingsStatusArea,
-    val version: String,
-    val build: String,
-    /** The newer release that was found, or null. */
-    val updateVersion: String?,
-)
-
-internal class StudioSettingsActions(
-    val onEmail: (String) -> Unit,
-    val onPassword: (String) -> Unit,
-    val onSignIn: () -> Unit,
-    val onCheckSharedCars: () -> Unit,
-    val onSignOut: () -> Unit,
-    val onHttpLogging: (Boolean) -> Unit,
-    val onBleLogging: (Boolean) -> Unit,
-    val onPing: () -> Unit,
-    val onCcc: () -> Unit,
-    val onHeroLab: () -> Unit,
-    val onDevModeOff: () -> Unit,
-    val onVersionTap: () -> Unit,
-    val onOpenUpdate: () -> Unit,
-    val onCheckUpdates: () -> Unit,
-    val onOpenLink: (String) -> Unit,
-)
-
-/**
- * The page. [appearance], [region], [secrets] and [logViewer] are the parts that keep their own state in
- * SettingsScreen (the theme tiles, the region card, the two cards of a clean build, the live log); [secrets]
- * is null in a build with its keys baked in.
- */
+/** All themes use the same destinations and visibility rules. */
 @Composable
-internal fun StudioSettingsPage(
+internal fun SettingsHome(
     modifier: Modifier,
-    s: StudioSettingsState,
-    a: StudioSettingsActions,
-    appearance: @Composable () -> Unit,
-    vehicleTools: @Composable () -> Unit,
-    region: @Composable () -> Unit,
-    secrets: (@Composable () -> Unit)?,
-    logViewer: @Composable () -> Unit,
+    scroll: ScrollState,
+    accountSummary: String,
+    vehicleTitle: String,
+    paintName: String?,
+    hasCar: Boolean,
+    slideToUnlock: Boolean,
+    themeName: String,
+    unitSummary: String,
+    version: String,
+    updateAvailable: Boolean,
+    onOpen: (SettingsDestination) -> Unit,
+    onSlideToUnlock: (Boolean) -> Unit,
+    onAndroidAuto: () -> Unit,
+    onVehicleUpdates: (() -> Unit)?,
 ) {
-    fun statusFor(area: SettingsStatusArea): String? = s.status.takeIf { s.statusArea == area && it.isNotBlank() }
-
-    StudioPage(modifier) {
+    Column(modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 8.dp)) {
         StudioPageHeader(stringResource(R.string.nav_tab_settings))
+        SettingsLink(R.string.design_account, Icons.Outlined.AccountCircle, accountSummary) {
+            onOpen(SettingsDestination.Account)
+        }
 
-        StudioCard {
-            StudioCardTitle(stringResource(R.string.settings_appearance))
-            appearance()
-            var unitsExpanded by rememberSaveable { mutableStateOf(false) }
-            ExpandRow(stringResource(R.string.settings_units), unitsExpanded, onToggle = { unitsExpanded = !unitsExpanded })
-            if (unitsExpanded) s.units.forEach { u ->
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(u.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Brand.muted)
-                    StudioSegmented(u.options.map { it.second }, u.selectedIndex) { i -> u.onSelect(u.options[i].first) }
-                }
+        SettingsHeading(vehicleTitle)
+        if (paintName != null) {
+            SettingsLink(R.string.settings_vehicle_appearance, Icons.Outlined.DirectionsCar, paintName) {
+                onOpen(SettingsDestination.Vehicle)
             }
         }
-
-        vehicleTools()
-
-        StudioCardTitle(stringResource(R.string.design_account))
-        // ---- account ----
-        StudioCard {
-            if (s.loggedIn) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(Modifier.size(42.dp).clip(CircleShape).background(Brand.surface2), contentAlignment = Alignment.Center) {
-                        if (s.initial != null) Text("${s.initial}", fontFamily = Brand.display, fontSize = 19.sp, fontWeight = FontWeight.Bold,
-                            color = Brand.accent, maxLines = 1)
-                        else Icon(Icons.Filled.Person, null, tint = Brand.accent, modifier = Modifier.size(24.dp))
-                    }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(s.accountTitle, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Brand.text, maxLines = 2,
-                            overflow = TextOverflow.Ellipsis)
-                        Text(s.accountLine, fontSize = 12.5.sp, color = Brand.muted)
-                    }
-                }
-                statusFor(SettingsStatusArea.Account)?.let { StatusNote(it) }
-                StudioButton(stringResource(R.string.settings_check_for_shared_cars), Modifier.fillMaxWidth(), StudioButtonStyle.Tonal,
-                    onClick = a.onCheckSharedCars)
-                TextButton(onClick = a.onSignOut, colors = ButtonDefaults.textButtonColors(contentColor = Brand.crit)) {
-                    Text(stringResource(R.string.settings_sign_out))
-                }
-            } else {
-                StudioCardTitle(stringResource(R.string.settings_sign_in), s.accountLine)
-                LoginField(s.email, a.onEmail, LoginFieldKind.Email, Modifier.fillMaxWidth())
-                LoginField(s.password, a.onPassword, LoginFieldKind.Password, Modifier.fillMaxWidth(), onDone = a.onSignIn)
-                statusFor(SettingsStatusArea.Account)?.let { StatusNote(it) }
-                StudioButton(s.signInLabel, Modifier.fillMaxWidth(), enabled = s.canSignIn || s.signingIn, busy = s.signingIn, onClick = a.onSignIn)
+        if (hasCar) {
+            SettingsLink(R.string.settings_shortcuts_widget, Icons.Outlined.Widgets) {
+                onOpen(SettingsDestination.Shortcuts)
             }
         }
-
-        region()
-        secrets?.invoke()
-
-        // Diagnostics are available without crowding the everyday preferences.
-        var diagnosticsExpanded by rememberSaveable { mutableStateOf(s.logHttp || s.logBle) }
-        Column {
-            ExpandRow(stringResource(R.string.settings_studio_diagnostics), diagnosticsExpanded,
-                onToggle = { diagnosticsExpanded = !diagnosticsExpanded })
-
-            if (diagnosticsExpanded) {
-                if (s.loggedIn) AlertDiagnostics()
-                StudioSwitchRow(stringResource(R.string.settings_http_logging), s.logHttp,
-                    subtitle = stringResource(R.string.settings_http_logging_desc), onCheckedChange = a.onHttpLogging)
-                StudioSwitchRow(stringResource(R.string.settings_ble_logging), s.logBle,
-                    subtitle = stringResource(R.string.settings_ble_logging_desc), onCheckedChange = a.onBleLogging)
-                if (s.logHttp || s.logBle) logViewer()
-                StudioRow(stringResource(R.string.settings_check_key_connection), onClick = a.onPing)
-                StudioRow(stringResource(R.string.settings_ccc_btn), onClick = a.onCcc)
-                statusFor(SettingsStatusArea.Diagnostics)?.let { StatusNote(it) }
-            }
+        val hint = stringResource(R.string.settings_slide_to_unlock_hint)
+        StudioSwitchRow(
+            stringResource(R.string.settings_slide_to_unlock), slideToUnlock,
+            modifier = Modifier.semantics { onClick(label = hint, action = null) },
+            icon = Icons.Outlined.LockOpen, iconTint = Brand.text, onCheckedChange = onSlideToUnlock,
+        )
+        onVehicleUpdates?.let {
+            SettingsLink(R.string.settings_vehicle_updates, Icons.Outlined.SystemUpdateAlt, onClick = it)
         }
 
-        // ---- about ----
-        StudioCard {
-            StudioCardTitle(stringResource(R.string.settings_about))
-            if (s.updateVersion != null) StudioRow(
-                stringResource(R.string.settings_update_available),
-                subtitle = stringResource(R.string.settings_update_download, s.updateVersion),
-                icon = Icons.Filled.Download, iconTint = Brand.accent, titleColor = Brand.accent, onClick = a.onOpenUpdate,
-            ) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Brand.faint, modifier = Modifier.size(22.dp)) }
-            StudioButton(stringResource(R.string.settings_check_updates_btn), Modifier.fillMaxWidth(), StudioButtonStyle.Tonal, onClick = a.onCheckUpdates)
-            statusFor(SettingsStatusArea.About)?.let { StatusNote(it) }
-            ProjectCredits(a.onOpenLink)
-        }
+        SettingsHeading(stringResource(R.string.design_preferences))
+        SettingsLink(R.string.settings_appearance, Icons.Outlined.Contrast, themeName) { onOpen(SettingsDestination.Theme) }
+        SettingsLink(R.string.settings_units, Icons.Outlined.Straighten, unitSummary) { onOpen(SettingsDestination.Units) }
+        SettingsLink(R.string.nav_tab_android_auto, Icons.Outlined.Cast, onClick = onAndroidAuto)
 
-        // ---- version: ten taps turn developer mode on ----
-        // The third line is always laid out, empty or not, and the developer card comes AFTER this block: nothing
-        // may appear or move under a finger that is still tapping.
-        Column(
-            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable(onClick = a.onVersionTap).heightIn(min = 56.dp)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+        SettingsHeading(stringResource(R.string.settings_support))
+        SettingsLink(R.string.settings_studio_diagnostics, Icons.Outlined.Troubleshoot) {
+            onOpen(SettingsDestination.Diagnostics)
+        }
+        SettingsLink(
+            R.string.settings_app_updates, Icons.Outlined.SystemUpdate,
+            if (updateAvailable) stringResource(R.string.settings_update_available) else version,
+            highlight = updateAvailable,
+        ) { onOpen(SettingsDestination.Updates) }
+        SettingsLink(R.string.settings_about_zeekrmate, Icons.Outlined.Info) { onOpen(SettingsDestination.About) }
+    }
+}
+
+@Composable
+private fun SettingsHeading(text: String) {
+    Text(
+        text.uppercase(Locale.getDefault()),
+        modifier = Modifier.padding(top = 14.dp, bottom = 2.dp).semantics { heading() },
+        fontWeight = FontWeight.SemiBold, fontSize = 12.sp, letterSpacing = 1.sp, color = Brand.muted,
+    )
+}
+
+/** Long values fall below the title instead of squeezing it into a narrow column. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun SettingsLink(
+    title: Int, icon: ImageVector? = null, value: String? = null, highlight: Boolean = false, onClick: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(MaterialTheme.shapes.small)
+            .clickable(role = Role.Button, onClick = onClick).padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) Icon(icon, null, tint = Brand.text, modifier = Modifier.size(22.dp))
+        FlowRow(
+            Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text(stringResource(R.string.settings_studio_version_line, s.version), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                color = Brand.muted, textAlign = TextAlign.Center)
-            Text(s.build, fontSize = 12.sp, color = Brand.muted, textAlign = TextAlign.Center)
-            Text(statusFor(SettingsStatusArea.Developer).orEmpty(), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.accent,
-                textAlign = TextAlign.Center, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        }
-
-        // ---- developer mode only ----
-        if (s.devMode) StudioCard {
-            StudioCardTitle(stringResource(R.string.settings_studio_dev_tools), stringResource(R.string.settings_studio_dev_hint)) {
-                StudioPill(stringResource(R.string.settings_dev_badge), Brand.energy)
+            Text(stringResource(title), Modifier.align(Alignment.CenterVertically).padding(end = 8.dp),
+                fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
+            if (value != null) {
+                Text(value, Modifier.align(Alignment.CenterVertically), fontSize = 13.sp,
+                    color = if (highlight) Brand.accent else Brand.muted)
             }
-            // Shown only while the mode is on, so the switch is always on: switching it off is the way out.
-            StudioSwitchRow(stringResource(R.string.settings_developer_mode), true,
-                subtitle = stringResource(R.string.settings_dev_mode_on_tap), onCheckedChange = { a.onDevModeOff() })
-            StudioNavRow(stringResource(R.string.settings_hero_lab), onClick = a.onHeroLab)
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Brand.faint, modifier = Modifier.size(22.dp))
+    }
+}
+
+@Composable
+internal fun SettingsDetail(
+    modifier: Modifier, title: String, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(modifier.fillMaxSize().semantics { paneTitle = title }) {
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 20.dp).heightIn(min = 58.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.nav_back), tint = Brand.text)
+            }
+            Text(title, Modifier.semantics { heading() }, color = Brand.text, fontFamily = Brand.display,
+                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        }
+        StudioPage(Modifier.weight(1f).imePadding(), content)
+    }
+}
+
+@Composable
+internal fun SettingsVehiclePreview(model: CarModel, paint: PaintColor, grille: GrilleFinish) {
+    val context = LocalContext.current.applicationContext
+    val renderKey = model.heroRenderKey(grille)
+    val image by produceState<ImageBitmap?>(null, renderKey, paint.color) {
+        value = Hero3dAssets.preview(context, renderKey, paint.color, model.renderAsset)?.asImageBitmap()
+    }
+    // Reserve the preview space before decoding to avoid moving the pickers under a tap.
+    if (model.renderAsset != null || image != null) {
+        Box(Modifier.fillMaxWidth().heightIn(max = 240.dp).aspectRatio(1.9f), contentAlignment = Alignment.Center) {
+            image?.let { Image(it, contentDescription = model.displayName, modifier = Modifier.fillMaxSize()) }
         }
     }
 }
@@ -283,7 +264,7 @@ internal fun StudioSecretsCard(expanded: Boolean, onToggle: () -> Unit, fields: 
             fields.forEach { SettingsTextField(it) }
             StudioButton(stringResource(R.string.settings_save_secrets), Modifier.fillMaxWidth(), onClick = onSave)
         }
-        if (status != null) StatusNote(status)
+        if (status != null) SettingsStatusNote(status)
     }
 }
 
@@ -304,7 +285,7 @@ internal fun StudioImportExportCard(
         // The account password and the session tokens stay out of the export unless this is on.
         StudioSwitchRow(stringResource(R.string.settings_export_include_credentials), includeCredentials, onCheckedChange = onIncludeCredentials)
         StudioButton(stringResource(R.string.settings_export_btn), Modifier.fillMaxWidth(), StudioButtonStyle.Outline, onClick = onExport)
-        if (message.isNotBlank()) StatusNote(message)
+        if (message.isNotBlank()) SettingsStatusNote(message)
     }
 }
 
@@ -347,7 +328,7 @@ private fun LogAction(icon: ImageVector, label: String, modifier: Modifier, onCl
 
 /** The result of an action, shown in the card that caused it; a screen reader announces it when it changes. */
 @Composable
-private fun StatusNote(text: String) {
+internal fun SettingsStatusNote(text: String) {
     StudioNote(text, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
 

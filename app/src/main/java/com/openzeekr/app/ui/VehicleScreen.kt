@@ -773,7 +773,7 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
         feedback = actionFeedback, onCmd = { c, extra -> fireVehicle(c, extra, fromSheet = true) }, onDismiss = { showClimate = false })
     // Window/trunk actions close the sheet first, THEN fire — the snackbar host lives behind the modal
     // sheet, so a toast raised while the sheet is open isn't visible until it's dismissed.
-    if (editingShortcuts) VehicleShortcutSettings(deps, cfg) { editingShortcuts = false }
+    if (editingShortcuts) VehicleShortcutSettings(deps.config, cfg) { editingShortcuts = false }
     if (showLock) StudioSheet({ showLock = false }, stringResource(R.string.vehicle_stat_central_lock)) {
         if (locked == null) Text(lockLabel, color = Brand.muted)
         else if (locked && !cfg.slideToUnlock) {

@@ -49,23 +49,26 @@ import com.openzeekr.app.R
 import com.openzeekr.app.net.model.GrilleFinish
 
 @Composable
+internal fun paintLabel(model: CarModel, paint: PaintColor, selectedOverride: String?): String = when {
+    selectedOverride?.startsWith('#') == true && parsePaintHex(selectedOverride) != null -> stringResource(R.string.vehicle_paint_custom)
+    model.colors.any { it.name == paint.name } -> paint.name
+    else -> stringResource(R.string.vehicle_paint_auto)
+}
+
+@Composable
 internal fun VehiclePaintPicker(model: CarModel, paint: PaintColor, selectedOverride: String?, onSelect: (String?) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     var showCustom by rememberSaveable { mutableStateOf(false) }
     val automatic = stringResource(R.string.vehicle_paint_auto)
     val custom = stringResource(R.string.vehicle_paint_custom)
     val customSelected = selectedOverride != null && selectedOverride.startsWith('#') && parsePaintHex(selectedOverride) != null
-    val displayName = when {
-        customSelected -> custom
-        model.colors.any { it.name == paint.name } -> paint.name
-        else -> automatic
-    }
+    val displayName = paintLabel(model, paint, selectedOverride)
     val selectedIcon: @Composable () -> Unit = {
         Icon(Icons.Filled.Check, contentDescription = stringResource(R.string.vehicle_paint_selected))
     }
 
     Box {
-        StudioNavRow(stringResource(R.string.settings_vehicle_paint), value = displayName, onClick = { expanded = true })
+        SettingsLink(R.string.settings_vehicle_paint, value = displayName) { expanded = true }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             for (option in listOf(null) + model.colors) {
                 DropdownMenuItem(
@@ -109,7 +112,7 @@ internal fun VehicleGrillePicker(grille: GrilleFinish, selectedOverride: GrilleF
         Icon(Icons.Filled.Check, contentDescription = stringResource(R.string.vehicle_paint_selected))
     }
     Box {
-        StudioNavRow(stringResource(R.string.settings_vehicle_grille), value = stringResource(grille.labelResource()), onClick = { expanded = true })
+        SettingsLink(R.string.settings_vehicle_grille, value = stringResource(grille.labelResource())) { expanded = true }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             for (option in listOf(null) + GrilleFinish.entries) {
                 DropdownMenuItem(
