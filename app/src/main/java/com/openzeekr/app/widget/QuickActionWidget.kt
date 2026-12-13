@@ -251,14 +251,16 @@ private fun VehicleWidgetContent(size: DpSize, padding: Dp, buttonsPerRow: Int, 
         else -> updated
     }
     val caption = chargeStatus?.takeIf { location != null } ?: updated
-    val showRefresh = (size.width >= 282.dp && identity == null) || (size.width >= 360.dp && headerSpace >= 142.dp)
+    // Reserve a full tap target while retaining space for the range and the car.
+    val showRefresh = rich && headerSpace >= 120.dp && size.width >= 282.dp
+    val captionSize = if (denseHeader) 10.sp else 11.sp
 
     val topPadding = when { denseHeader -> 2.dp; shortHeader || rich -> 4.dp; else -> 8.dp }
     Column(card.padding(start = padding, end = padding, top = topPadding, bottom = if (denseHeader) 2.dp else 4.dp)) {
         Row(GlanceModifier.fillMaxWidth().defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
             Column(GlanceModifier.defaultWeight().clickable(openApp), verticalAlignment = Alignment.CenterVertically) {
                 Text(name, maxLines = 1, style = TextStyle(color = colors.text, fontWeight = FontWeight.Medium,
-                    fontSize = when { denseHeader -> 10.sp; shortHeader -> 11.sp; else -> 12.sp }))
+                    fontSize = if (shortHeader) 11.sp else 12.sp))
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(battery, maxLines = 1, style = TextStyle(color = colors.text, fontWeight = FontWeight.Bold,
                         fontSize = when { denseHeader -> 18.sp; shortHeader -> 20.sp; else -> 28.sp }))
@@ -286,25 +288,29 @@ private fun VehicleWidgetContent(size: DpSize, padding: Dp, buttonsPerRow: Int, 
                     }
                     Text(subtitle, maxLines = 1, style = TextStyle(
                         color = if (location == null && charging) colors.good else colors.muted,
-                        fontSize = if (denseHeader) 9.sp else 10.sp,
+                        fontSize = captionSize,
                     ))
                 }
             }
-            if (rich && (identity != null || caption != null || showRefresh)) {
+            if (rich && (identity != null || showRefresh)) {
                 val refreshWidth = if (showRefresh) 48.dp else 0.dp
                 val halfWidth = (size.width - padding * 2 - refreshWidth) / 2
                 // Share spare width with the car when the refresh button occupies its own column.
                 val extraWidth = if (showRefresh && identity != null) {
                     (halfWidth - 132.dp * fontScale).coerceIn(0.dp, 20.dp)
                 } else 0.dp
-                val artworkWidth = halfWidth + extraWidth
+                val artworkWidth = when {
+                    identity == null -> 0.dp
+                    showRefresh && size.width < 340.dp -> minOf(halfWidth, (halfWidth * 2 - 124.dp * fontScale).coerceAtLeast(60.dp))
+                    else -> halfWidth + extraWidth
+                }
                 Row(GlanceModifier.width(artworkWidth + refreshWidth).fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
                     val roofInset = when { denseHeader -> 4.dp; shortHeader -> 8.dp; else -> 12.dp }
-                    Box(
-                        GlanceModifier.defaultWeight().fillMaxHeight().clickable(openApp).padding(top = roofInset),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (identity != null) VehicleArtwork(cfg, selection, identity)
+                    if (identity != null) {
+                        Box(
+                            GlanceModifier.defaultWeight().fillMaxHeight().clickable(openApp).padding(top = roofInset),
+                            contentAlignment = Alignment.Center,
+                        ) { VehicleArtwork(cfg, selection, identity) }
                     }
                     if (showRefresh) {
                         Image(
@@ -320,11 +326,11 @@ private fun VehicleWidgetContent(size: DpSize, padding: Dp, buttonsPerRow: Int, 
             // Both states occupy one caption line, leaving the same height for the car.
             Row(GlanceModifier.fillMaxWidth().clickable(openApp).padding(bottom = 1.dp)) {
                 Text(feedback.orEmpty(), modifier = GlanceModifier.defaultWeight(), maxLines = 1,
-                    style = TextStyle(color = colors.text, fontSize = 10.sp))
+                    style = TextStyle(color = colors.text, fontSize = captionSize))
                 if (caption != null && (feedback == null || size.width >= 360.dp)) {
                     Text(caption, maxLines = 1, style = TextStyle(
                         color = if (caption == chargeStatus) colors.good else colors.muted,
-                        fontSize = 10.sp, textAlign = TextAlign.End,
+                        fontSize = captionSize, textAlign = TextAlign.End,
                     ))
                 }
             }
@@ -538,13 +544,37 @@ private suspend fun updateFeedback(
     message: String,
     lifetimeMs: Long = FEEDBACK_MAX_AGE_MS,
 ) {
+    val stamp = System.currentTimeMillis()
     updateAppWidgetState(context, id) { prefs ->
         prefs[FeedbackKey] = message
         prefs[FeedbackVehicleKey] = selection.key
-        prefs[FeedbackTimeKey] = System.currentTimeMillis()
+        prefs[FeedbackTimeKey] = stamp
         prefs[FeedbackLifetimeKey] = lifetimeMs
     }
+    // The launcher retains the last RemoteViews even if Glance stops the composition.
+    // Schedule a local redraw only, never a network refresh. An older timer cannot clear
+    // a newer command's result because the render checks that result's own timestamp.
+    if (message.isNotBlank()) {
+        val widgetId = androidx.glance.appwidget.GlanceAppWidgetManager(context).getAppWidgetId(id)
+        val request = androidx.work.OneTimeWorkRequestBuilder<WidgetFeedbackExpiryWorker>()
+            .setInputData(androidx.work.workDataOf("widget_id" to widgetId))
+            .setInitialDelay(lifetimeMs, java.util.concurrent.TimeUnit.MILLISECONDS).build()
+        androidx.work.WorkManager.getInstance(context).enqueueUniqueWork(
+            "widget_feedback_$widgetId", androidx.work.ExistingWorkPolicy.REPLACE, request)
+    }
     QuickActionWidget().update(context, id)
+}
+
+class WidgetFeedbackExpiryWorker(context: Context, params: androidx.work.WorkerParameters) :
+    androidx.work.CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val target = inputData.getInt("widget_id", -1)
+        val manager = androidx.glance.appwidget.GlanceAppWidgetManager(applicationContext)
+        val id = manager.getGlanceIds(QuickActionWidget::class.java)
+            .firstOrNull { manager.getAppWidgetId(it) == target } ?: return Result.success()
+        QuickActionWidget().update(applicationContext, id)
+        return Result.success()
+    }
 }
 
 class QuickActionWidgetReceiver : GlanceAppWidgetReceiver() {

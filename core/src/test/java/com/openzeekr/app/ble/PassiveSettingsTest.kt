@@ -7,6 +7,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PassiveSettingsTest {
+    @Test fun failedOrPartialWritePreservesIndependentReading() {
+        val previous = PassiveSettings(true, false)
+        assertEquals(previous, PassiveChange(PassiveChangeResult.SEND_FAILED).updated(previous, PassiveSetting.APPROACH))
+        assertEquals(PassiveSettings(null, false),
+            PassiveChange(PassiveChangeResult.UNCONFIRMED).updated(previous, PassiveSetting.APPROACH))
+        assertEquals(PassiveSettings(true, true), PassiveChange(PassiveChangeResult.CONFIRMED, PassiveSettings(walkAway = true))
+            .updated(previous, PassiveSetting.WALK_AWAY))
+    }
+
     private val target = PassiveKeyTarget("account", "region-account", "service", "car", "phone", "key")
     private val ours = KeyItem("key", vin = "car", deviceId = "phone", approachUnlock = 0, walkAwayLock = 1)
 

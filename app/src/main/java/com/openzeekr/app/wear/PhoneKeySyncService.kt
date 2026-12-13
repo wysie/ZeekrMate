@@ -195,7 +195,7 @@ private class WatchMessages(private val context: android.content.Context) {
             // Wait until we're actually disconnected (IDLE), THEN let the car free its single
             // peer slot before we tell the watch to connect — otherwise the watch races the
             // still-tearing-down link and its connect fails.
-            runCatching {
+            com.openzeekr.app.util.catchingFailure {
                 kotlinx.coroutines.withTimeoutOrNull(3000) {
                     deps.ble.state.first { it == DkBleManager.State.IDLE || it == DkBleManager.State.ERROR }
                 }

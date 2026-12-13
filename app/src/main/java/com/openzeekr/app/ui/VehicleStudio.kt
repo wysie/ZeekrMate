@@ -181,7 +181,7 @@ internal fun StudioHome(s: StudioHomeState, a: StudioHomeActions, shortcuts: @Co
             s.plugged -> R.string.vehicle_status_plugged_in
             else -> R.string.vehicle_status_unplugged
         }
-        Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).background(Brand.surface).padding(horizontal = 14.dp)) {
+        Column(Modifier.fillMaxWidth().cardSurface().padding(horizontal = 14.dp)) {
             StudioNavRow(
                 stringResource(R.string.vehicle_climate),
                 icon = ImageVector.vectorResource(if (s.acOn == true) R.drawable.ic_widget_climate else R.drawable.ic_widget_climate_off),
@@ -430,7 +430,7 @@ internal fun ChargeLimitBar(
     val dragging = dragPct != null
 
     Box(
-        modifier.fillMaxWidth().height(if (compact) 48.dp else 40.dp).onSizeChanged { widthPx = it.width }
+        modifier.fillMaxWidth().height(48.dp).onSizeChanged { widthPx = it.width }
             .semantics {
                 contentDescription = label
                 stateDescription = valueText
@@ -520,26 +520,22 @@ internal fun ChargeLimitBar(
  */
 @Composable
 internal fun SlideToLock(locked: Boolean, busy: Boolean, onToggle: () -> Unit) {
-    // The spinner ([pending]) stays until the car reports the new state; a new slide is refused only while the
-    // command itself is still out ([busy]), so a failed command can be retried at once.
     val commandOut by rememberUpdatedState(busy)
     val shape = MaterialTheme.shapes.small
     val track = if (locked) Brand.surface2 else Brand.tint(Brand.energy)
     val on = Brand.text
     val edge = if (locked) Color.Transparent else Brand.energy
-    val thumb = if (locked) Brand.surface3 else Brand.energy
-    val onThumb = if (locked) Brand.text else Brand.onEnergy
+    val thumb = if (locked) Brand.lockThumb else Brand.energy
+    val onThumb = if (locked) Brand.onLockThumb else Brand.onEnergy
     val density = LocalDensity.current
     val thumbPx = with(density) { 46.dp.toPx() }
     val padPx = with(density) { 5.dp.toPx() }
     var widthPx by remember { mutableIntStateOf(0) }
     val travel = (widthPx - thumbPx - 2 * padPx).coerceAtLeast(1f)
     val drag = remember { Animatable(0f) }
-    var pending by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    LaunchedEffect(locked) { pending = false; drag.snapTo(0f) }
-    LaunchedEffect(pending) { if (pending) { delay(12_000); pending = false } }
+    LaunchedEffect(locked) { drag.snapTo(0f) }
     val cd = stringResource(if (locked) R.string.vehicle_lock_slider_cd_locked else R.string.vehicle_lock_slider_cd_unlocked)
     val actionLabel = stringResource(if (locked) R.string.vehicle_unlock else R.string.vehicle_lock)
 
@@ -550,12 +546,12 @@ internal fun SlideToLock(locked: Boolean, busy: Boolean, onToggle: () -> Unit) {
             .semantics(mergeDescendants = true) {
                 role = Role.Switch
                 contentDescription = cd
-                onClick(actionLabel) { if (!commandOut) { pending = true; onToggle() }; true }
+                onClick(actionLabel) { if (!commandOut) onToggle(); true }
             }
             .pointerInput(locked, travel, rtl) {
                 detectHorizontalDragGestures(
                     onDragEnd = {
-                        if (drag.value >= travel * 0.72f && !commandOut) { pending = true; onToggle() }
+                        if (drag.value >= travel * 0.72f && !commandOut) onToggle()
                         scope.launch { drag.animateTo(0f) }
                     },
                     onDragCancel = { scope.launch { drag.animateTo(0f) } },
@@ -583,10 +579,10 @@ internal fun SlideToLock(locked: Boolean, busy: Boolean, onToggle: () -> Unit) {
         Box(
             Modifier.align(Alignment.CenterStart).padding(horizontal = 5.dp)
                 .offset { IntOffset((if (rtl) -drag.value else drag.value).roundToInt(), 0) }
-                .size(46.dp).clip(RoundedCornerShape(13.dp)).background(thumb),
+                .size(46.dp).clip(shape).background(thumb),
             contentAlignment = Alignment.Center,
         ) {
-            if (pending) CircularProgressIndicator(Modifier.size(22.dp), color = onThumb, strokeWidth = 2.5.dp)
+            if (busy) CircularProgressIndicator(Modifier.size(22.dp), color = onThumb, strokeWidth = 2.5.dp)
             else Icon(if (locked) Icons.Filled.Lock else Icons.Filled.LockOpen, null, tint = onThumb, modifier = Modifier.size(24.dp))
         }
     }
@@ -601,8 +597,8 @@ private fun SmallTile(icon: ImageVector, label: String, active: Boolean, wide: B
     if (wide) {
         // Half the row or more to itself: icon and label side by side.
         Row(
-            modifier.heightIn(min = 60.dp).clip(shape)
-                .background(if (active) Brand.tint(Brand.accent) else Brand.surface)
+            modifier.heightIn(min = 60.dp)
+                .cardSurface(fill = if (active) Brand.tint(Brand.accent) else Brand.surface)
                 .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -613,8 +609,8 @@ private fun SmallTile(icon: ImageVector, label: String, active: Boolean, wide: B
         return
     }
     Column(
-        modifier.heightIn(min = 64.dp).clip(shape)
-            .background(if (active) Brand.tint(Brand.accent) else Brand.surface)
+        modifier.heightIn(min = 64.dp)
+            .cardSurface(fill = if (active) Brand.tint(Brand.accent) else Brand.surface)
             .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
     ) {

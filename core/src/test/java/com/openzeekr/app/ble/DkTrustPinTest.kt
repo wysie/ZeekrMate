@@ -12,14 +12,37 @@ class DkTrustPinTest {
         val map = mutableMapOf<String, String>()
         var puts = 0
         override fun get(vin: String) = map[vin]
-        override fun put(vin: String, fingerprint: String) { puts++; map[vin] = fingerprint }
-        override fun remove(vin: String) { map.remove(vin) }
-        override fun clear() { map.clear() }
+        val certificates = mutableMapOf<String, ByteArray>()
+        override fun certificate(vin: String) = certificates[vin]
+        override fun put(vin: String, fingerprint: String, certificate: ByteArray?) {
+            puts++
+            map[vin] = fingerprint
+            if (certificate != null) certificates[vin] = certificate
+        }
+        override fun remove(vin: String) { map.remove(vin); certificates.remove(vin) }
+        override fun clear() { map.clear(); certificates.clear() }
     }
 
     private val vin = "L6T00000000000001"
     private val genuine = "aa".repeat(32)
     private val replayed = "bb".repeat(32)
+
+    @Test fun reconnectRequiresTheVerifiedCertificateForThisVehicle() {
+        val pins = FakePins()
+        val publicBytes = "sample public certificate".toByteArray()
+        val fingerprint = java.security.MessageDigest.getInstance("SHA-256").digest(publicBytes)
+            .joinToString("") { "%02x".format(it) }
+        DkTrust.commitPin(fingerprint, vin, pins)
+        assertThrows(IllegalStateException::class.java) { DkTrust.pinnedCertificate(vin, pins) }
+        DkTrust.commitPin(fingerprint, vin, pins, publicBytes)
+        org.junit.Assert.assertArrayEquals(publicBytes, DkTrust.pinnedCertificate(vin, pins))
+        assertThrows(IllegalStateException::class.java) { DkTrust.pinnedCertificate("OTHER", pins) }
+        pins.certificates[vin] = "different certificate".toByteArray()
+        assertThrows(IllegalStateException::class.java) { DkTrust.pinnedCertificate(vin, pins) }
+        pins.remove(vin)
+        assertThrows(IllegalStateException::class.java) { DkTrust.requireExistingPin(fingerprint, vin, pins) }
+        assertNull(pins.get(vin))
+    }
 
     @Test fun firstUseCheckDoesNotPin() {
         val pins = FakePins()

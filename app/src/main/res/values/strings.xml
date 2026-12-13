@@ -1223,4 +1223,8 @@
     <string name="location_retry_map">Map unavailable · Retry</string>
     <string name="location_recenter">Centre map on car</string>
     <string name="storage_recovery_notice">Android could no longer read some protected data on this phone. Sign in again if prompted. If your digital key is missing, open Digital Key to set it up again.</string>
+    <string name="settings_secret_inbox" tools:ignore="MissingTranslation">Inbox authentication secret</string>
+    <string name="recovery_title" tools:ignore="MissingTranslation">Protected storage reset</string>
+    <string name="vehicle_menu_label" tools:ignore="MissingTranslation">Vehicle menu</string>
+    <string name="location_copied" tools:ignore="MissingTranslation">Location copied</string>
 </resources>

@@ -243,7 +243,7 @@ public class CarSimulator extends AASimulator{
             Log.w(TAG, "Phone hello: ");
             ssl = new NioSSL(engine, inoutstream, true, TAG);
 
-            other.setphoneSSL(ssl);
+            other.setphoneSSL(this, ssl);
             linkSsl = ssl;   // enables a proper ByeBye to gearhead on shutdown
             //Auth complete should be sent by the car
             //inoutstream.write(new byte[]{0, 3, 0, 4, 0, 4, 8, 0}); // Auth Complete, must be sent in plaintext

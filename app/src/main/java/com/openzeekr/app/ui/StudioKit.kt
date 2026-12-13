@@ -288,7 +288,7 @@ fun StudioSegmented(options: List<String>, selected: Int, modifier: Modifier = M
             val on = i == selected
             val shape = MaterialTheme.shapes.small
             Box(
-                Modifier.weight(1f).heightIn(min = 40.dp).clip(shape)
+                Modifier.weight(1f).heightIn(min = 48.dp).clip(shape)
                     .background(if (on) Brand.tint(Brand.accent) else Color.Transparent)
                     .border(1.dp, if (on) Brand.accent else Color.Transparent, shape)
                     .selectable(selected = on, enabled = enabled, role = Role.RadioButton) { onSelect(i) }.padding(horizontal = 6.dp),
@@ -340,7 +340,7 @@ fun StudioStepper(
 @Composable
 private fun StudioStepButton(symbol: String, description: String, enabled: Boolean, onClick: () -> Unit) {
     Box(
-        Modifier.size(44.dp).clip(MaterialTheme.shapes.small).background(Brand.surface2)
+        Modifier.size(48.dp).clip(MaterialTheme.shapes.small).background(Brand.surface2)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) { Text(symbol, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = if (enabled) Brand.text else Brand.faint) }

@@ -9,6 +9,8 @@ import com.openzeekr.app.util.Logx
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -91,14 +93,19 @@ class PushRegistrar(
     }
 
     private fun syncBody(token: String, openId: String, snsRegion: String): String =
-        // Manual JSON so field ORDER matches stock byte-for-byte (the gateway digests body-as-sent).
-        "{\"appId\":\"$APP_ID\",\"deviceToken\":\"$token\",\"platformType\":1," +
-            "\"receive\":\"$openId\",\"region\":\"$snsRegion\"}"
+        buildJsonObject {
+            put("appId", APP_ID)
+            put("deviceToken", token)
+            put("platformType", 1)
+            put("receive", openId)
+            put("region", snsRegion)
+        }.toString()
 
-    private fun disableBody(token: String): String {
-        val openId = openId(store.current())
-        return "{\"appId\":\"$APP_ID\",\"deviceToken\":\"$token\",\"receive\":\"$openId\"}"
-    }
+    private fun disableBody(token: String): String = buildJsonObject {
+        put("appId", APP_ID)
+        put("deviceToken", token)
+        put("receive", openId(store.current()))
+    }.toString()
 
     /** Account openId (mcs `receive`): the persisted uuid, else recovered from the azure token's
      *  `uuid` claim, else the bearer's `openId`/`sub` — so a resumed session (config saved before

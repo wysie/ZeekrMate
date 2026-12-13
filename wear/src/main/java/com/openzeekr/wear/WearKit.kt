@@ -42,14 +42,13 @@ import androidx.wear.compose.material.Text
 /*
  * Building blocks of the watch page, the small-screen relatives of the phone's StudioKit.
  * Everything is as wide as the list allows and grows with its text (no fixed heights around text), so a
- * larger system font or a small round screen reflows instead of clipping. Touch targets are 48dp or more,
- * except the two stepper buttons (44dp), which sit apart with the value between them.
+ * larger system font or a small round screen reflows instead of clipping. Touch targets are 48dp or more.
  */
 
 /** A raised panel with a hairline edge: one subject per card. */
 @Composable
 fun OzCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(22.dp)
+    val shape = RoundedCornerShape(10.dp)
     Column(
         modifier.fillMaxWidth().clip(shape).background(Oz.surface).border(1.dp, Oz.line, shape).padding(horizontal = 12.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp), content = content,
@@ -87,13 +86,13 @@ enum class OzButtonStyle {
     Danger,
 }
 
-/** A full-width pill button with an icon. [compact] is for the few places where a smaller one is right. */
+/** A full-width button with an icon. [compact] is for the few places where a smaller one is right. */
 @Composable
 fun OzButton(
     label: String, icon: ImageVector, style: OzButtonStyle, modifier: Modifier = Modifier.fillMaxWidth(),
     enabled: Boolean = true, compact: Boolean = false, onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(10.dp)
     val fill = when {
         !enabled -> Oz.surface2
         style == OzButtonStyle.Primary -> Oz.accent
@@ -115,8 +114,8 @@ fun OzButton(
         else -> Color.Transparent
     }
     Row(
-        modifier.heightIn(min = if (compact) 40.dp else 48.dp).clip(shape).background(fill).border(1.dp, edge, shape)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
+        modifier.heightIn(min = 48.dp).clip(shape).background(fill).border(1.dp, edge, shape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = if (compact) 6.dp else 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
         Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(18.dp))
@@ -142,7 +141,7 @@ fun OzStepper(
 @Composable
 private fun StepButton(symbol: String, description: String, enabled: Boolean, onClick: () -> Unit) {
     Box(
-        Modifier.size(44.dp).clip(CircleShape).background(Oz.surface3)
+        Modifier.size(48.dp).clip(CircleShape).background(Oz.surface3)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) { Text(symbol, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = if (enabled) Oz.text else Oz.faint) }
@@ -151,7 +150,7 @@ private fun StepButton(symbol: String, description: String, enabled: Boolean, on
 /** A quiet explanation in a panel. */
 @Composable
 fun OzNote(text: String) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(10.dp)
     Text(
         text, fontSize = 12.sp, color = Oz.muted, textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth().clip(shape).background(Oz.surface).border(1.dp, Oz.line, shape).padding(12.dp),
@@ -166,7 +165,7 @@ fun OzNote(text: String) {
  */
 @Composable
 fun LockPill(locked: Boolean, busy: Boolean, onToggle: () -> Unit) {
-    val shape = RoundedCornerShape(30.dp)
+    val shape = RoundedCornerShape(10.dp)
     val state = stringResource(if (locked) R.string.wear_locked else R.string.wear_unlocked)
     val badge = if (locked) Oz.good else Oz.energy
     val onBadge = if (locked) Oz.onGood else Oz.onEnergy

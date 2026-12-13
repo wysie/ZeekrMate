@@ -5,6 +5,11 @@ import com.openzeekr.app.util.Logx
 import com.openzeekr.app.util.catchingFailure
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.cancelAndJoin
@@ -49,7 +54,28 @@ class CalibrationTestController(
     private val tableFile = File(context.filesDir, "selfcalib_table.bin")
     private val hashFile = File(context.filesDir, "selfcalib_hash.bin")
 
-    private var job: Job? = null
+    private val operation = Mutex()
+    @Volatile private var job: Job? = null
+
+    private fun launchCalibration(block: suspend CoroutineScope.() -> Unit) {
+        if (!operation.tryLock()) return
+        setState { it.copy(busy = true) }
+        val task = scope.launch(start = CoroutineStart.LAZY, block = block)
+        job = task
+        task.invokeOnCompletion { failure ->
+            stepGate = null
+            setState {
+                when (failure) {
+                    is kotlinx.coroutines.CancellationException -> State(hasTable = it.hasTable, message = "Cancelled.")
+                    null -> it.copy(busy = false, measuring = false, secondsLeft = 0)
+                    else -> State(phase = Phase.ERROR, hasTable = it.hasTable, message = "Calibration interrupted.")
+                }
+            }
+            job = null
+            operation.unlock()
+        }
+        task.start()
+    }
 
     init {
         _state.value = _state.value.copy(hasTable = tableFile.exists())
@@ -105,10 +131,11 @@ class CalibrationTestController(
      * then send 0x0192 for that position. After the last step we wait for the 0x0194 result.
      */
     fun runCalibration() {
-        if (_state.value.busy) return
-        job = scope.launch {
+        launchCalibration launch@{
             if (!ensureSession()) return@launch
             val session = realSession() ?: return@launch
+            val vin = session.establishedVin ?: return@launch
+            if (vin != store.current().vin) return@launch
             session.resetCalibTableLatch()   // drop any stale 0x0194 from a previous run before we start
             val steps = stepCount.coerceIn(1, stepPrompts.size)
             // BOND the link NOW (calibration is the only flow that needs it: the car gates 0x0138
@@ -117,17 +144,19 @@ class CalibrationTestController(
             // pairing dialog - accept it. Non-fatal: proceed even if it times out (the car may already
             // be bonded from a prior calibration).
             setState { it.copy(phase = Phase.RUNNING, busy = true, message = "Pairing with the car (bond)…", totalSteps = steps) }
-            runCatching { ble.ensureBonded() }
-                .onSuccess { Logx.d("carprox", "calib bond -> $it") }
-                .onFailure { Logx.w("carprox", "calib bond error: ${it.message}") }
-            // STOCK BRACKETS THE WALK (IWALL_VS_KOTLIN.md, n0/g.c1): 0x0199 model=1 to ENTER calibration
-            // mode BEFORE 0x0190, then 0x0190 type=2 (stop/flush) + 0x0199 model=0 to EXIT after. openzeekr
-            // used to send model=1 only at the END and never the stop/exit - so the car never finalised
-            // (errCode 8) and never cleared its calibrating state (=> "once tagged, always 8" persistence).
-            setState { it.copy(phase = Phase.RUNNING, busy = true, message = "Entering calibration mode (0x0199 model=1)…", totalSteps = steps) }
+            var entered = false
             try {
-                // 1) ENTER calibration mode FIRST.
-                runCatching { session.calibSendModel(1) }
+                catchingFailure { ble.ensureBonded() }
+                    .onSuccess { Logx.d("carprox", "calib bond -> $it") }
+                    .onFailure { Logx.w("carprox", "calib bond error: ${it.message}") }
+                // STOCK BRACKETS THE WALK (IWALL_VS_KOTLIN.md, n0/g.c1): 0x0199 model=1 to ENTER calibration
+                // mode BEFORE 0x0190, then 0x0190 type=2 (stop/flush) + 0x0199 model=0 to EXIT after. openzeekr
+                // used to send model=1 only at the END and never the stop/exit - so the car never finalised
+                // (errCode 8) and never cleared its calibrating state (=> "once tagged, always 8" persistence).
+                setState { it.copy(phase = Phase.RUNNING, busy = true, message = "Entering calibration mode (0x0199 model=1)…", totalSteps = steps) }
+                if (session.establishedVin != vin || ble.session !== session) return@launch
+                entered = true
+                catchingFailure { session.calibSendModel(1) }
                     .onSuccess { Logx.d("carprox", "calib ENTER: 0x0199 model=1 -> $it") }
                     .onFailure { Logx.w("carprox", "calib ENTER model=1 failed: ${it.message}") }
                 delay(400)
@@ -187,19 +216,17 @@ class CalibrationTestController(
                     finishErr("Could not save the calibration on this phone.")
                     return@launch
                 }
-                setState { it.copy(phase = Phase.DONE, busy = false, hasTable = true, step = 0,
+                setState { it.copy(phase = Phase.DONE, hasTable = true, step = 0,
                     message = "Distance calibration saved.") }
                 Logx.d("carprox", "Saved distance calibration (${table.size} bytes)")
             } finally {
-                // 4) STOP + EXIT calibration mode - ALWAYS, on success/error/timeout - so the car clears its
-                // calibrating state. Without this it stays stuck and returns errCode 8 on every later run.
-                runCatching { session.calibStart(2, 2500L) }
-                    .let { Logx.d("carprox", "calib STOP: 0x0190 type=2 -> ${it.getOrNull()}") }
-                runCatching { session.calibSendModel(0) }
-                    .let { Logx.d("carprox", "calib EXIT: 0x0199 model=0 -> ${it.getOrNull()}") }
-                // Clear the transient bond: we only needed the createBond ATTEMPT to trigger 0x0138. Leaving
-                // a stored bond makes Android keep re-pairing with the car's rotating address (buzzing).
-                runCatching { ble.removeBond() }
+                finishCalibration(
+                    sameSession = { ble.session === session && session.establishedVin == vin },
+                    entered = entered,
+                    stop = { session.calibStart(2, 2500L) },
+                    exit = { session.calibSendModel(0) },
+                    clearBond = { ble.removeBond() },
+                )
             }
         }
     }
@@ -208,8 +235,7 @@ class CalibrationTestController(
 
     /** Upload only the saved table. Replaying does not start a measurement walk. */
     fun replayCalibration() {
-        if (_state.value.busy) return
-        job = scope.launch {
+        launchCalibration launch@{
             if (!tableFile.exists()) { finishErr("No captured table yet - run Calibration once first."); return@launch }
             if (!ensureSession()) return@launch
             val session = realSession() ?: return@launch
@@ -220,13 +246,14 @@ class CalibrationTestController(
                 finishErr("Could not send the saved calibration.")
                 return@launch
             }
-            setState { it.copy(phase = Phase.DONE, busy = false, message = "Distance calibration sent.") }
+            setState { it.copy(phase = Phase.DONE, message = "Distance calibration sent.") }
         }
     }
 
     /** Called only for an explicit change in the car-side settings. A write is not confirmation. */
     suspend fun sendPassiveSetting(target: PassiveKeyTarget, setting: PassiveSetting, enabled: Boolean): Boolean {
-        if (_state.value.busy || job?.isActive == true || ble.passiveKeyTarget(store.current()) != target) return false
+        if (ble.passiveKeyTarget(store.current()) != target || !operation.tryLock()) return false
+        val previous = _state.value
         setState { it.copy(busy = true) }
         return try {
             if (!ensureSession() || ble.passiveKeyTarget(store.current()) != target) false
@@ -234,14 +261,13 @@ class CalibrationTestController(
                 realSession()?.sendCustomCommand(target, setting, enabled) == true
             }.getOrDefault(false)
         } finally {
-            setState { it.copy(busy = false, phase = Phase.IDLE, message = "") }
+            _state.value = previous
+            operation.unlock()
         }
     }
 
     fun cancel() {
-        job?.cancel(); job = null
-        stepGate?.cancel(); stepGate = null
-        setState { it.copy(phase = Phase.IDLE, busy = false, step = 0, message = "Cancelled.") }
+        job?.cancel() // Keep ownership until both cleanup commands have finished.
     }
 
     // ---------------- helpers ----------------
@@ -282,8 +308,7 @@ class CalibrationTestController(
             runCatching { if (!ble.reconnectLast()) ble.connect(null) }
         }
         val ready = withTimeoutOrNull(25_000) {
-            var s = ble.state.value
-            while (s != DkBleManager.State.SESSION_READY) { delay(300); s = ble.state.value }
+            ble.state.first { it == DkBleManager.State.SESSION_READY }
             true
         } ?: false
         if (!ready) finishErr("Could not establish a DK session (state=${ble.state.value}, ${ble.lastError ?: "no error"}). " +
@@ -292,9 +317,28 @@ class CalibrationTestController(
     }
 
     private fun finishErr(msg: String) {
-        setState { it.copy(phase = Phase.ERROR, busy = false, step = 0, message = msg) }
+        setState { it.copy(phase = Phase.ERROR, step = 0, message = msg) }
         Logx.w("carprox", "calib test: $msg")
     }
 
     private inline fun setState(transform: (State) -> State) { _state.value = transform(_state.value) }
+}
+
+/** Give each cleanup step its own budget. Even a failed STOP must not prevent EXIT. */
+internal suspend fun finishCalibration(
+    sameSession: () -> Boolean,
+    entered: Boolean,
+    stop: suspend () -> Unit,
+    exit: suspend () -> Unit,
+    clearBond: suspend () -> Unit,
+) = withContext(NonCancellable) {
+    val steps = if (entered) listOf(stop, exit, clearBond) else listOf(clearBond)
+    for (step in steps) {
+        if (!sameSession()) break
+        try {
+            withTimeoutOrNull(3_000L) { step() }
+        } catch (_: Exception) {
+            // A disconnected transport may also cancel its own pending response.
+        }
+    }
 }

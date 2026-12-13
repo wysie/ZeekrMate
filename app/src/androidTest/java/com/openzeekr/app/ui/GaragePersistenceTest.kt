@@ -60,6 +60,21 @@ class GaragePersistenceTest {
         assertEquals(listOf("one.invalid", "two.invalid"), hosts)
     }
 
+    @Test fun sessionImportPreservesRegionAndRejectsOtherAccounts() {
+        val store = reopen()
+        store.update { it.copy(email = "owner@example.invalid", regionCode = "SG",
+            hmacAccessKey = "fixture", hmacSecretKey = "fixture", prodSecret = "fixture", passwordPublicKey = "fixture") }
+        store.importJson("""{"azureToken":"one","xchangerToken":"two","xchangerClientId":"three"}""").getOrThrow()
+        val saved = reopen().current()
+        assertEquals("SG", saved.regionCode)
+        assertEquals("one", saved.azureToken)
+        assertEquals("two", saved.xchangerToken)
+        assertEquals("three", saved.xchangerClientId)
+        assertTrue(store.importJson("""{"email":"other@example.invalid","azureToken":"other"}""").isFailure)
+        assertTrue(store.importJson("""{"regionCode":"EU","xchangerToken":"other"}""").isFailure)
+        assertEquals(saved, reopen().current())
+    }
+
     @Test fun expiryOfOldSessionCannotSignOutReplacementSession() {
         val store = reopen()
         store.update { it.copy(accessToken = "new-fixture", azureToken = "azure", xchangerToken = "exchange") }

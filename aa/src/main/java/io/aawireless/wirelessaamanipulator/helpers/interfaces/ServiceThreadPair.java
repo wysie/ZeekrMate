@@ -1,6 +1,7 @@
 package io.aawireless.wirelessaamanipulator.helpers.interfaces;
 
 import android.content.Context;
+import io.aawireless.wirelessaamanipulator.helpers.simulators.AASimulator;
 
 import java.net.Socket;
 
@@ -23,8 +24,8 @@ public interface ServiceThreadPair {
     public abstract boolean isCarready();
     public abstract boolean isPhoneready();
     public abstract void handshakeready();
-    public abstract void setcarSSL(NioSSL ssl);
-    public abstract void setphoneSSL(NioSSL ssl);
+    public abstract void setcarSSL(AASimulator owner, NioSSL ssl);
+    public abstract void setphoneSSL(AASimulator owner, NioSSL ssl);
 
     /** A simulator's link ended (peer closed, error, or our own ByeBye). Lets the service
      *  shut the OTHER link down gracefully instead of leaving its peer attached. */

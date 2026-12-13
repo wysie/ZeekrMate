@@ -284,7 +284,7 @@ private fun SentryAutoArmSection(deps: Deps) {
             // Inline the permission check (the hasLocationPerm() helper is declared later in this scope).
             val granted = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
                 ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-            val loc = if (granted) runCatching { deps.sentryAutoArm.currentLocation() }.getOrNull() else null
+            val loc = if (granted) com.openzeekr.app.util.catchingFailure { deps.sentryAutoArm.currentLocation() }.getOrNull() else null
             pickerStart = loc?.let { it.latitude to it.longitude }
             showPicker = true
         }
@@ -416,7 +416,7 @@ fun ProximityExclusionSection(config: com.openzeekr.app.config.ConfigStore, sent
 
     fun openMapPicker() {
         scope.launch {
-            val loc = if (hasLocationPerm()) runCatching { sentryAutoArm.currentLocation() }.getOrNull() else null
+            val loc = if (hasLocationPerm()) com.openzeekr.app.util.catchingFailure { sentryAutoArm.currentLocation() }.getOrNull() else null
             pickerStart = loc?.let { it.latitude to it.longitude }
             showPicker = true
         }

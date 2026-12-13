@@ -240,7 +240,9 @@ class ForceUnlockActivity : ComponentActivity() {
                 }
                 val ok = if (unlock) deps.lock.unlock() else deps.lock.lock()
                 Logx.d("forceunlock", "combo ${if (unlock) "unlock" else "lock"} -> $ok")
-            } catch (t: Throwable) {
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (t: Exception) {
                 Logx.w("forceunlock", "combo ${if (unlock) "unlock" else "lock"} failed: ${t.message}")
             } finally {
                 manualKey.close()
@@ -317,7 +319,7 @@ class ForceUnlockActivity : ComponentActivity() {
         Font(resId, weight = FontWeight(w), variationSettings = FontVariation.Settings(FontVariation.weight(w)))
     })
     private val displayFont by lazy { variableFont(R.font.space_grotesk_variable, 500, 600, 700) }
-    private val bodyFont by lazy { variableFont(R.font.inter_variable, 400, 500, 600) }
+    private val bodyFont by lazy { variableFont(com.openzeekr.core.R.font.inter_variable, 400, 500, 600) }
 
     /**
      * Top to bottom: what this screen is, a line that runs out with the listening window, one card per

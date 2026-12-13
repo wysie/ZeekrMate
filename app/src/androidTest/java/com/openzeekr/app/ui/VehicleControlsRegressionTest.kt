@@ -40,6 +40,8 @@ class VehicleControlsRegressionTest {
     }
 
     @Test fun rightHandDriveSeatLayoutSupportsLargeTextInLightMode() = verifySeats(true, "studio_light", 1.5f)
+    @Test fun classicRightHandDriveSeats() = verifySeats(true, "classic", 1f)
+    @Test fun classicLeftHandDriveSeats() = verifySeats(false, "classic", 1f)
     @Test fun leftHandDriveSeatLayoutInDarkMode() = verifySeats(false, "studio_dark", 1f)
 
     private fun verifySeats(rightHandDrive: Boolean, theme: String, fontScale: Float) {

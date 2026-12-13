@@ -17,18 +17,19 @@ import kotlinx.coroutines.yield
 
 class ParkedProximityZoneTest {
     private val home = GeoZone(name = "Home", lat = 1.29, lng = 103.85, radiusMeters = 60.0)
+    private val target = ParkingTarget("driver", "account", "server", "009", listOf(home))
     private val park = ParkedProximityZone().apply { select("driver/009", listOf(home)) }
 
     @Test fun firstPresenceAndApproachUseTheSamePendingHomeRead() = runBlocking {
         val car = CompletableDeferred<Boolean>()
         val lookup = EncounterParkingRead(this, now = { 10L })
         var reads = 0
-        val first = lookup.start("owner/car/home") {
+        val first = lookup.start(target) {
             reads++
             park.recordVehicle(1_000, moving = false, inside = car.await())
         }
         yield() // Radio authentication is still in progress.
-        val approach = lookup.start("owner/car/home") { error("duplicate vehicle query") }
+        val approach = lookup.start(target) { error("duplicate vehicle query") }
         assertTrue(first === approach)
         car.complete(true)
         approach.join()
@@ -38,7 +39,7 @@ class ParkedProximityZoneTest {
 
     @Test fun unavailableEncounterReadTimesOutAndDoesNotBlockUnknownParking() = runBlocking {
         val lookup = EncounterParkingRead(this, now = { 0L }, timeoutMs = 20)
-        lookup.start("owner/car/home") { awaitCancellation() }.join()
+        lookup.start(target) { awaitCancellation() }.join()
         assertFalse(shouldSkipProximityAction(park.state(1_000)))
     }
 
@@ -47,7 +48,7 @@ class ParkedProximityZoneTest {
         val transportFinished = CompletableDeferred<Unit>()
         try {
             withTimeout(1_000L) {
-                lookup.start("owner/car/home") {
+                lookup.start(target) {
                     withContext(NonCancellable) { transportFinished.await() }
                 }.join()
             }

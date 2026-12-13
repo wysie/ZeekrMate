@@ -126,7 +126,7 @@ internal fun StudioSettingsPage(
     StudioPage(modifier) {
         StudioPageHeader(stringResource(R.string.nav_tab_settings))
 
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        StudioCard {
             StudioCardTitle(stringResource(R.string.settings_appearance))
             appearance()
             var unitsExpanded by rememberSaveable { mutableStateOf(false) }

@@ -56,7 +56,8 @@ class MainActivity : ComponentActivity() {
                 var showRecovery by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(recovery.needsNotice(this)) }
                 if (showRecovery) {
                     val dismiss = { recovery.acknowledge(this); showRecovery = false }
-                    androidx.compose.material3.AlertDialog(onDismissRequest = dismiss,
+                    androidx.compose.material3.AlertDialog(onDismissRequest = {},
+                        title = { androidx.compose.material3.Text(getString(R.string.recovery_title)) },
                         text = { androidx.compose.material3.Text(getString(R.string.storage_recovery_notice)) },
                         confirmButton = { androidx.compose.material3.TextButton(onClick = dismiss) {
                             androidx.compose.material3.Text(getString(android.R.string.ok))

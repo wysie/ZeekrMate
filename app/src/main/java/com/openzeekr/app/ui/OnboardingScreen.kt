@@ -24,7 +24,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -34,7 +33,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import com.openzeekr.app.util.Logx
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -285,17 +283,6 @@ private fun LoginStep(deps: Deps, studio: OnbStudioNav? = null) {
                 busy = false
             }
         }
-    }
-
-    // Capture HTTP logging while the login step is on screen, so a FAILED login (e.g. a rejected
-    // access key on a region whose keys we haven't nailed) is always in the buffer and the tester
-    // can Share it - they can't reach Settings to turn logging on, login fails before the app opens.
-    // Restore the prior runtime state on leave (respects the default-off privacy setting once the
-    // user is past onboarding). The share happens before leaving, so restoring is safe.
-    DisposableEffect(Unit) {
-        val prev = Logx.isHttpEnabled
-        Logx.setHttp(true)
-        onDispose { Logx.setHttp(prev) }
     }
 
     // Who is signed in: "name@mail  ·  VIN ...".

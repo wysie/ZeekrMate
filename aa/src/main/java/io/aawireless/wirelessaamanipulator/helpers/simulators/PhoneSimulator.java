@@ -116,7 +116,7 @@ public class PhoneSimulator extends AASimulator{
              */
             Log.w(TAG, "Init TLS (phone as client)");
             NioSSL ssl = new NioSSL(engine, inoutstream, false, TAG);
-            other.setcarSSL(ssl);
+            other.setcarSSL(this, ssl);
             linkSsl = ssl;   // enables a proper ByeBye to the car on shutdown
             /*
              * Do NOT send AuthComplete manually here.

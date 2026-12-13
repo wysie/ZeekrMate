@@ -126,14 +126,13 @@ private fun VehicleSchedule(deps: Deps, vin: String, tempUnit: String, snackbar:
     val departureLimitReached = departures.size >= MAX_DEPARTURES
 
     fun applyChargePlan(plan: ChargingPlanV1) {
+        // Disabled windows may have no times or target. Cancel must restore the
+        // values originally displayed, including any defaults, never the edited draft.
         confirmedChargePlan = plan
         chargeEnabled = plan.command?.trim().equals("start", ignoreCase = true)
-        plan.startTime?.trim()?.takeIf { it.isNotEmpty() }?.let { chargeStart = it }
-        plan.endTime?.trim()?.takeIf { it.isNotEmpty() }?.let { chargeEnd = it }
-        when (plan.target?.trim()) {
-            "1" -> keepCharging = true
-            "2" -> keepCharging = false
-        }
+        chargeStart = plan.startTime?.trim().orEmpty().ifEmpty { "22:00" }
+        chargeEnd = plan.endTime?.trim().orEmpty().ifEmpty { "06:00" }
+        keepCharging = plan.target?.trim() == "1"
     }
 
     suspend fun reloadCharge() {
@@ -275,10 +274,14 @@ private fun VehicleSchedule(deps: Deps, vin: String, tempUnit: String, snackbar:
                 when (val r = deps.schedule.deleteDeparture(vin, d.prepareDepartureForWrite())) {
                     is CallResult.Ok -> {
                         if (deps.config.current().vin != vin) return@launch
+                        if (r.value) showDepartureEditor = false
                         snackbar(ctx.getString(if (r.value) R.string.result_trip_deleted else R.string.result_unconfirmed))
                         requestDepartureRefresh()
                     }
-                    is CallResult.Err -> snackbar(ctx.getString(R.string.sched_delete_failed, r.message))
+                    is CallResult.Err -> {
+                        val reason = ctx.getString(R.string.sched_delete_failed, r.message)
+                        if (showDepartureEditor) editorError = reason else snackbar(reason)
+                    }
                 }
             } finally {
                 depSaving = false
@@ -310,6 +313,7 @@ private fun VehicleSchedule(deps: Deps, vin: String, tempUnit: String, snackbar:
                 onKeepCharging = { keep -> editCharge { keepCharging = keep } },
                 onRetryCharge = { scope.launch { reloadCharge() } },
                 onSaveCharge = { saveCharge() },
+                onCancelCharge = { if (pendingChargePlan == null) confirmedChargePlan?.let(::applyChargePlan) },
                 onToggleDeparture = { d, on -> toggleDeparture(d, on) },
                 onAddDeparture = { showDeparturePresets = true },
                 onEditDeparture = { openDepartureEditor(it) },
@@ -403,23 +407,6 @@ private fun VehicleSchedule(deps: Deps, vin: String, tempUnit: String, snackbar:
         Spacer(Modifier.size(8.dp))
     }
 
-    pendingDeletion?.takeIf { equipment.supported && it in departures }?.let { target ->
-        AlertDialog(
-            onDismissRequest = { pendingDeletion = null },
-            title = { Text(stringResource(R.string.design_delete_departure, target.name.ifBlank { stringResource(R.string.sched_departure_default) })) },
-            text = { Text(stringResource(R.string.design_delete_departure_body)) },
-            confirmButton = {
-                TextButton(
-                    enabled = !depLoading && !depSaving, onClick = { pendingDeletion = null; deleteDeparture(target) },
-                    colors = ButtonDefaults.textButtonColors(contentColor = Brand.crit),
-                ) { Text(stringResource(R.string.sched_delete_cd)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDeletion = null }) { Text(stringResource(R.string.nav_cancel)) }
-            },
-        )
-    }
-
     if (showDeparturePresets && equipment.supported) {
         DeparturePresetPicker(equipment, onDismiss = { showDeparturePresets = false }) { preset ->
             showDeparturePresets = false
@@ -436,7 +423,7 @@ private fun VehicleSchedule(deps: Deps, vin: String, tempUnit: String, snackbar:
             equipment = equipment,
             saving = depSaving,
             error = editorError,
-            onDelete = { target -> showDepartureEditor = false; pendingDeletion = target },
+            onDelete = { target -> pendingDeletion = target },
             onDismiss = { if (!depSaving) showDepartureEditor = false },
             onSave = { setting ->
                 val editing = editingDeparture != null
@@ -469,6 +456,23 @@ private fun VehicleSchedule(deps: Deps, vin: String, tempUnit: String, snackbar:
                         }
                     }
                 }
+            },
+        )
+    }
+
+    pendingDeletion?.takeIf { equipment.supported && it in departures }?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeletion = null },
+            title = { Text(stringResource(R.string.design_delete_departure, target.name.ifBlank { stringResource(R.string.sched_departure_default) })) },
+            text = { Text(stringResource(R.string.design_delete_departure_body)) },
+            confirmButton = {
+                TextButton(
+                    enabled = !depLoading && !depSaving, onClick = { pendingDeletion = null; deleteDeparture(target) },
+                    colors = ButtonDefaults.textButtonColors(contentColor = Brand.crit),
+                ) { Text(stringResource(R.string.sched_delete_cd)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeletion = null }) { Text(stringResource(R.string.nav_cancel)) }
             },
         )
     }
@@ -673,20 +677,21 @@ private fun DepartureEditor(
         DepartureSwitch(stringResource(R.string.sched_battery_maintenance), comfort.batteryMaintenance) {
             comfort = comfort.copy(batteryMaintenance = it)
         }
-        if (existing != null) TextButton(onClick = { onDelete(existing) }, enabled = !saving) {
-            Text(stringResource(R.string.sched_delete_cd), color = Brand.crit)
-        }
         if (!hasComfort) Text(stringResource(R.string.sched_pick_comfort), color = Brand.muted, fontSize = 12.sp)
         error?.let { Text(it, color = Brand.crit, fontSize = 13.sp) }
     }
 
+    val deleteButton: @Composable () -> Unit = {
+        if (existing != null) StudioButton(stringResource(R.string.sched_delete_cd), Modifier.fillMaxWidth(),
+            StudioButtonStyle.Danger, enabled = !saving) { onDelete(existing) }
+    }
     if (Brand.isStudio) {
         StudioDepartureSheet(
             title = title, saveLabel = saveLabel,
             name = name, onName = { name = it },
             time = time.take(5), onPickTime = pickDepartureTime,
             cycle = cycle, onCycle = { cycle = it }, dayLabels = dayLabels, days = days, onToggleDay = toggleDay,
-            comfortFields = comfortFields,
+            comfortFields = comfortFields, deleteButton = deleteButton,
             canSave = canSave, onSave = save, onDismiss = close,
         )
         return
@@ -709,9 +714,14 @@ private fun DepartureEditor(
             }
         },
         confirmButton = {
-            androidx.compose.material3.TextButton(enabled = canSave, onClick = save) { Text(saveLabel) }
+            Column(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = close, enabled = !saving) { Text(stringResource(R.string.sched_cancel)) }
+                    TextButton(enabled = canSave, onClick = save) { Text(saveLabel) }
+                }
+                deleteButton()
+            }
         },
-        dismissButton = { androidx.compose.material3.TextButton(onClick = close) { Text(stringResource(R.string.sched_cancel)) } },
     )
 }
 

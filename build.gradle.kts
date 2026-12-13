@@ -30,7 +30,7 @@ plugins {
 //    upstream release, not with our code, so it would make the gate non-reproducible.
 //  - lintDebug prints every issue (file:line, rule id) to the console; the HTML report is
 //    under <module>/build/reports/.
-val androidModules = listOf(":app", ":core", ":wear")
+val androidModules = listOf(":app", ":core", ":wear", ":aa")
 
 val verifyBuild by tasks.registering {
     group = "verification"

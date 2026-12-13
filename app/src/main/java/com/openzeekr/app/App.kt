@@ -159,6 +159,7 @@ class App : Application(), DepsHolder {
         }
 
         override fun onActivityStarted(activity: Activity) {
+            if (activity is com.openzeekr.app.forceunlock.ForceUnlockActivity) return
             started++
             if (started == 1) {
                 AppForeground.isForeground = true
@@ -167,6 +168,7 @@ class App : Application(), DepsHolder {
             }
         }
         override fun onActivityStopped(activity: Activity) {
+            if (activity is com.openzeekr.app.forceunlock.ForceUnlockActivity) return
             started = (started - 1).coerceAtLeast(0)
             if (started == 0) {
                 mainPaused = false

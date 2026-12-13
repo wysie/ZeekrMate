@@ -30,7 +30,7 @@ object SecurePreferences {
         return try {
             load(generation)
         } catch (failure: Exception) {
-            if (!context.getSystemService(UserManager::class.java).isUserUnlocked ||
+            if (context.getSystemService(UserManager::class.java)?.isUserUnlocked != true ||
                 !isUnrecoverableKey(failure)) throw failure
             val next = UUID.randomUUID().toString()
             val recovered = load(next).also(onRecovered)
@@ -43,10 +43,20 @@ object SecurePreferences {
 
     internal fun isUnrecoverableKey(error: Throwable): Boolean {
         val causes = generateSequence(error) { it.cause }.toList()
-        if (causes.any { it is UserNotAuthenticatedException }) return false
+        if (causes.any { it is UserNotAuthenticatedException ||
+                it.message.orEmpty().contains(Regex("locked|temporar|unavailable|not authenticated", RegexOption.IGNORE_CASE)) }) return false
+        // Generic keystore errors also occur during startup. Only rotate for evidence of
+        // damaged ciphertext/keyset data or a permanently invalidated key.
         return causes.any {
+            val reason = it.message.orEmpty().lowercase()
             it is AEADBadTagException || it is KeyPermanentlyInvalidatedException ||
-                (it is GeneralSecurityException && it.message == "decryption failed" && it.cause == null)
+                it.javaClass.name.endsWith(".InvalidProtocolBufferException") ||
+                (it is GeneralSecurityException && (reason == "decryption failed" ||
+                    reason == "cannot decrypt" || reason.startsWith("cannot decrypt keyset") ||
+                    reason.startsWith("invalid keyset") || reason.contains("permanently invalidated") ||
+                    reason.contains("invalid key blob") || reason.contains("invalid_key_blob"))) ||
+                (it is IllegalArgumentException && reason.startsWith("invalid hex string") &&
+                    it.stackTrace.any { frame -> frame.className.startsWith("com.google.crypto.tink.") })
         }
     }
 

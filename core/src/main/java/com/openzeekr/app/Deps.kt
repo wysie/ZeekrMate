@@ -18,11 +18,13 @@ import com.openzeekr.app.net.ApiClient
 import com.openzeekr.app.remote.AuthRepository
 import com.openzeekr.app.remote.CapabilityHolder
 import com.openzeekr.app.remote.EncounterParkingRead
+import com.openzeekr.app.remote.HomeDepartureWatch
 import com.openzeekr.app.remote.InboxRepository
 import com.openzeekr.app.remote.JourneyRepository
 import com.openzeekr.app.remote.NavRepository
 import com.openzeekr.app.remote.OtaRepository
 import com.openzeekr.app.remote.ParkedProximityZone
+import com.openzeekr.app.remote.ParkingTarget
 import com.openzeekr.app.remote.RemoteControlRepository
 import com.openzeekr.app.remote.SentryRepository
 import com.openzeekr.app.remote.VehicleReading
@@ -175,20 +177,25 @@ class Deps(context: Context) {
     val parkedInKeyExclusion = parkedProximityZone.inside
     private val encounterZoneRead = EncounterParkingRead(appScope)
 
-    // A receive-only presence match can tell us to check the car, without presenting the key.
-    fun recheckParkingOnEncounter(): Job? {
-        val cfg = config.current()
-        if (!cfg.isAutoProximityEnabled || cfg.accessToken.isBlank() || cfg.vin.isBlank() || cfg.proximityExclusionZones.isEmpty()) return null
-        val owner = homePreferenceKey("${cfg.userId}/${cfg.vin}", cfg.proximityExclusionZones)
-        return encounterZoneRead.start(owner) {
-            val report = control.status(cfg.vin) as? CallResult.Ok ?: return@start
+    private fun parkingTarget(cfg: SecretsConfig, departure: Boolean): ParkingTarget? =
+        if (!departure) ParkingTarget.from(cfg) else HomeDepartureWatch.target(
+            cfg, parkedInKeyExclusion.value, ble.adapterEnabled.value && ble.hasKeyFor(cfg.vin),
+            ble.carInRange, vehicleState.snapshot.value,
+        )
+
+    // Bluetooth presence can trigger a vehicle check without presenting the key at Home.
+    internal fun recheckParkingOnEncounter(departure: ParkingTarget? = null): Job? {
+        val target = parkingTarget(config.current(), departure != null) ?: return null
+        if (departure != null && departure != target) return null
+        if (departure != null) com.openzeekr.app.util.Logx.d("prox", "Phone outside exclusion with Bluetooth nearby, checking for travel")
+        return encounterZoneRead.start(target, verifyDeparture = departure != null) { check ->
+            val report = control.status(target.vin) as? CallResult.Ok ?: return@start
             val current = config.current()
-            if (current.userId == cfg.userId && current.vin == cfg.vin && current.accessToken.isNotBlank() &&
-                current.proximityExclusionZones == cfg.proximityExclusionZones && current.isAutoProximityEnabled
-            ) {
-                vehicleState.recordReport(cfg.vin, report.value)
-                recordParkingReport(current, vehicleState.snapshot.value)
-            }
+            if (!check.accepts(parkingTarget(current, check.departure))) return@start
+            vehicleState.recordReport(target.vin, report.value)
+            recordParkingReport(current, vehicleState.snapshot.value)
+            // Connecting mid-trip must not count as walking up to the car.
+            if (check.departure && !parkedInKeyExclusion.value) proximity.onTripFromHome(target.vin)
         }
     }
 
@@ -230,7 +237,6 @@ class Deps(context: Context) {
             )
         },
         parkedInside = parkedProximityZone.inside,
-        recheckParkedLocation = ::recheckParkedLocation,
         parkedZone = { check ->
             val cfg = config.current()
             val zones = cfg.proximityExclusionZones
@@ -277,27 +283,6 @@ class Deps(context: Context) {
     // Reports and widget actions can arrive on an IO thread. Proximity decisions run on Main.
     fun onVehicleLocked(vin: String, lockedAt: Long, manual: Boolean = false) {
         appScope.launch { proximity.onVehicleLocked(vin, lockedAt, manual) }
-    }
-
-    // While parked at Home the monitor sleeps. If vehicle telemetry is quiet, an authenticated
-    // phone close to the car can correct the parking position after a trip or a new encounter.
-    private suspend fun recheckParkedLocation(newSession: Boolean) {
-        val cfg = config.current()
-        val zones = cfg.proximityExclusionZones
-        if (zones.isEmpty() || !parkedProximityZone.inside.value) return
-        val session = ble.session.establishedAtMs
-        fun sameCar() = session != 0L && ble.session.establishedAtMs == session &&
-            ble.session.establishedVin == cfg.vin && config.current().let {
-                it.vin == cfg.vin && it.userId == cfg.userId && it.proximityExclusionZones == zones
-            }
-        if (!sameCar()) return
-        val cached = sentryAutoArm.nearbyPhoneZoneFix(zones, requestFresh = false)
-        // Walking across the boundary is not evidence that the parked car moved.
-        if (cached != null && (cached.inside != false || (!cached.clearlyAway && !newSession))) return
-        if (cached == null && !newSession) return
-        if (!sameCar() || (ble.pollRemoteRssi() ?: return) < cfg.sensitivityUnlockRssi) return
-        val fix = cached ?: sentryAutoArm.nearbyPhoneZoneFix(zones, requestFresh = true) ?: return
-        if (sameCar() && fix.inside == false) parkedProximityZone.recordNearbyPhone(fix.at, false, fix.clearlyAway)
     }
 
     private fun recordParkingReport(cfg: SecretsConfig, snapshot: VehicleSnapshot?) {

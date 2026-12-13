@@ -19,6 +19,7 @@ import androidx.core.content.ContextCompat
 import com.openzeekr.app.Deps
 import com.openzeekr.app.DepsHolder
 import com.openzeekr.app.wear.WearLinkArbiter
+import com.openzeekr.app.remote.HomeDepartureWatch
 import com.openzeekr.app.util.CarNotifier
 import com.openzeekr.app.util.Logx
 import com.openzeekr.core.R
@@ -31,6 +32,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import com.openzeekr.app.net.model.InboxWatermark
+import com.openzeekr.app.net.model.notificationDigest
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -131,11 +134,24 @@ class ProximityService : Service() {
                 launch { deps.ble.adapterEnabled.whileBluetoothOn { keepConnected(deps) } }
                 launch { runApproach(deps) }
                 launch {
+                    // The same advertiser can stay in range for the entire drive.
+                    val targets = combine(deps.config.config, deps.vehicleState.snapshot, deps.parkedInKeyExclusion,
+                        deps.ble.adapterEnabled, deps.ble.presence) { cfg, report, inside, enabled, nearby ->
+                        HomeDepartureWatch.target(cfg, inside, enabled && deps.ble.hasKeyFor(cfg.vin), nearby, report)
+                    }
+                    HomeDepartureWatch.observe(targets, deps.sentryAutoArm::passiveZoneFixes) { target ->
+                        deps.recheckParkingOnEncounter(target)
+                    }
+                }
+                launch {
                     combine(deps.parkedInKeyExclusion, deps.motion.state, deps.config.config, deps.ble.adapterEnabled) { inside, motion, cfg, enabled ->
                         inside && enabled && cfg.isAutoProximityEnabled && motion == MotionMonitor.Motion.MOVING
                     }.distinctUntilChanged().collect { walkingAtHome ->
-                        // Verify the car's location even before the restarted scan has a first match.
-                        if (walkingAtHome) deps.recheckParkingOnEncounter()
+                        // Walking around the house without the car nearby needs no vehicle read.
+                        // A new Bluetooth match has its own trigger. Keep the legacy scan fallback.
+                        if (walkingAtHome && (deps.ble.carInRange || !deps.config.current().presenceOffloadEnabled)) {
+                            deps.recheckParkingOnEncounter()
+                        }
                     }
                 }
                 launch { presenceByWalking(deps) }
@@ -169,8 +185,17 @@ class ProximityService : Service() {
             // sigActive: a SIGMOTION ACTIVE window needs the CPU up so the non-wake-up step detector + the
             // monitor loop run while you walk (no wake-up sensor to do it for us).
             establishing || controllerNeeds || sigActive
-        }.distinctUntilChanged().collect { hold ->
-            if (hold) acquireWakeLock() else releaseWakeLock()
+        }.distinctUntilChanged().collectLatest { hold ->
+            if (!hold) return@collectLatest
+            try {
+                acquireWakeLock()
+                while (currentCoroutineContext().isActive) {
+                    delay(4 * 60_000L)
+                    wakeLock?.acquire(5 * 60_000L)
+                }
+            } finally {
+                releaseWakeLock()
+            }
         }
     }
 
@@ -193,7 +218,7 @@ class ProximityService : Service() {
         val pm = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager ?: return
         wakeLock = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, WAKELOCK_TAG).apply {
             setReferenceCounted(false)
-            runCatching { acquire() }  // no timeout: released explicitly in onDestroy
+            runCatching { acquire(5 * 60_000L) }
         }
         Logx.d("svc", "wakelock acquired (CPU stays awake for screen-off keep-alive/proximity)")
     }
@@ -250,6 +275,9 @@ class ProximityService : Service() {
                 wantedPresenceMode = DkBleManager.PresenceMode.BACKGROUND
             }
             if (deps.parkedInKeyExclusion.value) {
+                // Leaving an exclusion is a new encounter even if we scanned once before
+                // arriving home and the presence scan never produces a second FIRST_MATCH.
+                didInitialProbe = false
                 // An initial read also covers a restarted service with the car already in range.
                 deps.recheckParkingOnEncounter()
                 // Offload may listen for a return, but must never present a key at home.
@@ -501,44 +529,42 @@ class ProximityService : Service() {
         val filter = IntentFilter(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED)
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
-                registerReceiver(r, filter, Context.RECEIVER_NOT_EXPORTED)
+                registerReceiver(r, filter, android.Manifest.permission.BLUETOOTH_PRIVILEGED, null, Context.RECEIVER_EXPORTED)
             else @Suppress("UnspecifiedRegisterReceiverFlag") registerReceiver(r, filter)
             btExitReceiver = r
         }.onFailure { Logx.w("svc", "bt-exit receiver register failed: ${it.message}") }
     }
 
-    /**
-     * Poll the car's message centre and raise a system notification (own channel) for anything new.
-     * There is no server push, so this is the delivery mechanism. On the first run we only *seed* the
-     * high-water mark (newest existing message) so we don't replay the whole history as alerts; after
-     * that, every message newer than the mark and still unread is posted via [CarNotifier]. The mark
-     * is persisted so a service restart doesn't re-notify. Guarded on being logged in/provisioned.
-     */
+    /** Inbox fallback. Seed the first successful page of each feed without replaying history. */
     private suspend fun pollCarMessages(deps: Deps) {
         val prefs = getSharedPreferences(CAR_MSG_PREFS, Context.MODE_PRIVATE)
-        var lastSeen = prefs.getLong(CAR_MSG_LAST_SEEN, 0L)
-        var seeded = lastSeen > 0L
-        while (scope.isActive) {
-            runCatching {
-                if (deps.config.config.value.overseasReady) {
-                    val res = deps.inbox.messagePage(polling = true)
-                    if (res is com.openzeekr.app.remote.CallResult.Ok) {
-                        val msgs = res.value.messages.filter { it.timeMs != null }
-                        val newest = msgs.maxOfOrNull { it.timeMs ?: 0L } ?: 0L
-                        if (!seeded) {
-                            seeded = true
-                        } else {
-                            msgs.filter { (it.timeMs ?: 0L) > lastSeen && !it.read }
-                                .sortedBy { it.timeMs }
-                                .forEach { CarNotifier.notify(this@ProximityService, it) }
-                        }
-                        if (newest > lastSeen) {
-                            lastSeen = newest
-                            prefs.edit().putLong(CAR_MSG_LAST_SEEN, lastSeen).apply()
-                        }
+        while (currentCoroutineContext().isActive) {
+            com.openzeekr.app.util.catchingFailure {
+                val cfg = deps.config.current()
+                if (!cfg.overseasReady) return@catchingFailure
+                val account = CarNotifier.accountKey(cfg)
+                val firstPoll = System.currentTimeMillis()
+                val result = deps.inbox.messagePage(polling = true)
+                if (result !is com.openzeekr.app.remote.CallResult.Ok) return@catchingFailure
+                val current = deps.config.current()
+                if (!current.overseasReady || CarNotifier.accountKey(current) != account) return@catchingFailure
+                val baselineKey = "since_$account"
+                val initialPoll = !prefs.contains(baselineKey)
+                val baseline = prefs.getLong(baselineKey, firstPoll)
+                if (initialPoll) prefs.edit().putLong(baselineKey, baseline).apply()
+                for ((feed, rows) in result.value.feeds) {
+                    val key = account + "_" + notificationDigest(feed)
+                    val known = prefs.contains(key)
+                    val last = InboxWatermark(prefs.getLong(key, baseline), prefs.getStringSet(key + "_ids", null).orEmpty())
+                    if (known || !initialPoll) {
+                        rows.filter(last::isNew).sortedBy { it.timeMs }.forEach { CarNotifier.notify(this@ProximityService, it) }
+                    }
+                    val next = if (known) last.advance(rows) else InboxWatermark.seed(rows)
+                    if (!known || next != last) {
+                        prefs.edit().putLong(key, next.time).putStringSet(key + "_ids", next.ids).apply()
                     }
                 }
-            }
+            }.onFailure { Logx.w("messages", "Inbox refresh failed") }
             delay(CAR_MSG_POLL_MS)
         }
     }
@@ -584,7 +610,6 @@ class ProximityService : Service() {
         /** Car message-centre poll cadence (no server push, so we pull). */
         private const val CAR_MSG_POLL_MS = 5 * 60 * 1000L
         private const val CAR_MSG_PREFS = "car_notify"
-        private const val CAR_MSG_LAST_SEEN = "last_seen_ms"
 
         /** BleScanReceiver → service: the car's advert just entered range (FIRST_MATCH). */
         const val ACTION_PRESENT = "com.openzeekr.app.ble.PROX_PRESENT"

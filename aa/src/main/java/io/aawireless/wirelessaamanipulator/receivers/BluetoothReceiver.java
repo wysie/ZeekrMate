@@ -178,7 +178,11 @@ public class BluetoothReceiver extends BroadcastReceiver {
         // Plain started service, not a foreground service: OpenZeekr's single FGS
         // (ProximityService in :core) owns the foreground. Delivering this broadcast puts the
         // app on the temporary background-start allowlist, so startService() is permitted here.
-        context.startService(serviceIntent);
+        try {
+            context.startService(serviceIntent);
+        } catch (IllegalStateException | SecurityException denied) {
+            Log.w(TAG, "Android prevented background projection startup");
+        }
         Log.d(TAG, "MainTaskService started for AA device: " + device.getName() + " / " + device.getAddress());
     }
 }

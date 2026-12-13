@@ -163,7 +163,8 @@ FQ==
     /** Per-car pin of the vehicle cert fingerprint (trust-on-first-use). Backed by prefs in the impl. */
     interface VehicleCertPinStore {
         fun get(vin: String): String?
-        fun put(vin: String, fingerprint: String)
+        fun certificate(vin: String): ByteArray?
+        fun put(vin: String, fingerprint: String, certificate: ByteArray?)
         /** Forget this car's pin (fresh provision for [vin]: a re-issued cert or ECU swap must re-pin). */
         fun remove(vin: String)
         /** Forget every pin (key removed / identity wiped). */
@@ -197,12 +198,30 @@ FQ==
      * factor signature has been verified against this cert's public key, and before SEND_DKEY.
      * Re-checks an existing pin so a pin written concurrently can't be silently overwritten.
      */
-    fun commitPin(fp: String, vin: String, pins: VehicleCertPinStore) {
-        if (pins.get(vin) == null) {
-            pins.put(vin, fp)
-            Logx.d("dk", "pinned vehicle cert for this car (first pairing, possession proven)")
-        } else {
-            requirePinMatches(fp, vin, pins)
+    fun commitPin(fp: String, vin: String, pins: VehicleCertPinStore, certificate: ByteArray? = null) = synchronized(pins) {
+        require(vin.isNotBlank())
+        require(certificate == null || sha256Hex(certificate).equals(fp, ignoreCase = true))
+        requirePinMatches(fp, vin, pins)
+        // Older versions only saved the fingerprint. Upgrade it on a full verified exchange.
+        if (pins.get(vin) == null || (certificate != null && !certificate.contentEquals(pins.certificate(vin)))) {
+            pins.put(vin, fp, certificate)
+            Logx.d("dk", "saved verified vehicle certificate pin")
+        }
+    }
+
+    /** The already-paired status alone proves nothing. Resume cannot establish a new pin. */
+    fun pinnedCertificate(vin: String, pins: VehicleCertPinStore): ByteArray = synchronized(pins) {
+        check(vin.isNotBlank())
+        val encoded = checkNotNull(pins.certificate(vin)) {
+            "A full pairing is needed to verify this vehicle."
+        }
+        requireExistingPin(sha256Hex(encoded), vin, pins)
+        encoded
+    }
+
+    fun requireExistingPin(fp: String, vin: String, pins: VehicleCertPinStore) {
+        check(fp.equals(pins.get(vin), ignoreCase = true)) {
+            "The paired vehicle could not be verified. Reconnect after pairing."
         }
     }
 

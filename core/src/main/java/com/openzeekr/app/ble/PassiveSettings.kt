@@ -38,7 +38,16 @@ data class PassiveSettings(val approach: Boolean? = null, val walkAway: Boolean?
 
 enum class PassiveChangeResult { CONFIRMED, UNCONFIRMED, SEND_FAILED }
 
-data class PassiveChange(val result: PassiveChangeResult, val reading: PassiveSettings = PassiveSettings())
+data class PassiveChange(val result: PassiveChangeResult, val reading: PassiveSettings = PassiveSettings()) {
+    /** Merge only within the same key. A missing read-back cannot confirm the requested change. */
+    fun updated(previous: PassiveSettings, setting: PassiveSetting): PassiveSettings {
+        if (result == PassiveChangeResult.SEND_FAILED) return previous
+        return when (setting) {
+            PassiveSetting.APPROACH -> reading.copy(walkAway = reading.walkAway ?: previous.walkAway)
+            PassiveSetting.WALK_AWAY -> reading.copy(approach = reading.approach ?: previous.approach)
+        }
+    }
+}
 
 /** Submit once. Only a matching read-back for the same key confirms the change. */
 suspend fun changePassiveSetting(

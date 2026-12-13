@@ -230,7 +230,7 @@ private fun variable(resId: Int, vararg weights: Int) = FontFamily(weights.map {
     Font(resId, weight = FontWeight(w), variationSettings = FontVariation.Settings(FontVariation.weight(w)))
 })
 
-private val Inter = variable(R.font.inter_variable, 400, 500, 600, 700)
+private val Inter = variable(com.openzeekr.core.R.font.inter_variable, 400, 500, 600, 700)
 
 private val ClassicTypography = Typography()
 private val StudioTypography = Typography().let { t ->

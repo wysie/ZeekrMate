@@ -32,6 +32,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -429,10 +430,13 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
     val grille = savedGrille ?: info?.grilleFinish ?: GrilleFinish.BODY_COLOUR
     val renderKey = model.heroRenderKey(grille)
     val studio = Brand.isStudio
-    val heroPack = remember(ctx, renderKey, studio) {
-        val orbitKey = "$renderKey/orbit"
-        if (studio && Hero3dAssets.available(ctx, orbitKey)) orbitKey
-        else renderKey.takeIf { Hero3dAssets.available(ctx, it) }
+    var heroPack by remember(ctx, renderKey, studio) { mutableStateOf<String?>(null) }
+    LaunchedEffect(ctx, renderKey, studio) {
+        heroPack = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val orbitKey = "$renderKey/orbit"
+            if (studio && Hero3dAssets.available(ctx, orbitKey)) orbitKey
+            else renderKey.takeIf { Hero3dAssets.available(ctx, it) }
+        }
     }
     var pendingActions by remember(cfg.vin) { mutableIntStateOf(0) }
     val currentSheetHost by rememberUpdatedState(sheetHost)
@@ -475,6 +479,7 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
                     })
                 }
             } finally {
+                showLock = false
                 lockBusy = false
             }
         }
@@ -639,9 +644,10 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
         } else {
         // The animated rendered car replaces the static hero card when its asset pack is bundled.
         // Everything else keeps the classic hero.
-        if (heroPack != null && info != null) {
+        val activePack = heroPack
+        if (activePack != null && info != null) {
             Box {
-                Hero3d(heroPack, paint.color, heroStatus, heroFx)
+                Hero3d(activePack, paint.color, heroStatus, heroFx)
                 if (driving) HeroSpeedBadge(heroSpeed, heroSpeedUnit, Modifier.align(Alignment.TopEnd).padding(end = 20.dp))
             }
         } else Hero(model, paint, charging, soc, powerKw, driving = driving, speedNum = heroSpeed,
@@ -771,10 +777,9 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
         if (locked == null) Text(lockLabel, color = Brand.muted)
         else if (locked && !cfg.slideToUnlock) {
             StudioButton(stringResource(R.string.vehicle_unlock), Modifier.fillMaxWidth(), enabled = !lockBusy) {
-                showLock = false
                 door(false)
             }
-        } else SlideToLock(locked, lockBusy) { showLock = false; door(!locked) }
+        } else SlideToLock(locked, lockBusy) { door(!locked) }
     }
     if (showTrunk) {
         StudioSheet(onDismiss = { showTrunk = false }, title = stringResource(R.string.vehicle_trunk), subtitle = trunkStatus) {
@@ -1174,9 +1179,9 @@ private fun ChargeSheet(
                             color = Brand.muted, fontSize = 11.5.sp)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StepBtn(stringResource(R.string.vehicle_step_minus)) { amps = (amps - 1).coerceAtLeast(ampsMin) }
+                        StepBtn(stringResource(R.string.vehicle_step_minus), amps > ampsMin) { amps = (amps - 1).coerceAtLeast(ampsMin) }
                         Text(stringResource(R.string.vehicle_amps, amps), fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.widthIn(min = 44.dp), textAlign = TextAlign.Center)
-                        StepBtn(stringResource(R.string.vehicle_step_plus)) { amps = (amps + 1).coerceAtMost(ampsMax) }
+                        StepBtn(stringResource(R.string.vehicle_step_plus), amps < ampsMax) { amps = (amps + 1).coerceAtMost(ampsMax) }
                     }
                 }
                 PrimaryButton(stringResource(R.string.vehicle_set_charge_current, amps), Modifier.fillMaxWidth().padding(top = 4.dp)) {
@@ -1365,6 +1370,8 @@ internal fun ClimateSheet(
     val dash = stringResource(R.string.vehicle_dash)
 
     // The Studio page shows defrost as a tile; like the classic pill it starts from the car's report.
+    val orderedSeats = (if (rightHandDrive) listOf(passenger, driver) else listOf(driver, passenger)) +
+        listOf(rearLeft, rearRight, thirdLeft, thirdRight)
     val defrostOn = climate?.defrostOn == true
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet,
         containerColor = if (Brand.isStudio) Brand.bg else MaterialTheme.colorScheme.surface) {
@@ -1379,8 +1386,7 @@ internal fun ClimateSheet(
                     defrostOn = defrostOn, wheelHeatOn = steering.displayed, wheelHeatStatus = steering.status,
                     showWheelHeat = capabilities.steeringHeat,
                     canLower = temp > CabinSetpoint.MIN, canRaise = temp < CabinSetpoint.MAX,
-                    seats = (if (rightHandDrive) listOf(passenger, driver) else listOf(driver, passenger)) +
-                        listOf(rearLeft, rearRight, thirdLeft, thirdRight),
+                    seats = orderedSeats,
                 ),
                 StudioClimateActions(
                     onPower = ::toggleOrRefresh,
@@ -1394,7 +1400,8 @@ internal fun ClimateSheet(
                 ),
             )
         } else
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp).padding(bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             // ---- top-down cabin: wheel + climate readout + defrost, then front & rear seats ----
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))
@@ -1415,54 +1422,52 @@ internal fun ClimateSheet(
                     }
                     DefrostPill(climate?.defrostOn == true) { on -> onCmd(if (on) Command.DEFROST_ON else Command.DEFROST_OFF, emptyList()) }
                 }
-                // front row — copper-trimmed console between the seats
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    SeatCabinTile(driver, Modifier.weight(1f))
-                    Box(Modifier.width(20.dp).height(104.dp).clip(RoundedCornerShape(8.dp))
-                        .background(Brush.verticalGradient(listOf(ZCopper.copy(alpha = .5f), ZConsole))))
-                    SeatCabinTile(passenger, Modifier.weight(1f))
-                }
-                // rear row
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SeatCabinTile(rearLeft, Modifier.weight(1f))
-                    Spacer(Modifier.width(20.dp))
-                    SeatCabinTile(rearRight, Modifier.weight(1f))
-                }
-                if (thirdLeft.showHeat || thirdLeft.showCool || thirdRight.showHeat || thirdRight.showCool) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (thirdLeft.showHeat || thirdLeft.showCool) SeatCabinTile(thirdLeft, Modifier.weight(1f))
-                        if (thirdRight.showHeat || thirdRight.showCool) SeatCabinTile(thirdRight, Modifier.weight(1f))
+                val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
+                androidx.compose.runtime.CompositionLocalProvider(
+                    androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr
+                ) {
+                    orderedSeats.chunked(2).forEachIndexed { index, row ->
+                        if (row.any { it.showHeat || it.showCool }) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                row.forEachIndexed { side, seat ->
+                                    if (side == 1) {
+                                        if (index == 0) Box(Modifier.width(20.dp).height(104.dp).clip(RoundedCornerShape(8.dp))
+                                            .background(Brush.verticalGradient(listOf(ZCopper.copy(alpha = .5f), ZConsole))))
+                                        else Spacer(Modifier.width(20.dp))
+                                    }
+                                    if (seat.showHeat || seat.showCool) {
+                                        androidx.compose.runtime.CompositionLocalProvider(
+                                            androidx.compose.ui.platform.LocalLayoutDirection provides direction
+                                        ) { SeatCabinTile(seat, Modifier.weight(1f)) }
+                                    } else Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
                     }
                 }
             }
 
-            // ---- rapid presets: one tap = A/C on at the coldest / warmest setpoint (#24) ----
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.vehicle_set_temperature), color = Brand.muted, fontSize = 12.sp,
+                    modifier = Modifier.weight(1f))
+                StepSquare(stringResource(R.string.vehicle_step_minus), stringResource(R.string.vehicle_temp_lower_cd),
+                    temp > CabinSetpoint.MIN) { setTarget(temp - CabinSetpoint.STEP) }
+                Text(targetLabel, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.padding(horizontal = 12.dp))
+                StepSquare(stringResource(R.string.vehicle_step_plus), stringResource(R.string.vehicle_temp_raise_cd),
+                    temp < CabinSetpoint.MAX) { setTarget(temp + CabinSetpoint.STEP) }
+            }
+
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 CabinActionButton(Icons.Filled.AcUnit, stringResource(R.string.vehicle_rapid_cool), acOn == true && temp <= 16.01, Brand.accent) {
                     setTarget(16.0, immediate = true)
                 }
-                Spacer(Modifier.width(28.dp))
                 CabinActionButton(Icons.Filled.Whatshot, stringResource(R.string.vehicle_rapid_heat), acOn == true && temp >= 27.99, Brand.energy) {
                     setTarget(28.0, immediate = true)
                 }
-            }
-
-            // ---- bottom bar: temperature stepper · Ventilate · Climate power ----
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.vehicle_set_temperature), color = Brand.muted, fontSize = 12.sp)
-                    Row(
-                        Modifier.padding(top = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        StepBtn(stringResource(R.string.vehicle_step_minus)) { if (temp > CabinSetpoint.MIN) { setTarget(temp - CabinSetpoint.STEP) } }
-                        Text(targetLabel, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        StepBtn(stringResource(R.string.vehicle_step_plus)) { if (temp < CabinSetpoint.MAX) { setTarget(temp + CabinSetpoint.STEP) } }
-                    }
-                }
                 CabinActionButton(Icons.Filled.Air, stringResource(R.string.vehicle_ventilate), ventilation.displayed,
                     Brand.accent, ventilation.status, ::setCabinVentilation)
-                Spacer(Modifier.width(12.dp))
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CabinActionButton(
                         if (acOn == null) Icons.Filled.Refresh else Icons.Filled.PowerSettingsNew,
@@ -1615,7 +1620,8 @@ internal fun FridgeSheet(
         return
     }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp).padding(bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.vehicle_refrigerator), Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 if (showCurrentTemp) VehicleReadButton(onRefresh, enabled = !busy)
@@ -1636,9 +1642,9 @@ internal fun FridgeSheet(
                 Column(Modifier.weight(1f)) {
                     Text(rangeLabel, color = Brand.muted, fontSize = 12.sp)
                     Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        StepBtn(stringResource(R.string.vehicle_step_minus), canDecrease, decrease)
+                        StepSquare(stringResource(R.string.vehicle_step_minus), stringResource(R.string.vehicle_temp_lower_cd), canDecrease, decrease)
                         Text(targetLabel, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        StepBtn(stringResource(R.string.vehicle_step_plus), canIncrease, increase)
+                        StepSquare(stringResource(R.string.vehicle_step_plus), stringResource(R.string.vehicle_temp_raise_cd), canIncrease, increase)
                     }
                 }
                 if (showThermostat) {
@@ -1708,7 +1714,7 @@ private fun FridgeTimerDialog(
 @Composable
 private fun StepBtn(label: String, enabled: Boolean = true, onClick: () -> Unit) {
     Box(
-        Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Brand.surface2)
+        Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(Brand.surface2)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -1972,7 +1978,7 @@ private fun DefrostPill(active: Boolean, onToggle: (Boolean) -> Unit) {
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Icon(Icons.Filled.AcUnit, stringResource(R.string.vehicle_defrost), tint = if (on) Brand.accent else Brand.muted, modifier = Modifier.size(15.dp))
+        Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_windscreen_defrost), stringResource(R.string.vehicle_defrost), tint = if (on) Brand.accent else Brand.muted, modifier = Modifier.size(15.dp))
         Text(stringResource(R.string.vehicle_defrost), color = if (on) Brand.accent else Brand.muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
     }
 }
@@ -2035,13 +2041,13 @@ internal fun StaticVehicleArtwork(model: CarModel, modifier: Modifier = Modifier
 @Composable
 internal fun rememberAssetBitmap(path: String): ImageBitmap? {
     val ctx = LocalContext.current
-    return androidx.compose.runtime.key(path) {
-        androidx.compose.runtime.produceState<ImageBitmap?>(null, path) {
-            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching { ctx.assets.open(path).use { BitmapFactory.decodeStream(it) }?.asImageBitmap() }.getOrNull()
-            }
-        }.value
+    var bitmap by remember(ctx, path) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(ctx, path) {
+        bitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { ctx.assets.open(path).use { BitmapFactory.decodeStream(it) }?.asImageBitmap() }.getOrNull()
+        }
     }
+    return bitmap
 }
 
 private fun formatStatusTime(context: Context, epochMs: Long): String {

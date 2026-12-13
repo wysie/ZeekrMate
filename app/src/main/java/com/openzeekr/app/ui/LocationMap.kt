@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -59,13 +60,30 @@ import org.maplibre.android.maps.MapView
 
 /**
  * Free, key-less map (MapLibre GL + OpenFreeMap vector tiles). Two uses:
- *  - [CarMap]: a NON-interactive display centred on the car - the pin is the car, gestures are off so a
- *    touch can't drag it, and it auto-recentres whenever the car's position updates.
+ *  - [CarMap]: a vehicle marker with optional pan and zoom. Small previews are fixed.
  *  - [ZonePickerMap]: an INTERACTIVE picker - the pin is a fixed centre crosshair and you pan the map under
  *    it to choose a spot, with a live radius circle. Used to add a Sentry exclusion zone anywhere.
  */
 private const val OPENFREEMAP_STYLE = "https://tiles.openfreemap.org/styles/liberty"
 private const val OPENFREEMAP_DARK_STYLE = "https://tiles.openfreemap.org/styles/dark"
+
+/** Keep the enclosing page from stealing a map gesture. MapLibre still dispatches its
+ * own clicks, multi-touch and accessibility events, including touches on child views. */
+private class VehicleMapView(context: android.content.Context) : MapView(context) {
+    var interactiveMap = false
+
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        val action = event.actionMasked
+        if (interactiveMap && action == android.view.MotionEvent.ACTION_DOWN) {
+            parent?.requestDisallowInterceptTouchEvent(true)
+        }
+        val handled = super.dispatchTouchEvent(event)
+        if (!handled || action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
+            parent?.requestDisallowInterceptTouchEvent(false)
+        }
+        return handled
+    }
+}
 
 @Composable
 fun CarMap(
@@ -81,7 +99,7 @@ fun CarMap(
     val ctx = LocalContext.current
     val mapView = remember {
         MapLibre.getInstance(ctx)
-        MapView(ctx).apply { onCreate(null) }
+        VehicleMapView(ctx).apply { onCreate(null) }
     }
     val styled = remember { arrayOfNulls<String>(1) }
     var mapReady by remember(style) { mutableStateOf(false) }
@@ -107,10 +125,14 @@ fun CarMap(
         mapView.onStart(); mapView.onResume()
         onDispose { mapView.onPause(); mapView.onStop(); mapView.onDestroy() }
     }
+    DisposableEffect(mapView, interactive) {
+        mapView.interactiveMap = interactive
+        onDispose { mapView.parent?.requestDisallowInterceptTouchEvent(false) }
+    }
     val lastPosition = remember(mapView) { arrayOfNulls<LatLng>(1) }
     val marker = remember(mapView) { arrayOfNulls<org.maplibre.android.annotations.Marker>(1) }
     val preview = if (previewHeight == null) Modifier else {
-        Modifier.height(if (mapReady) previewHeight else 72.dp)
+        Modifier.height(previewHeight)
     }
     Box(modifier.then(preview)) {
         AndroidView(factory = { mapView }, modifier = Modifier.matchParentSize()) { mv ->
@@ -118,8 +140,14 @@ fun CarMap(
                 // The full location page allows panning; small previews stay fixed on the vehicle.
                 map.uiSettings.setAllGesturesEnabled(interactive)
                 if (styled[0] != "$style/$reload") {
+                    marker[0]?.let { map.removeMarker(it) }
+                    marker[0] = null
                     map.setStyle(style)
                     styled[0] = "$style/$reload"
+                }
+                if ((!interactive || lat == null || lng == null) && marker[0] != null) {
+                    marker[0]?.let { map.removeMarker(it) }
+                    marker[0] = null
                 }
                 // Recomposition alone should never undo a pan.
                 if (lat != null && lng != null) {
@@ -156,7 +184,7 @@ fun CarMap(
             androidx.compose.material3.FilledIconButton(
                 onClick = { mapView.getMapAsync { it.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lng), 15.5)) } },
                 modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
-            ) { Icon(Icons.Filled.LocationOn, stringResource(R.string.location_recenter)) }
+            ) { Icon(Icons.Filled.MyLocation, stringResource(R.string.location_recenter)) }
         }
         if (!interactive && lat != null && lng != null && (previewHeight == null || mapReady)) {
             // Pin: tip sits at the map centre (offset up by half its height).
@@ -185,7 +213,7 @@ fun ZonePickerMap(
     val ctx = LocalContext.current
     val mapView = remember {
         MapLibre.getInstance(ctx)
-        MapView(ctx).apply { onCreate(null) }
+        VehicleMapView(ctx).apply { interactiveMap = true; onCreate(null) }
     }
     val style = if (Brand.isDark) OPENFREEMAP_DARK_STYLE else OPENFREEMAP_STYLE
     val appliedStyle = remember { arrayOfNulls<String>(1) }

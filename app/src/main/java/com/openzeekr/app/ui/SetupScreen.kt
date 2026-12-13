@@ -1,5 +1,10 @@
 package com.openzeekr.app.ui
 
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -523,7 +528,7 @@ private fun CarSidePassiveEntry(
                                 stillSelected = { target == provisioning.passiveKeyTarget() },
                                 send = { calib.sendPassiveSetting(target, setting, desired) },
                                 read = { provisioning.passiveState(target) })
-                            reading = change.reading
+                            if (target == provisioning.passiveKeyTarget()) reading = change.updated(reading, setting)
                             message = when (change.result) {
                                 PassiveChangeResult.CONFIRMED -> null
                                 PassiveChangeResult.UNCONFIRMED -> R.string.setup_carside_no_confirmation
@@ -532,25 +537,32 @@ private fun CarSidePassiveEntry(
                         } finally { checking = false }
                     }
                 }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val label = stringResource(title)
+                val toggle = if (value == null) Modifier else Modifier.toggleable(
+                    value, enabled = canChange, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = ::change)
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).then(toggle), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(stringResource(title), fontWeight = FontWeight.SemiBold)
+                        Text(label, fontWeight = FontWeight.SemiBold)
                         Text(stringResource(status), color = Brand.muted, fontSize = 13.sp)
                     }
-                    if (!checking && value != null) {
-                        Switch(checked = value, onCheckedChange = ::change, enabled = canChange)
-                    } else if (!checking && target != null) {
-                        TextButton(enabled = canChange, onClick = { change(false) }) { Text(stringResource(R.string.sec_off)) }
-                        TextButton(enabled = canChange, onClick = { change(true) }) { Text(stringResource(R.string.vehicle_state_on)) }
+                    if (checking) {
+                        androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), color = Brand.accent, strokeWidth = 2.dp)
+                    } else if (value != null) {
+                        Switch(checked = value, onCheckedChange = null, enabled = canChange, colors = brandSwitchColors())
+                    } else if (target != null) {
+                        for (desired in listOf(false, true)) {
+                            val action = stringResource(if (desired) R.string.vehicle_state_on else R.string.sec_off)
+                            TextButton(enabled = canChange, onClick = { change(desired) },
+                                modifier = Modifier.semantics { contentDescription = "$label, $action" }) { Text(action) }
+                        }
                     }
                 }
             }
             if (target == null) Text(stringResource(R.string.setup_carside_key_needed), color = Brand.muted)
             message?.let { Text(stringResource(it), color = Brand.muted) }
             if (target != null) {
-                TextButton(enabled = !checking && enabled, onClick = { scope.launch { refresh() } }) {
-                    Text(stringResource(R.string.ctrl_refresh))
-                }
+                StudioButton(stringResource(R.string.ctrl_refresh), style = StudioButtonStyle.Outline,
+                    enabled = !checking && enabled) { scope.launch { refresh() } }
             }
         }
         if (Brand.isStudio) {

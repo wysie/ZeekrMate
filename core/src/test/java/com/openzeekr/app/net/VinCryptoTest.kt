@@ -11,9 +11,11 @@ class VinCryptoTest {
         val invalidKey = "1234567" // 7 bytes
         val iv = "1234567890123456" // 16 bytes
 
-        // Should return the original VIN and not crash because of the byte length guard
-        val result = VinCrypto.encryptVin(vin, invalidKey, iv)
-        assertEquals(vin, result)
+        for (key in listOf(invalidKey, "")) {
+            org.junit.Assert.assertThrows(java.io.IOException::class.java) {
+                VinCrypto.encryptVin(vin, key, iv)
+            }
+        }
     }
 
     @Test

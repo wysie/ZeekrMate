@@ -45,6 +45,7 @@ object PhoneLink {
     private val snapshotReplies = WearReplies<WearVehicleSnapshot>()
     private val snapshotQueries = Mutex()
     private val statusQueries = Mutex()
+    private val pauseQueries = Mutex()
     private val controlReplies = WearControlReplies()
 
     /** Latest cloud snapshot the phone has sent (SOC / charging / lock / reachability). Observed
@@ -114,13 +115,16 @@ object PhoneLink {
     }
 
     /** Ask the phone to release the car link; true once it acks (false on timeout). */
-    suspend fun pauseAndAwait(ctx: Context): Boolean {
+    suspend fun pauseAndAwait(ctx: Context): Boolean = pauseQueries.withLock {
         val node = phoneNodeId(ctx) ?: return true // no phone → nothing holds the link
         val d = CompletableDeferred<Unit>()
         pauseWaiter = d
-        sendTo(ctx, node, WearKeyProtocol.PATH_PAUSE)
-        return (withTimeoutOrNull(PAUSE_TIMEOUT_MS) { d.await(); true } ?: false)
-            .also { pauseWaiter = null }
+        try {
+            sendTo(ctx, node, WearKeyProtocol.PATH_PAUSE)
+            withTimeoutOrNull(PAUSE_TIMEOUT_MS) { d.await(); true } ?: false
+        } finally {
+            pauseWaiter = null
+        }
     }
 
     /** Tell the phone to take the link back (fire-and-forget — best effort). */

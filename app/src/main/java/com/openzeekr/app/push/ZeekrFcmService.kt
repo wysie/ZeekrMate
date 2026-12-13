@@ -88,7 +88,8 @@ class ZeekrFcmService : FirebaseMessagingService() {
             ?: data["desc"]?.ifBlank { null }
             ?: q["content"]?.ifBlank { null }
             ?: ""
-        val id = message.messageId ?: data["msgId"] ?: data["url"] ?: "$title:${System.currentTimeMillis()}"
+        val id = listOf("msgId", "messageId", "noticeId", "inboxId")
+            .firstNotNullOfOrNull { data[it]?.takeIf(String::isNotBlank) } ?: message.messageId
 
         // Decide whether this push should raise a NOTIFICATION. The stock message-centre sends many
         // silent data pushes (deliverRemoteControlPush: remote-control operation progress like TRS /

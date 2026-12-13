@@ -18,9 +18,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WearKeyState.refresh(this)
-        if (com.openzeekr.app.config.SecurePreferences.needsNotice(this)) {
-            android.widget.Toast.makeText(this, R.string.watch_key_recovery, android.widget.Toast.LENGTH_LONG).show()
-            com.openzeekr.app.config.SecurePreferences.acknowledge(this)
+        val recovery = com.openzeekr.app.config.SecurePreferences
+        if (recovery.needsNotice(this)) {
+            android.app.AlertDialog.Builder(this)
+                .setMessage(R.string.watch_key_recovery)
+                .setCancelable(false)
+                .setPositiveButton(android.R.string.ok) { _, _ -> recovery.acknowledge(this) }
+                .show()
         }
         // Extension of the phone app — pull the key automatically, never ask the user to sign in.
         if (!WearKeyState.provisioned.value) KeySyncClient.requestKey(this)

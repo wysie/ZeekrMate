@@ -13,6 +13,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.openzeekr.app.DepsHolder
 import com.openzeekr.app.net.model.InboxMessage
+import com.openzeekr.app.net.model.eventKey
+import com.openzeekr.app.net.model.notificationDigest
 import com.openzeekr.app.net.model.messageQuery
 import com.openzeekr.app.net.model.switchEvent
 import com.openzeekr.app.net.model.isUnnamedSwitchNotice
@@ -61,8 +63,19 @@ object CarNotifier {
         channelsRegistered = true
     }
 
-    /** Post one car message. No-ops (via runCatching) if POST_NOTIFICATIONS isn't granted. */
+    internal fun accountKey(cfg: com.openzeekr.app.config.SecretsConfig) =
+        notificationDigest(cfg.inboxUrl + "|" + cfg.accountUuid.ifBlank { cfg.userId.ifBlank { cfg.email } })
+
+    /** Do not update delivery history when Android rejects the notification. */
+    @Synchronized
     fun notify(ctx: Context, msg: InboxMessage) {
+        val account = (ctx.applicationContext as? DepsHolder)?.deps?.config?.current()?.let(::accountKey) ?: return
+        val prefs = ctx.getSharedPreferences("car_notify", Context.MODE_PRIVATE)
+        val key = "delivered_$account"
+        val delivered = prefs.getString(key, "").orEmpty().split(',').filter { it.isNotBlank() }
+        val event = msg.eventKey()
+        if (event in delivered) return
+        val notificationId = (account + event).hashCode()
         ensureChannels(ctx)
         val display = (ctx.applicationContext as? DepsHolder)?.deps?.control?.displayMessage(msg) ?: msg.forDisplay()
         if (display.isUnnamedSwitchNotice()) {
@@ -81,7 +94,7 @@ object CarNotifier {
             ?.apply { msg.redirectUrl?.takeIf { it.isNotBlank() }?.let { putExtra(EXTRA_DEEP_LINK, it) } }
         val pi = launch?.let {
             PendingIntent.getActivity(
-                ctx, msg.notifId(), it,
+                ctx, notificationId, it,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
         }
@@ -97,7 +110,10 @@ object CarNotifier {
             .build()
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(ctx,
                 Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
-        runCatching { NotificationManagerCompat.from(ctx).notify(msg.notifId(), n) }
+        runCatching { NotificationManagerCompat.from(ctx).notify(notificationId, n) }.onSuccess {
+            // Only digests are persisted. Push and polling share this bounded delivery history.
+            prefs.edit().putString(key, (delivered.takeLast(255) + event).joinToString(",")).apply()
+        }
     }
 
     /**
@@ -149,6 +165,4 @@ object CarNotifier {
     /** Stable notification id for the walk-away lock-verification alert (so updates replace it). */
     const val LOCK_ALERT_ID = 0x10C7
     const val WALK_AWAY_SENTRY_ID = 0x10C8
-
-    private fun InboxMessage.notifId(): Int = (id ?: "$title:$timeMs").hashCode()
 }

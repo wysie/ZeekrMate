@@ -29,7 +29,7 @@ public final class AAFraming {
     /** Max encrypted body per frame so 4B header (+4B total on FIRST) stays under 16384. */
     private static final int MAX_FRAME_BODY = 16376;
     /** Try a single frame when the plaintext is small enough to comfortably fit one TLS record. */
-    private static final int SINGLE_TRY_MAX_PLAINTEXT = 16300;
+    private static final int SINGLE_TRY_MAX_PLAINTEXT = 15000;
     /** Plaintext chunk when fragmenting (encrypts to < MAX_FRAME_BODY). */
     private static final int FRAG_PLAINTEXT_CHUNK = 15000;
 
@@ -47,7 +47,8 @@ public final class AAFraming {
                 frames.add(frame(channel, Constants.FLAG_ALL, control, ct, -1));
                 return frames;
             }
-            // else fall through to fragment (rare: ciphertext just over the cap)
+            // Wrapping consumes a sequence number. Never discard a record and re-wrap it.
+            throw new javax.net.ssl.SSLException("Projection record exceeds frame limit");
         }
 
         // Fragment. Total = full DECRYPTED payload size (msgId(2) + payload) - matches
@@ -71,6 +72,7 @@ public final class AAFraming {
     }
 
     private static byte[] frame(int channel, byte flag, boolean control, byte[] ct, int totalOrNeg1) {
+        if (ct.length > MAX_FRAME_BODY) throw new IllegalArgumentException("Oversize TLS record");
         byte flagsByte = (byte) (flag | Constants.FLAG_ENCRYPTED | (control ? Constants.FLAG_CONTROL : 0));
         boolean first = flag == Constants.FLAG_FIRST;
         int extra = first ? 4 : 0;

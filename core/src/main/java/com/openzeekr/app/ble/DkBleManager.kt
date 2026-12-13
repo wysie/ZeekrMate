@@ -161,9 +161,16 @@ class DkBleManager(base: Context) : DkTransport {
     private val certPins = object : DkTrust.VehicleCertPinStore {
         private val prefs = appContext.getSharedPreferences("dk_cert_pins", Context.MODE_PRIVATE)
         override fun get(vin: String): String? = prefs.getString(vin, null)
-        override fun put(vin: String, fingerprint: String) { prefs.edit().putString(vin, fingerprint).apply() }
-        override fun remove(vin: String) { prefs.edit().remove(vin).apply() }
-        override fun clear() { prefs.edit().clear().apply() }
+        override fun certificate(vin: String): ByteArray? {
+            val encoded = prefs.getString("certificate_$vin", null) ?: return null
+            return try { java.util.Base64.getDecoder().decode(encoded) } catch (_: IllegalArgumentException) { null }
+        }
+        @Synchronized override fun put(vin: String, fingerprint: String, certificate: ByteArray?) {
+            prefs.edit().putString(vin, fingerprint)
+                .putString("certificate_$vin", certificate?.let { java.util.Base64.getEncoder().encodeToString(it) }).apply()
+        }
+        @Synchronized override fun remove(vin: String) { prefs.edit().remove(vin).remove("certificate_$vin").apply() }
+        @Synchronized override fun clear() { prefs.edit().clear().apply() }
     }
 
     /** Forget the vehicle-cert pin for [vin] (fresh provision) so a re-issued cert / ECU swap re-pins. */
@@ -192,15 +199,11 @@ class DkBleManager(base: Context) : DkTransport {
     }
 
     val hasCredential: Boolean get() = credential != null
+    internal fun hasKeyFor(vin: String) = vin.isNotBlank() && credential?.vin == vin
 
     // ---- live RSSI of the connected car (for the RPA proximity gate) ----
-    @Volatile private var lastRemoteRssi: Int? = null
-    // True between initiating a readRemoteRssi and its onReadRemoteRssi callback. If a NEW read is
-    // initiated while this is still set, the PREVIOUS read never called back -> the link is wedged
-    // (its cached value is stale), so pollRemoteRssi reports null rather than a stale reading. This is
-    // what lets ProximityController's null-streak reconnect actually fire; a half-dead GATT
-    // (DeadObjectException on read, or a read that never calls back) otherwise looked "alive" forever.
-    @Volatile private var rssiReadPending = false
+    // A callback is consumed exactly once, and only by its own connection.
+    private val rssiResult = java.util.concurrent.atomic.AtomicReference<Pair<BluetoothGatt, Int>?>(null)
 
     /** Epoch-ms of the last inbound DK frame from the car. The car pushes status (0x121 VSTATUS_SYNC
      *  etc.) when the vehicle state CHANGES (movement/doors) — bursts with long silent gaps while
@@ -217,7 +220,7 @@ class DkBleManager(base: Context) : DkTransport {
      * async). Returns null when the link is not usable, so callers treat null as a liveness failure:
      *  - the read can't be initiated (no GATT, or readRemoteRssi throws DeadObjectException / returns
      *    false on a dead binder), or
-     *  - the PREVIOUS read never called back (rssiReadPending still set) -> the cached value is stale.
+     *  - the PREVIOUS read never called back -> the cached value is stale.
      * A dead/half-dead GATT that never emits onConnectionStateChange(DISCONNECTED) used to keep
      * returning the last good RSSI forever; now it surfaces as null and the null-streak reconnect fires.
      */
@@ -226,35 +229,29 @@ class DkBleManager(base: Context) : DkTransport {
         // If Bluetooth is OFF (user toggled it, mid-session), don't even attempt the transact — a
         // readRemoteRssi() on the now-dead IBluetoothGatt binder throws DeadObjectException and Android
         // floods logcat ("Too many transaction errors"). Report null so callers treat it as a dead link.
-        if (!bluetoothAvailable || gatt == null) { lastRemoteRssi = null; rssiReadPending = false; return null }
-        val initiated = runCatching { gatt?.readRemoteRssi() == true }.getOrDefault(false)
-        if (!initiated) {
-            // Dead binder / no GATT: the reading is meaningless. Drop the stale cache and report null.
-            lastRemoteRssi = null; rssiReadPending = false
-            return null
-        }
-        val prevAnswered = !rssiReadPending   // did the previous read's callback land?
-        rssiReadPending = true
-        return if (prevAnswered) lastRemoteRssi else null
+        val previous = rssiResult.getAndSet(null)
+        val link = gatt ?: return null
+        if (!bluetoothAvailable || !runCatching { link.readRemoteRssi() }.getOrDefault(false)) return null
+        return previous?.takeIf { it.first === link && gatt === link }?.second
     }
 
     // ---- GATT state ----
     @Volatile private var gatt: BluetoothGatt? = null
-    private var chWrite1: BluetoothGattCharacteristic? = null
-    private var chWrite2: BluetoothGattCharacteristic? = null
-    private var chNotify1: BluetoothGattCharacteristic? = null
-    private var chNotify2: BluetoothGattCharacteristic? = null
+    @Volatile private var chWrite1: BluetoothGattCharacteristic? = null
+    @Volatile private var chWrite2: BluetoothGattCharacteristic? = null
+    @Volatile private var chNotify1: BluetoothGattCharacteristic? = null
+    @Volatile private var chNotify2: BluetoothGattCharacteristic? = null
     private val reasm1 = DkReassembler()
     private val reasm2 = DkReassembler()
-    private var maxChunk = 20
+    @Volatile private var maxChunk = 20
     private val writeLock = Mutex()
-    private var writeAck: CompletableDeferred<Boolean>? = null
-    private var notifyStep: CompletableDeferred<Boolean>? = null
+    @Volatile private var writeAck: CompletableDeferred<Boolean>? = null
+    @Volatile private var notifyStep: CompletableDeferred<Boolean>? = null
 
     // The notify-enable + handshake coroutine kicked off in onServicesDiscovered. Tracked so a
     // mid-setup disconnect can CANCEL it — otherwise it blocks ~4 s on the notify-enable timeout and
     // then runs the DK handshake on an already-dead GATT ("write failed for 0x0101").
-    private var setupJob: Job? = null
+    @Volatile private var setupJob: Job? = null
 
     // Unexpected mid-setup drops (status 19 — car/BLE-stack contention) are retried FAST via
     // reconnectLast rather than falling to the slow offloaded presence scan (~20 s). `deliberate`
@@ -263,14 +260,14 @@ class DkBleManager(base: Context) : DkTransport {
     private var setupRetries = 0
 
     // ---- scan state ----
-    private var scanCb: ScanCallback? = null
-    private var scanJob: Job? = null
-    private val seenAdvertisers = mutableSetOf<String>()
+    @Volatile private var scanCb: ScanCallback? = null
+    @Volatile private var scanJob: Job? = null
+    private val seenAdvertisers = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     /** 8-byte broadcast-random from the matched car's advertisement (see [parseBroadcastRnd]). */
     @Volatile private var advBroadcastRnd: ByteArray? = null
     /** Per-MAC broadcast-random seen during this scan (the DK mfr-data advert is separate from
      *  the name advert and can arrive in a different PDU / be dropped at low RSSI). */
-    private val rndByMac = mutableMapOf<String, ByteArray>()
+    private val rndByMac = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
 
     // Last successfully-matched device + its broadcast-random, cached so a forced reconnect can go
     // straight back to the car we just dropped (see [reconnectLast]) instead of re-scanning. Also
@@ -662,8 +659,11 @@ class DkBleManager(base: Context) : DkTransport {
      * we just wait for the next FIRST_MATCH. Purely advert-driven - a live session doesn't set it, and a
      * MATCH_LOST during a session (car may stop advertising while connected) never touches the link.
      */
-    @Volatile var carInRange: Boolean = false
-        private set
+    private val _presence = MutableStateFlow(false)
+    internal val presence: StateFlow<Boolean> = _presence
+    var carInRange: Boolean
+        get() = _presence.value
+        private set(value) { _presence.value = value }
 
     /** Presence FIRST_MATCH: the car's advert is in range. */
     fun onPresenceFound() {
@@ -834,7 +834,7 @@ class DkBleManager(base: Context) : DkTransport {
         gatt = null
         chWrite1 = null; chWrite2 = null; chNotify1 = null; chNotify2 = null
         reasm1.reset(); reasm2.reset()
-        lastRemoteRssi = null; rssiReadPending = false
+        rssiResult.set(null)
         _state.value = State.IDLE
     }
 
@@ -879,7 +879,7 @@ class DkBleManager(base: Context) : DkTransport {
                 (session as? RealDkSession)?.reset()
                 chWrite1 = null; chWrite2 = null; chNotify1 = null; chNotify2 = null
                 reasm1.reset(); reasm2.reset()
-                lastRemoteRssi = null; rssiReadPending = false
+                rssiResult.set(null)
                 val wasReady = _state.value == State.SESSION_READY
                 // Never got to CONNECTED: the connect itself failed (133/147 timeout), typically because
                 // the cached address is a rotated RPA. Retrying the same device just burns another
@@ -940,8 +940,7 @@ class DkBleManager(base: Context) : DkTransport {
 
         override fun onReadRemoteRssi(g: BluetoothGatt, rssi: Int, status: Int) {
             if (g !== gatt) return
-            rssiReadPending = false   // the read answered (success or not) -> link is alive
-            if (status == BluetoothGatt.GATT_SUCCESS) lastRemoteRssi = rssi
+            rssiResult.set(if (status == BluetoothGatt.GATT_SUCCESS) g to rssi else null)
         }
 
         // API < 33
@@ -1144,7 +1143,7 @@ class DkBleManager(base: Context) : DkTransport {
         for (chunk in DkFragmenter.split(framed, maxChunk)) {
             val ack = CompletableDeferred<Boolean>(); writeAck = ack
             val ok = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                g.writeCharacteristic(ch, chunk, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothGatt.GATT_SUCCESS
+                g.writeCharacteristic(ch, chunk, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == android.bluetooth.BluetoothStatusCodes.SUCCESS
             } else {
                 @Suppress("DEPRECATION") run {
                     ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT

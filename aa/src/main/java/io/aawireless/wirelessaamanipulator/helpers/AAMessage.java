@@ -185,6 +185,7 @@ public class AAMessage {
                }
            }
 
+           if (msgresp.length > 0xffff) throw new java.io.IOException("Projection frame exceeds wire limit");
            int len = msgresp.length + (this.flag == FLAG_FIRST ? 4 : 0)+4;
 
            ByteBuffer out = ByteBuffer.allocate(len);

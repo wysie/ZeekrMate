@@ -3,6 +3,13 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.26
+
+- When the phone moves clearly outside Home while the unlocked car is still nearby over Bluetooth, ZeekrMate checks once whether the car has left. Automatic locking and unlocking stay paused until the car confirms departure. This replaces repeated checks after unlocking.
+- When Bluetooth reconnects during a trip from Home, the digital key now distinguishes that from walking up to the car. Unlock retries wait for a fresh nearby signal.
+- You can discard edits to a charging schedule. The map handles scrolling and recentering more reliably, and widget action messages clear without another vehicle refresh.
+- This update also improves distance calibration, protected settings recovery, Android Auto connections and Wear OS layouts.
+
 ## ZeekrMate 0.4.25
 
 - After ZeekrMate unlocks the car on approach, walk-away lock can respond to two weak Bluetooth readings about half a second apart while the phone is still connected. A recent automatic lock or unlock still has a five-second cooldown.

@@ -70,7 +70,7 @@ internal fun VehicleConnectivitySection(deps: Deps, config: SecretsConfig, modif
 
     if (!signedIn || (!canReadStore && usage == null)) return
     Column(
-        modifier.fillMaxWidth().background(Brand.surface, RoundedCornerShape(cardRadius)).padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier.fillMaxWidth().cardSurface().padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {

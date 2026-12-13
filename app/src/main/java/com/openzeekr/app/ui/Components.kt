@@ -41,10 +41,7 @@ import com.openzeekr.app.R
 import com.openzeekr.app.ui.theme.Brand
 
 /**
- * Single-line text that shrinks its font until it fits the available width. Used for dense dashboard
- * values/labels (stat tiles, control captions) so they never wrap raggedly ("Locke\nd", "578\nkm") on
- * phones with a large display size or font scale. Version-agnostic (Compose 1.7 has no built-in
- * autoSize): it renders at [maxFontSize] and, on overflow, steps down ~8% per pass to [minFontSize].
+ * Choose the largest single-line size during measurement, then ellipsize at the minimum.
  */
 @Composable
 fun AutoSizeText(
@@ -56,22 +53,18 @@ fun AutoSizeText(
     fontWeight: FontWeight? = null,
     textAlign: TextAlign? = TextAlign.Center,
 ) {
-    var size by remember(text, maxFontSize) { mutableStateOf(maxFontSize) }
-    Text(
-        text = text,
-        color = color,
-        modifier = modifier,
-        fontSize = size,
-        fontWeight = fontWeight,
-        textAlign = textAlign,
+    val base = androidx.compose.material3.LocalTextStyle.current
+    androidx.compose.foundation.text.BasicText(
+        text, modifier,
+        style = base.copy(color = color, fontSize = maxFontSize, fontWeight = fontWeight ?: base.fontWeight,
+            textAlign = textAlign ?: base.textAlign, lineHeight = TextUnit.Unspecified),
         maxLines = 1,
         softWrap = false,
-        overflow = TextOverflow.Visible,
-        onTextLayout = { result ->
-            if (result.hasVisualOverflow && size.value > minFontSize.value) {
-                size = (size.value * 0.92f).coerceAtLeast(minFontSize.value).sp
-            }
-        },
+        overflow = TextOverflow.Ellipsis,
+        autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(
+            minFontSize = minOf(minFontSize.value, maxFontSize.value).sp,
+            maxFontSize = maxFontSize, stepSize = 0.5.sp,
+        ),
     )
 }
 
@@ -105,9 +98,9 @@ fun BrandBadge(size: Int = 30) {
 val cardRadius get() = if (Brand.isStudio) 6.dp else 18.dp
 
 /** The fill, shape and (where the look has one) outline of a content card. */
-fun Modifier.cardSurface(radius: androidx.compose.ui.unit.Dp = cardRadius): Modifier {
+fun Modifier.cardSurface(radius: androidx.compose.ui.unit.Dp = cardRadius, fill: Color = Brand.surface): Modifier {
     val shape = RoundedCornerShape(radius)
-    val panel = clip(shape).background(Brand.surface)
+    val panel = clip(shape).background(fill)
     return if (Brand.isStudio && Brand.isDark) panel else panel.border(1.dp, Brand.cardBorder, shape)
 }
 

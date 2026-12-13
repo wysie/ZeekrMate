@@ -17,7 +17,6 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.Socket;
 import java.net.SocketException;
-import java.util.Arrays;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 
@@ -104,25 +103,16 @@ public class InOutStream  {
         try { if (instream != null) instream.close(); } catch (Exception ignored) {}
     }
 
-    public void write(byte[] data, int i) {
-        if (data == null)
-            return;
-
-
+    public synchronized void write(byte[] data, int ignored) {
+        if (data == null) throw new IllegalArgumentException("Missing projection frame");
         try {
-                if (outstrem != null)  //if we are on USB mode
-                {
-                    outstrem.write(data);
-                    return;
-                }
-
-                outputStream.write(data);
-
-                outputStream.flush();
-
-        } catch (Exception e) {
-            //  Intent intent = new Intent(context, TransporterService.class);
-            //   context.stopService(intent);
+            OutputStream out = outstrem != null ? outstrem : outputStream;
+            out.write(data);
+            out.flush();
+        } catch (IOException failure) {
+            // Bytes may already be on the wire. Reusing this stream would desynchronise TLS.
+            close();
+            throw new java.io.UncheckedIOException("Projection write failed", failure);
         }
     }
 
@@ -134,7 +124,7 @@ public class InOutStream  {
     public byte[] getNext() throws IOException {
         while (true) {
             if (queued.available() >= 4) {
-                int length = 4 + bodyLength(queued.peak(4));
+                int length = 4 + bodyLength(queued.peek(4));
                 if (queued.available() >= length) return queued.retrieve(length);
             }
             read();
@@ -190,15 +180,13 @@ public class InOutStream  {
     }
 
 
-    public void read() throws IOException {
+    private byte[] usbBuffer;
 
-
-            byte[] buf = new byte[4*16384];
-            int got = instream.read(buf);
-            if (got < 0) throw new java.io.EOFException("Projection link closed");
-            queued.append(Arrays.copyOf(buf, got));
-
+    private void read() throws IOException {
+        if (usbBuffer == null) usbBuffer = new byte[ByteArrayHandler.READ_SIZE];
+        int got = instream.read(usbBuffer);
+        if (got <= 0) throw new java.io.EOFException("Projection link closed");
+        queued.append(usbBuffer, got);
     }
-
 
 }

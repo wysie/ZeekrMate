@@ -66,8 +66,11 @@ public class MainTaskService extends Service implements ServiceThreadPair {
     /** Guards against launching the car side + AA broadcast twice if the car re-sends
      *  WifiInfoResponse (id=3). Reset in onDestroy. */
     private volatile boolean carLaunched = false;
-    private AASimulator car,phone;
-    private EnergyModelTranslator t = new EnergyModelTranslator(this);
+    // Only hold this while publishing/detaching a session, never during network waits.
+    private final Object linksLock = new Object();
+    private volatile AASimulator car, phone;
+    private boolean detaching;
+    private EnergyModelTranslator t; // Shared only by the current pair, guarded by linksLock.
 
     // Police-HUD compass: poll Waze around the car and inject a drawing into the
     // instrument cluster. Both self-gate (Waze on a location fix, injector on the
@@ -78,7 +81,7 @@ public class MainTaskService extends Service implements ServiceThreadPair {
 
 
     private static final String TAG="MainTaskService";
-    private NioSSL phoneSSL,carSSL;
+    private volatile NioSSL phoneSSL, carSSL;
     /** Dummy-battery test scheduler (onTcpConnected). Held so onDestroy can shut it down - it is a
      *  non-daemon thread the old process-kill teardown used to reap. */
     private volatile ScheduledExecutorService batteryScheduler;
@@ -303,7 +306,7 @@ public class MainTaskService extends Service implements ServiceThreadPair {
 
     @Override
     public void onSimulatorEnded(AASimulator which) {
-        if (shuttingDown) return;
+        if (shuttingDown || (which != car && which != phone)) return;
         Log.w(TAG, (which == car ? "Android Auto (head unit server)" : "car") + " link ended");
 
         // If the car's classic Bluetooth is genuinely gone, there is nothing to wait for: fall back
@@ -347,10 +350,20 @@ public class MainTaskService extends Service implements ServiceThreadPair {
      * client, close RFCOMM, release WiFi, or stopSelf - the service stays alive and idle.
      */
     private void teardownProjectionLayer() {
+        final AASimulator oldCar, oldPhone;
+        final NioSSL[] oldEngines;
+        synchronized (linksLock) {
+            if (shuttingDown || detaching) return;
+            detaching = true;
+            oldCar = car;
+            oldPhone = phone;
+            oldEngines = new NioSSL[]{carSSL, phoneSSL};
+            car = phone = null;
+            carSSL = phoneSSL = null;
+            if (batteryScheduler != null) batteryScheduler.shutdownNow();
+            batteryScheduler = null;
+        }
         stopHud();
-
-        AASimulator oldCar = car, oldPhone = phone;
-        car = null; phone = null;
 
         // ByeBye both links in parallel (bounded). Safe when called from a simulator thread: we join
         // the ByeBye HELPER threads, never a simulator's own thread, so there is no self-join.
@@ -375,16 +388,15 @@ public class MainTaskService extends Service implements ServiceThreadPair {
             if (sim != null) { try { sim.stopself(); } catch (Exception ignored) {} }
         }
         // Drop the old TLS engines so a fresh session installs new ones.
-        for (NioSSL ssl : new NioSSL[]{carSSL, phoneSSL}) {
+        for (NioSSL ssl : oldEngines) {
             if (ssl != null) { try { ssl.close(); } catch (Exception ignored) {} }
         }
-        carSSL = null; phoneSSL = null;
+        synchronized (linksLock) { detaching = false; carLaunched = false; }
 
         // Allow the car side to be rebuilt by a car-driven re-handshake (id=3 -> onWifiConfigurationReceived
         // -> startCarSide), and let a re-sent WifiStartRequest (id=1) open a fresh projection socket.
-        carLaunched = false;
         CarHandshakeClient hs = handshakeThread;
-        if (hs != null) hs.onProjectionDropped();
+        if (!shuttingDown && hs != null) hs.onProjectionDropped();
 
         Log.d(TAG, "Projection layer torn down; RFCOMM / handshake client kept alive and idle");
     }
@@ -392,25 +404,22 @@ public class MainTaskService extends Service implements ServiceThreadPair {
     @Override
     public void onDestroy() {
         Log.d(TAG,"Service OnDestroy got called");
-        shuttingDown = true;
-        carLaunched=false;
-        // Reset the idle-waiting guard so the next session starts clean.
-        projectionDown.set(false);
-
-        // Stop the test schedulers first: both are non-daemon / linger-against-a-dead-service
-        // executors that the old process-kill teardown used to reap. OutsideTempService.start()
-        // re-arms its own executor on the next session (it resets its STARTED/STOPPED guards).
-        ScheduledExecutorService sched = batteryScheduler;
-        batteryScheduler = null;
+        final AASimulator[] links;
+        final NioSSL[] engines;
+        final ScheduledExecutorService sched;
+        synchronized (linksLock) {
+            shuttingDown = true;
+            carLaunched = false;
+            sched = batteryScheduler;
+            batteryScheduler = null;
+            links = new AASimulator[]{car, phone};
+            engines = new NioSSL[]{carSSL, phoneSSL};
+            car = phone = null;
+            carSSL = phoneSSL = null;
+        }
         if (sched != null) sched.shutdownNow();
         try { OutsideTempService.stop(); } catch (Exception ignored) {}
 
-        stopHud();   // stop cluster video + Waze poller + HUD state so nothing is sent during the ByeBye
-
-        // Only this service's links are captured. A replacement service owns a separate
-        // running flag and can never be stopped by the previous service's delayed cleanup.
-        final AASimulator[] links = {car, phone};
-        final NioSSL[] engines = {carSSL, phoneSSL};
         final CarHandshakeClient handshake = handshakeThread;
         CarHandshakeClientManager.detach(handshake);
         new Thread(() -> finishProjection(links, engines, handshake), "aa-projection-shutdown").start();
@@ -426,6 +435,7 @@ public class MainTaskService extends Service implements ServiceThreadPair {
     }
 
     private void finishProjection(AASimulator[] links, NioSSL[] engines, CarHandshakeClient handshake) {
+        stopHud();
         java.util.List<Thread> pending = new java.util.ArrayList<>();
         for (AASimulator link : links) {
             if (link == null) continue;
@@ -476,7 +486,9 @@ public class MainTaskService extends Service implements ServiceThreadPair {
 
                                 try {
                                     Log.d(TAG,"Trying to get weather data");
-                                    OutsideTempService.start(MainTaskService.this,lat,lon);
+                                    synchronized (linksLock) {
+                                        if (!shuttingDown) OutsideTempService.start(MainTaskService.this,lat,lon);
+                                    }
                                 } catch (Exception e) {
                                     // Weather is best-effort; never crash the app for it.
                                     Log.w(TAG, "Failed to get weather data", e);
@@ -494,22 +506,48 @@ public class MainTaskService extends Service implements ServiceThreadPair {
 
     @Override
     public void pushToPhone(AAMessage data) {
-        // Lock the car TLS engine so wrap-order == send-order (TLS records are
-        // sequence-numbered); the cluster video sender takes the same lock.
-        AASimulator dst = phone;
-        if (dst == null) return;   // mid reconnect-rebuild: old link gone, new one not up yet
-        NioSSL ssl = carSSL;
-        if (ssl == null) { dst.send(data.getFormated(null)); return; }
-        synchronized (ssl) {
-            byte[] temp = data.getFormated(ssl);
-            dst.send(temp);
+        forward(data, false);
+    }
+
+    private void forward(AAMessage data, boolean toCar) {
+        final AASimulator dst;
+        final NioSSL ssl;
+        synchronized (linksLock) {
+            if (shuttingDown || detaching) return;
+            dst = toCar ? car : phone;
+            ssl = toCar ? phoneSSL : carSSL;
+        }
+        if (dst == null || (ssl == null && data.getEncrypted() != 0)) return;
+        synchronized (ssl != null ? ssl : dst) {
+            if (shuttingDown || dst != (toCar ? car : phone) || ssl != (toCar ? phoneSSL : carSSL)) return;
+            try {
+                if (ssl != null && data.getEncrypted() != 0 &&
+                        data.getFlag() == io.aawireless.wirelessaamanipulator.helpers.Constants.FLAG_ALL &&
+                        data.getData() != null && data.getData().length > 15000) {
+                    for (byte[] frame : io.aawireless.wirelessaamanipulator.hud.AAFraming.buildFrames(
+                            ssl, data.getChannel(), data.getMessageID(), data.getData(), data.getType() != 0))
+                        dst.send(frame);
+                } else {
+                    byte[] frame = data.getFormated(ssl);
+                    if (frame == null) throw new java.io.IOException("Projection formatting failed");
+                    dst.send(frame);
+                }
+            } catch (Exception failure) {
+                Log.w(TAG, "Closing unusable projection stream", failure);
+                dst.stopself();
+            }
         }
     }
 
     @Override
     public void sendToCarFragmented(int channel, int messageId, byte[] payload, boolean control) {
-        NioSSL ssl = carSSL;
-        AASimulator dst = phone;
+        final NioSSL ssl;
+        final AASimulator dst;
+        synchronized (linksLock) {
+            if (shuttingDown || detaching) return;
+            ssl = carSSL;
+            dst = phone;
+        }
         if (ssl == null || dst == null) {
             Log.w(TAG, "sendToCarFragmented: car link not ready (ssl=" + ssl + ")");
             return;
@@ -528,42 +566,43 @@ public class MainTaskService extends Service implements ServiceThreadPair {
 
     @Override
     public void pushToCar(AAMessage data) {
-            AASimulator dst = car;
-            if (dst == null) return;   // mid reconnect-rebuild: old link gone, new one not up yet
-            byte[] temp=data.getFormated(phoneSSL);
-            dst.send(temp);
+        forward(data, true);
     }
 
     private int counter=0;
     private float temp=20f;
     @Override
     public void onTcpConnected(Socket socket, BluetoothDevice peer) {
-        if (shuttingDown || !peer.equals(targetDevice)) {
+        if (shuttingDown || peer == null || !peer.equals(targetDevice) || phone != null) {
             try { socket.close(); } catch (java.io.IOException ignored) {}
             return;
         }
-        // New car session: forget the previous car's cluster/sensor ids before anything
-        // (cluster supervisor, translator) can act on them. Re-learned from this car's SDR.
-        io.aawireless.wirelessaamanipulator.hud.ClusterInfo.reset();
-        EnergyModelTranslator.sensorChannel = null;
-
-        // A fresh projection socket is up -> we are no longer idle-waiting.
-        projectionDown.set(false);
-
         // If the car side is currently torn down (a car-driven re-start where the re-handshake did
         // NOT come through onWifiConfigurationReceived, e.g. the car re-sent only WifiStartRequest / id=1),
         // rebuild it here so we have a whole fresh linked pair. On a normal cold start the car side
         // was already built in the creds callback (id=3), so car != null and we only add the phone.
         if (car == null) {
             Log.d(TAG, "onTcpConnected with no car side -> rebuilding a fresh car+phone simulator pair");
-            this.t = new EnergyModelTranslator(this); // fresh shared link object for the new pair
-            startCarSide();                           // fresh CarSimulator (reconnects gearhead 5277 / binds 6288)
+            if (!startCarSide()) {
+                try { socket.close(); } catch (java.io.IOException ignored) {}
+                return;
+            }
         }
 
-        PhoneSimulator phoneSim = new PhoneSimulator(MainTaskService.this, socket, t, peer);
-        phone = phoneSim;
-        phoneSim.start(); // AASimulator no longer self-starts; start AFTER inoutstream is set
+        synchronized (linksLock) {
+            if (shuttingDown || detaching || phone != null || car == null || !peer.equals(targetDevice)) {
+                try { socket.close(); } catch (java.io.IOException ignored) {}
+                return;
+            }
+            projectionDown.set(false);
+            phone = new PhoneSimulator(MainTaskService.this, socket, t, peer);
+            phone.start();
+            startBatteryScheduler();
+        }
         startHud();
+    }
+
+    private void startBatteryScheduler() {
         //Temporary run a task every 20 seocnd.
         Log.d(TAG,"Dummy battery state is: "+getContext().getSharedPreferences("AA_SETTINGS", MODE_PRIVATE).getBoolean("dummy_battery",false));
         if (getContext().getSharedPreferences("AA_SETTINGS", MODE_PRIVATE).getBoolean("dummy_battery",false)) {
@@ -600,9 +639,18 @@ public class MainTaskService extends Service implements ServiceThreadPair {
      *         bound and broadcast); false only if the 6288 bind failed.
      */
     private boolean startCarSide() {
-        CarSimulator carSim = new CarSimulator(MainTaskService.this, t);
-        car = carSim;
-        carSim.start(); // AASimulator no longer self-starts
+        final CarSimulator carSim;
+        synchronized (linksLock) {
+            if (shuttingDown || detaching) return false;
+            if (car != null) return true;
+            // Only the callback that owns this new session may reset its translator.
+            io.aawireless.wirelessaamanipulator.hud.ClusterInfo.reset();
+            EnergyModelTranslator.sensorChannel = null;
+            t = new EnergyModelTranslator(this);
+            carSim = new CarSimulator(MainTaskService.this, t);
+            car = carSim;
+            carSim.start();
+        }
 
         if (carSim.isHeadUnitServerMode()) {
             // AA > 17.3: the START broadcast is dead. CarSimulator connects OUT to gearhead's
@@ -612,6 +660,7 @@ public class MainTaskService extends Service implements ServiceThreadPair {
             updateNotification("Start the head unit server in Android Auto (Developer settings)");
             return true;
         } else if (carSim.awaitBound(3000)) {
+            if (shuttingDown || car != carSim) return false;
             // CRITICAL: only broadcast to gearhead once port 6288 is bound. Otherwise gearhead's
             // connect() races our bind()/accept() and is refused, so projection never fires up.
             Log.d(TAG, "CarSimulator bound on 6288 -> broadcasting AA start");
@@ -619,6 +668,8 @@ public class MainTaskService extends Service implements ServiceThreadPair {
             nudgeGearheadUntilConnected(carSim);
             return true;
         } else {
+            synchronized (linksLock) { if (car == carSim) car = null; }
+            carSim.stopself();
             Log.e(TAG, "CarSimulator failed to bind 6288 in time - not broadcasting");
             updateNotification("Failed to open projection port 6288");
             return false;
@@ -659,6 +710,7 @@ public class MainTaskService extends Service implements ServiceThreadPair {
 
     /** Start the Waze poller + cluster injector once (idempotent). */
     private synchronized void startHud() {
+        if (shuttingDown || phone == null) return;
         android.content.SharedPreferences prefs = getSharedPreferences("AA_SETTINGS", MODE_PRIVATE);
 
         // "Replace maps with traffic info" - only hijack the cluster video when enabled.
@@ -756,19 +808,15 @@ public class MainTaskService extends Service implements ServiceThreadPair {
 
     @Override
     public boolean isCarready() {
-        if (car == null)
-            return false;
-        else
-            return car.isReady();
+        AASimulator link = car;
+        return link != null && link.isReady();
     }
 
 
     @Override
     public boolean isPhoneready() {
-        if (phone == null)
-            return false;
-        else
-            return phone.isReady();
+        AASimulator link = phone;
+        return link != null && link.isReady();
     }
 
     @Override
@@ -783,13 +831,25 @@ public class MainTaskService extends Service implements ServiceThreadPair {
     }
 
     @Override
-    public void setcarSSL(NioSSL ssl) {
-        if (shuttingDown) ssl.close(); else this.carSSL = ssl;
+    public void setcarSSL(AASimulator owner, NioSSL ssl) {
+        synchronized (linksLock) {
+            if (!shuttingDown && owner == phone) {
+                this.carSSL = ssl;
+                return;
+            }
+        }
+        ssl.close();
     }
 
     @Override
-    public void setphoneSSL(NioSSL ssl) {
-        if (shuttingDown) ssl.close(); else this.phoneSSL = ssl;
+    public void setphoneSSL(AASimulator owner, NioSSL ssl) {
+        synchronized (linksLock) {
+            if (!shuttingDown && owner == car) {
+                this.phoneSSL = ssl;
+                return;
+            }
+        }
+        ssl.close();
     }
 
 }

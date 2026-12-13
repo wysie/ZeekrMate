@@ -7,6 +7,7 @@ import android.util.Base64
 import com.openzeekr.app.config.ConfigStore
 import com.openzeekr.app.util.Logx
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -344,7 +345,20 @@ class AccountLogin(private val store: ConfigStore) {
      * app-instance UUID (same as X-DEVICE-ID). Stock sends this continuously; being "online" is
      * likely what makes the vehicle route/accept its DK to us. Safe to call repeatedly.
      */
-    suspend fun heartbeat(): Long? = withContext(Dispatchers.IO) {
+    suspend fun heartbeat(): Long? = heartbeatMutex.withLock {
+        val config = store.current()
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (lastConfig.get() === config && now - lastHeartbeat in 0L..2_000L) return@withLock lastReport
+        val report = requestHeartbeat()
+        if (store.current() === config) {
+            lastConfig = java.lang.ref.WeakReference(config)
+            lastHeartbeat = android.os.SystemClock.elapsedRealtime()
+            lastReport = report
+        }
+        report
+    }
+
+    private suspend fun requestHeartbeat(): Long? = withContext(Dispatchers.IO) {
         val cfg = store.current()
         val tsp = cfg.baseUrl.trimEnd('/') + "/"
         val body = buildJsonObject {
@@ -513,6 +527,13 @@ class AccountLogin(private val store: ConfigStore) {
     }
 
     companion object {
+        // Repository calls create short-lived AccountLogin instances. Reuse successful heartbeats
+        // only for the identical immutable configuration, without retaining any credentials.
+        private val heartbeatMutex = kotlinx.coroutines.sync.Mutex()
+        private var lastConfig = java.lang.ref.WeakReference<com.openzeekr.app.config.SecretsConfig>(null)
+        private var lastHeartbeat = 0L
+        private var lastReport: Long? = null
+
         private const val MAX_RESPONSE_BYTES = 4 * 1024 * 1024
         private val sharedTransport = OkHttpClient()
         private val xchangerClient = sharedTransport.newBuilder().addInterceptor { chain ->

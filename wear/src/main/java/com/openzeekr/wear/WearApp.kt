@@ -254,7 +254,7 @@ fun WearApp() {
                 // Phone absent — nothing else can hold the link, connect directly.
                 !status.present -> {
                     message = working
-                    runCatching { connectAndRun(ble, target, lockIt, ::stillMatches) }.getOrDefault(false)
+                    com.openzeekr.app.util.catchingFailure { connectAndRun(ble, target, lockIt, ::stillMatches) }.getOrDefault(false)
                 }
                 // Phone present without proximity: it might grab the car mid-action, so have it
                 // stand down first, act, then hand the link back.
@@ -265,7 +265,7 @@ fun WearApp() {
                         null
                     } else {
                         message = working
-                        val r = runCatching { connectAndRun(ble, target, lockIt, ::stillMatches) }.getOrDefault(false)
+                        val r = com.openzeekr.app.util.catchingFailure { connectAndRun(ble, target, lockIt, ::stillMatches) }.getOrDefault(false)
                         runCatching { ble.disconnect() }
                         PhoneLink.resume(context)
                         r
@@ -308,24 +308,11 @@ fun WearApp() {
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 40.dp),
                     ) {
-                        val car = if (standalone) null else picture?.car ?: bundledCar
-                        if (car != null) {
-                            item { CarHero(car, picture?.neon, charging = snap?.charging == true) }
-                        }
-                        item { ChargeReadout(snap) }
-
-                        item {
-                            Text(
-                                message ?: if (standDown) stringResource(R.string.wear_lock_on_approach) else statusLabel(bleState),
-                                textAlign = TextAlign.Center, fontSize = 12.sp, color = Oz.muted,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-
-                        // Lock / unlock: follows the car's lock state. The watch's own BLE key — never
-                        // gated on cloud reachability.
                         displayedVin?.let { vin ->
-                            item { OzNote(stringResource(R.string.wear_vehicle_vin, vin.takeLast(6))) }
+                            item {
+                                Text(stringResource(R.string.wear_vehicle_vin, vin.takeLast(6)),
+                                    fontSize = 12.sp, color = Oz.muted, textAlign = TextAlign.Center)
+                            }
                         }
                         if (lockVin == null) {
                             item { OzNote(stringResource(if (phoneStatus == null) R.string.wear_checking_phone else R.string.wear_key_vehicle_mismatch)) }
@@ -338,6 +325,20 @@ fun WearApp() {
                         } else {
                             item { LockPill(locked = lockedState, busy = busy) { act(lockIt = !lockedState) } }
                         }
+
+                        item {
+                            Text(
+                                message ?: if (standDown) stringResource(R.string.wear_lock_on_approach) else statusLabel(bleState),
+                                textAlign = TextAlign.Center, fontSize = 12.sp, color = Oz.muted,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+
+                        val car = if (standalone) null else picture?.car ?: bundledCar
+                        if (car != null) {
+                            item { CarHero(car, picture?.neon, charging = snap?.charging == true) }
+                        }
+                        item { ChargeReadout(snap) }
 
                         item {
                             ClimateCard(
@@ -475,14 +476,13 @@ private fun BatteryGauge(snap: WearVehicleSnapshot?) {
     val color = chargeColor(snap)
     val limit = snap?.chargeLimit?.takeIf { it in 1..100 }
     Canvas(Modifier.fillMaxSize().padding(2.dp)) {
-        val sw = 6.dp.toPx()
+        val sw = 4.dp.toPx()
         val topLeft = Offset(sw / 2f, sw / 2f)
         val arc = Size(size.width - sw, size.height - sw)
         val cap = Stroke(sw, cap = StrokeCap.Round)
-        // Origin 0° = 3 o'clock, clockwise. 135° = bottom-left, then 270° over the top to 45° = bottom-right,
-        // which leaves a 90° gap centred on the bottom.
-        val start = 135f
-        val sweep = 270f
+        // Reserve the top for TimeText and the right edge for the position indicator.
+        val start = 125f
+        val sweep = 110f
         drawArc(Oz.line, start, sweep, false, topLeft, arc, style = cap)
         if (frac > 0f) drawArc(color, start, sweep * frac, false, topLeft, arc, style = cap)
         if (limit != null) {
@@ -638,9 +638,13 @@ internal fun ChargeCard(snap: WearVehicleSnapshot?, enabled: Boolean, canRefresh
 @Composable
 private fun rememberBundledCar(): ImageBitmap? {
     val ctx = LocalContext.current
-    return remember {
-        runCatching { ctx.assets.open("cars/car.webp").use { BitmapFactory.decodeStream(it) }.asImageBitmap() }.getOrNull()
+    var bitmap by remember(ctx) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(ctx) {
+        bitmap = withContext(Dispatchers.IO) {
+            runCatching { ctx.assets.open("cars/car.webp").use { BitmapFactory.decodeStream(it) }?.asImageBitmap() }.getOrNull()
+        }
     }
+    return bitmap
 }
 
 /** One-tap: connect + run the DK handshake if we aren't already in a session, then act. */

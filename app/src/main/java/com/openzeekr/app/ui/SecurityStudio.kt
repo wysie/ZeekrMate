@@ -1,6 +1,8 @@
 package com.openzeekr.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -203,7 +205,7 @@ internal fun StudioZonePicker(
             PickerMap(map)
             PickerPanel(name, onName, radius, onRadius, canSave, onDismiss, onSave)
         },
-        modifier = Modifier.fillMaxSize().background(Brand.bg).padding(horizontal = 12.dp).padding(top = 10.dp, bottom = 12.dp),
+        modifier = Modifier.fillMaxSize().background(Brand.bg).systemBarsPadding().imePadding().padding(horizontal = 12.dp).padding(top = 10.dp, bottom = 12.dp),
     ) { measurables, constraints ->
         val (header, mapFrame, panel) = measurables
         val gap = 12.dp.roundToPx()

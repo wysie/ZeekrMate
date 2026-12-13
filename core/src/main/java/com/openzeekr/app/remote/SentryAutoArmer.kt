@@ -6,9 +6,13 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
+import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.CurrentLocationRequest
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.tasks.CancellationTokenSource
 import com.google.android.gms.location.Priority
@@ -19,6 +23,9 @@ import com.openzeekr.app.util.CarNotificationCategory
 import com.openzeekr.app.util.CarNotifier
 import com.openzeekr.core.R
 import com.openzeekr.app.util.Logx
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
@@ -163,6 +170,42 @@ class SentryAutoArmer(
         } catch (_: SecurityException) {
             return null
         }
+    }
+
+    /** Only receive fixes Android already has for other users of location. Never turn on GPS
+     * for the parked key, replay a pre-encounter fix or keep the callback past the encounter. */
+    @SuppressLint("MissingPermission")
+    internal fun passiveZoneFixes(zones: List<GeoZone>): Flow<NearbyZoneFix> = callbackFlow {
+        if (!hasLocationPermission() || zones.isEmpty()) {
+            close()
+            return@callbackFlow
+        }
+        val client = runCatching { LocationServices.getFusedLocationProviderClient(appCtx) }.getOrNull()
+        if (client == null) {
+            close()
+            return@callbackFlow
+        }
+        val request = LocationRequest.Builder(Priority.PRIORITY_PASSIVE, NEARBY_LOCATION_MAX_AGE_MS)
+            .setMinUpdateIntervalMillis(NEARBY_LOCATION_MAX_AGE_MS)
+            .setMaxUpdateAgeMillis(0L)
+            .build()
+        val callback = object : LocationCallback() {
+            private var lastFix = SystemClock.elapsedRealtimeNanos()
+            override fun onLocationResult(result: LocationResult) {
+                val fix = result.lastLocation ?: return
+                if (fix.elapsedRealtimeNanos <= lastFix) return
+                lastFix = fix.elapsedRealtimeNanos
+                classifyNearbyFix(fix, zones)?.let { trySend(it) }
+            }
+        }
+        try {
+            client.requestLocationUpdates(request, callback, Looper.getMainLooper())
+                .addOnFailureListener { close() }
+                .addOnCanceledListener { close() }
+        } catch (_: SecurityException) {
+            close()
+        }
+        awaitClose { runCatching { client.removeLocationUpdates(callback) } }
     }
 
     private fun classifyNearbyFix(loc: Location, zones: List<GeoZone>): NearbyZoneFix? {

@@ -7,6 +7,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ApproachUnlockTest {
+    @Test fun retryNeedsNewNearReadingAndDepartureWinsEvenWhileDisconnected() = runBlocking {
+        for (departed in listOf(false, true)) {
+            val unlock = ApproachUnlock()
+            val result = CompletableDeferred<Boolean>()
+            unlock.start(this) { result.complete(unlock.awaitReturnSignal(1_000)) }
+            yield()
+            unlock.observeSignal(true, false, ready = false)
+            yield()
+            assertFalse(result.isCompleted)
+            if (departed) unlock.observeSignal(false, true, ready = false)
+            unlock.observeSignal(true, false, ready = true)
+            assertEquals(!departed, result.await())
+        }
+    }
+
     @Test fun weakSampleDoesNotDiscardReceiptOrRepeatUnlock() = runBlocking {
         val command = ApproachUnlock()
         val arrival = ApproachArrival()

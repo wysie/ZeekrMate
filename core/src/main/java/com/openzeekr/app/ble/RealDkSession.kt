@@ -102,6 +102,16 @@ class RealDkSession(
 
     // ---------------- handshake ----------------
 
+    private fun requireSameKey(expected: DkCredential) {
+        // Wear can reload an equivalent credential object while connecting.
+        val active = credentialProvider()
+        check(active != null && active.vin == expected.vin && active.dkId == expected.dkId &&
+            active.cloudDkId == expected.cloudDkId && active.deviceId == expected.deviceId &&
+            active.dkCertDer.contentEquals(expected.dkCertDer) && active.digitalKey.contentEquals(expected.digitalKey)) {
+            "The digital key changed during connection."
+        }
+    }
+
     override suspend fun establish() {
         if (isEstablished) return
         val cred = credentialProvider()
@@ -182,17 +192,16 @@ class RealDkSession(
                 else " (unexpected)"))
         }
 
-        // A reconnect (0x1012) skips the cert exchange and goes straight to the factor
-        // exchange. We can't reach it until first-pair works, so fail explicitly for now.
-        if (!firstPair) throw IllegalStateException(
-            "DK reconnect (0x1012 authenticated) flow not implemented yet — expected first-pair (0x1011)")
-
-        // 1) mutual cert exchange (cleartext during pairing)
-        Logx.d("dk", "handshake 1/5 cert exchange …")
-        val carCertBody = exchange(DkProtocol.CMD_A2V_SEND_APP_CERT, cred.dkCertDer,
-            DkProtocol.CMD_V2A_SEND_VEHICLE_CERT)
-        val carCert = parseCert(afterHeader(carCertBody))
-        Logx.d("dk", "handshake 1/5 vehicle certificate received")
+        // A reconnect omits certificate exchange. It still needs the prior pairing's exact
+        // public certificate, issuer/validity checks and a signed vehicle factor below.
+        val carCert = if (firstPair) {
+            Logx.d("dk", "handshake 1/5 cert exchange …")
+            val carCertBody = exchange(DkProtocol.CMD_A2V_SEND_APP_CERT, cred.dkCertDer,
+                DkProtocol.CMD_V2A_SEND_VEHICLE_CERT)
+            parseCert(afterHeader(carCertBody))
+        } else {
+            parseCert(DkTrust.pinnedCertificate(cred.vin, checkNotNull(certPins)))
+        }
         // Authenticate the CAR before we ever release our digital key (0x010b): the vehicle cert must
         // be Geely-issued AND valid AND (when a pin store is wired) the SAME cert this car presented at
         // first pair. Stops a fake/relay car - even one holding a genuine Geely cert - from completing
@@ -221,7 +230,11 @@ class RealDkSession(
         val verifiedKeys = deriveSession(vfBody, carCert)
         // The car has now proven it holds carCert's private key (factor signature verified), so it
         // is safe to pin on first use. Still before SEND_DKEY.
-        if (certPins != null && carCertFp != null) DkTrust.commitPin(carCertFp, cred.vin, certPins)
+        requireSameKey(cred)
+        if (certPins != null && carCertFp != null) {
+            if (firstPair) DkTrust.commitPin(carCertFp, cred.vin, certPins, carCert.encoded)
+            else DkTrust.requireExistingPin(carCertFp, cred.vin, certPins)
+        }
         keys = verifiedKeys
         Logx.d("dk", "handshake 3/5 session keys derived (GCM ready)")
         // NOTE: the AES session key (sKey/iv) and the raw digitalKey are NEVER logged - dumping them
@@ -232,7 +245,10 @@ class RealDkSession(
         Logx.d("dk", "handshake 4/5 send digital key …")
         catchingFailure {
             exchange(DkProtocol.CMD_A2V_SEND_DKEY, cred.digitalKey, DkProtocol.CMD_V2A_DK_VERIFY_STATUS)
-        }.onFailure { Logx.w("dk", "SEND_DKEY: ${it.message}") }
+        }.onFailure {
+            if (!firstPair) throw it
+            Logx.w("dk", "SEND_DKEY: ${it.message}")
+        }
 
         // NOTE: the 0x0137 PAIRING_REQ "replay" that used to sit here was REMOVED. It was based on a
         //   misread Frida hook (stock READS getPairData(), it never GATT-writes 0x0137). The REAL step
@@ -247,6 +263,8 @@ class RealDkSession(
                 DkProtocol.CMD_V2A_SMALL_CALIBRATION_DATA_RESP)
         }.onFailure { Logx.w("dk", "coef upload: ${it.message}") }
 
+        requireSameKey(cred)
+        if (certPins != null) DkTrust.requireExistingPin(checkNotNull(carCertFp), cred.vin, certPins)
         establishedCloudKeyId = cred.cloudDkId
         establishedVin = cred.vin
         traffic = SessionActivity()

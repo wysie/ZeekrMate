@@ -67,8 +67,15 @@ public class NioSSL extends NioSslPeer {
     }
 
 
-    //Must be synchronized, otherwise SSLENgine might fail on multi-thread.
+    static int plaintextSize(int bytes, byte flag) throws SSLException {
+        if (bytes < 0 || bytes > 0xffff) throw new SSLException("Projection frame needs fragmentation");
+        return bytes + ((flag == FLAG_FIRST || flag == FLAG_ALL) ? 2 : 0);
+    }
+
+    // Wrap and enqueue under the same monitor to preserve TLS record order.
     public synchronized byte[] encrypt(byte[] message, short messageID, byte flag) throws Exception {
+        int required = plaintextSize(message == null ? 0 : message.length, flag);
+        if (myAppData.capacity() < required) myAppData = ByteBuffer.allocate(required);
         myAppData.clear();
 
         if (flag == FLAG_FIRST || flag == FLAG_ALL) {

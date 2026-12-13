@@ -4,6 +4,50 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ApproachArrivalTest {
+    @Test fun resumingDuringADriveIsNotAnotherApproachOrASyntheticUnlock() {
+        val a = ApproachArrival()
+        a.onTripFromHome("009", 99_000L)
+        fun near(at: Long) = a.sample(at, near = true, far = false, eligible = true, blocked = false)
+        a.onAuthenticatedLink("009", 100_000L)
+        assertFalse(near(100_000L))
+        assertFalse(a.unlockedByApproach)
+        assertFalse(a.waitingForDeparture)
+        a.onAuthenticatedDrop("009", 101_000L, 5_000L)
+        a.onAuthenticatedLink("009", 102_000L)
+        assertFalse(near(103_000L))
+        a.onAuthenticatedDrop("009", 104_000L, 5_000L)
+        a.onAuthenticatedLink("009", 120_000L)
+        assertFalse(near(120_000L))
+        assertTrue(near(121_000L))
+    }
+
+    @Test fun leavingAfterATripStillRearmsApproachWhenTheLinkStaysUp() {
+        val a = ApproachArrival()
+        a.onTripFromHome("009", 0L)
+        a.onAuthenticatedLink("009", 500L)
+        for (at in 1_000L..6_000L step 1_000L) a.observeRange(at, near = false, far = true)
+        assertFalse(a.sample(7_000L, true, false, true, false))
+        assertTrue(a.sample(8_000L, true, false, true, false))
+    }
+
+    @Test fun missedTripConnectionDoesNotSuppressANewArrivalHoursLater() {
+        val a = ApproachArrival()
+        a.onTripFromHome("009", 0L)
+        a.onAuthenticatedLink("009", 3_600_000L)
+        assertFalse(a.sample(3_600_000L, true, false, true, false))
+        assertTrue(a.sample(3_601_000L, true, false, true, false))
+    }
+
+    @Test fun weakDipDoesNotRearmWhenWalkAwayIsDisabled() {
+        val arrival = ApproachArrival()
+        arrival.onUnlockConfirmed("A", 1_000)
+        for (time in 10_000L..10_600L step 200L)
+            assertFalse(arrival.observeRange(time, near = false, far = true, walkAwayEnabled = false))
+        assertTrue(arrival.unlockedByApproach)
+        assertFalse(arrival.observeRange(13_000, false, true, walkAwayEnabled = false))
+        assertTrue(arrival.observeRange(15_000, false, true, walkAwayEnabled = false))
+    }
+
     @Test fun immediateReturnNeedsAFreshNearSampleAfterLockCompletes() {
         val arrival = ApproachArrival()
         fun sample(t: Long, near: Boolean, blocked: Boolean) = arrival.sample(t, near, !near, true, blocked)

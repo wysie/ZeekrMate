@@ -23,7 +23,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.pow
 
 /**
- * Approach-unlock / walk-away-lock driven by BLE RSSI, with distance + trend hysteresis.
+ * Approach-unlock / walk-away-lock driven by BLE RSSI, with separate near and far thresholds.
  *
  * Rides the live keep-alive session (see [ProximityService]); it reads the connected-GATT RSSI
  * and never owns the connection. Connected RSSI is the accurate near-field ranging source.
@@ -74,7 +74,6 @@ class ProximityController(
     /** The parked car's zone. Only a near-car RSSI sample may contribute the phone's location. */
     private val parkedZone: suspend (ParkingZoneCheck) -> Boolean? = { false },
     private val parkedInside: StateFlow<Boolean> = MutableStateFlow(false),
-    private val recheckParkedLocation: suspend (newSession: Boolean) -> Unit = {},
     private val clearLockAlert: () -> Unit = {},
     private val onApproachUnlock: (vin: String, sentAt: Long) -> Unit = { _, _ -> },
 ) {
@@ -173,8 +172,6 @@ class ProximityController(
 
     // ---- link-loss handling ----
     private var linkLostAtMs = 0L
-    private var lostReceding = false
-    private var lostRssi: Int? = null
     private var pendingDepartureVin: String? = null
     private val walkAwayArmed get() = pendingDepartureVin != null
 
@@ -193,28 +190,44 @@ class ProximityController(
 
     // ---------------- lifecycle ----------------
 
+    /** No pending action, authenticated encounter or signal history survives a pause or restart. */
+    private fun resetEncounter() {
+        approachUnlock.cancel()
+        lockJob?.cancel(); lockJob = null
+        reconnectJob?.cancel(); reconnectJob = null
+        lockFollowUp.cancel()
+        relockJob = null
+        nearZoneJob?.cancel(); nearZoneJob = null
+        firstNearZoneSample = true; lastNearZoneCheckMs = 0L; lastEntryLookupMs = null
+        walkAwaySession.reset()
+        arrival.reset()
+        pendingDepartureVin = null; linkLostAtMs = 0L
+        sentryArmedThisLock = false
+        gattEma = null; rssiNullStreak = 0
+        inCarSinceMs = 0L; steadyRef = null; steadySinceMs = 0L
+        farAsleep = false; nearRefDist = null; nearStillSinceMs = 0L
+        stillIdling = false; lastCadence = ""; nextIntervalMs = MONITOR_MID_MS
+    }
+
     fun start() {
         if (_state.value.running) return
-        gattEma = null; nextIntervalMs = MONITOR_MID_MS
-        inCarSinceMs = 0L; steadyRef = null; steadySinceMs = 0L; lastCadence = ""
-        rssiNullStreak = 0
-        linkLostAtMs = 0L; pendingDepartureVin = null; lostReceding = false; lostRssi = null
-        approachUnlock.cancel()
-        sentryArmedThisLock = false
-        arrival.reset()
-        farAsleep = false; nearRefDist = null; nearStillSinceMs = 0L
-        stillIdling = false; walkAwaySession.reset()
+        resetEncounter()
         _wakeLockNeeded.value = true   // hold until the first sample decides (bring-up needs the CPU)
         _state.value = State(running = true, phase = Phase.PASSIVE, zone = Zone.UNKNOWN)
         ble.onInboundActivity = { activityWake?.complete(Unit) } // wake the unlocked idle-wait instantly
         motion.onMovingEdge = { motionWake?.complete(Unit) }      // wake the FAR-still sleep the instant you move
         motion.start()
-        Logx.d("prox", "monitor start (distance+trend hysteresis; rides keep-alive session)")
+        Logx.d("prox", "monitor start (near/far thresholds on the keep-alive session)")
         monitorJob = scope.launch {
             parkedInside.collectLatest { inside ->
                 if (inside) pauseAtHome() else monitorOutsideHome()
             }
         }
+    }
+
+    internal fun onTripFromHome(vin: String) {
+        if (!_state.value.running || parkedInside.value || store.current().vin != vin) return
+        arrival.onTripFromHome(vin, android.os.SystemClock.elapsedRealtime())
     }
 
     internal fun onVehicleLocked(vin: String, lockedAt: Long, manual: Boolean) {
@@ -228,36 +241,15 @@ class ProximityController(
     }
 
     private suspend fun pauseAtHome() {
-        // Invalidate unfinished automatic work and all evidence of a previous arrival/departure.
-        // Keep the digital-key service and the manual controls available.
-        approachUnlock.cancel()
-        lockJob?.cancel(); lockJob = null
-        reconnectJob?.cancel(); reconnectJob = null
-        lockFollowUp.cancel()
-        nearZoneJob?.cancel(); nearZoneJob = null
-        pendingDepartureVin = null; linkLostAtMs = 0L
-        lostReceding = false; lostRssi = null
-        walkAwaySession.reset(); arrival.reset()
-        firstNearZoneSample = true; lastEntryLookupMs = null
-        rssiNullStreak = 0; gattEma = null; nearRefDist = null
-        stillIdling = false; inCarSinceMs = 0L; steadyRef = null
-        lastCadence = ""; nextIntervalMs = MONITOR_MID_MS
-        sentryArmedThisLock = false
+        resetEncounter()
         _state.value = State(running = true)
         Logx.d("prox", "car parked in exclusion zone - automatic proximity paused")
-        var checkedSession = ble.session.establishedAtMs
+        // collectLatest resumes the monitor when the parked zone changes. Sleep until
+        // then unless remote parking needs the CPU for an active maneuver.
         try {
             while (currentCoroutineContext().isActive) {
                 _wakeLockNeeded.value = rpaBusy()
-                if (_wakeLockNeeded.value) {
-                    delay(MONITOR_MID_MS)
-                    continue
-                }
-                if (withTimeoutOrNull(HOME_RECHECK_MS) { awaitParkingStart(); true } == true) continue
-                if (rpaBusy() || ble.state.value != DkBleManager.State.SESSION_READY) continue
-                val session = ble.session.establishedAtMs
-                recheckParkedLocation(session != checkedSession)
-                checkedSession = session
+                if (_wakeLockNeeded.value) delay(MONITOR_MID_MS) else awaitParkingStart()
             }
         } finally {
             Logx.d("prox", "leaving exclusion-zone pause")
@@ -289,6 +281,11 @@ class ProximityController(
             // and a link that JUST dropped (one pass of onSessionDown arms the walk-away/cloud lock).
             val linkState = ble.state.value
             val droppedVin = walkAwaySession.observe(linkState, ble.session.establishedVin)
+            if (linkState == DkBleManager.State.SESSION_READY) {
+                ble.session.establishedVin?.let {
+                    arrival.onAuthenticatedLink(it, android.os.SystemClock.elapsedRealtime())
+                }
+            }
             if (linkState == DkBleManager.State.SESSION_READY && linkLostAtMs != 0L) {
                 if (pendingDepartureVin != null && pendingDepartureVin == arrival.waitingForDepartureVin &&
                     System.currentTimeMillis() - linkLostAtMs >= LINK_LOSS_LOCK_DELAY_MS) arrival.onDeparture()
@@ -310,6 +307,7 @@ class ProximityController(
                     val rssi = ble.pollRemoteRssi()
                     if (rssi != null) { rssiNullStreak = 0; onSample(rssi) }
                     else {
+                        approachUnlock.observeSignal(near = false, far = false, ready = false)
                         // A run of null RSSI reads on a READY session means the LOCAL GATT client
                         // is wedged -> reconnect. NB a successful read proves nothing about the car:
                         // HCI Read RSSI is answered by our own controller from the last packet, so
@@ -379,30 +377,21 @@ class ProximityController(
 
     fun stop() {
         monitorJob?.cancel(); monitorJob = null
-        reconnectJob?.cancel(); reconnectJob = null
-        arrival.reset()
-        nearZoneJob?.cancel(); nearZoneJob = null; lastNearZoneCheckMs = 0L
-        firstNearZoneSample = true
-        lastEntryLookupMs = null
-        approachUnlock.cancel()
-        lockJob?.cancel(); lockJob = null
-        lockFollowUp.cancel()
-        relockJob = null
-        sentryArmedThisLock = false
+        resetEncounter()
         ble.onInboundActivity = null; activityWake?.complete(Unit); activityWake = null
         motion.onMovingEdge = null; motionWake?.complete(Unit); motionWake = null
         motion.stop()
-        gattEma = null; linkLostAtMs = 0L; pendingDepartureVin = null
-        inCarSinceMs = 0L; steadyRef = null; steadySinceMs = 0L; lastCadence = ""
-        rssiNullStreak = 0
-        farAsleep = false; nearRefDist = null; _wakeLockNeeded.value = false
-        _state.value = _state.value.copy(running = false, phase = Phase.PASSIVE, zone = Zone.UNKNOWN)
+        _wakeLockNeeded.value = false
+        _state.value = State()
     }
 
     // ---------------- no live session ----------------
 
     private fun onSessionDown(droppedVin: String?) {
         val now = System.currentTimeMillis()
+        if (droppedVin != null) {
+            arrival.onAuthenticatedDrop(droppedVin, android.os.SystemClock.elapsedRealtime(), LINK_LOSS_LOCK_DELAY_MS)
+        }
         if (linkLostAtMs == 0L) {
             arrival.cancelRetry()
             arrival.clearRange()
@@ -420,7 +409,7 @@ class ProximityController(
                 walkAwayArmed -> "arming walk-away lock"
                 else -> "scheduling cloud lock check"
             }
-            Logx.d("prox", "link down (lastRssi=$lostRssi armed=$armedUnlocked) -> $decision")
+            Logx.d("prox", "link down (lastRssi=${_state.value.smoothedRssi} armed=$armedUnlocked) -> $decision")
             // Walk-away CLOUD backstop (ranging-independent). If we did NOT unlock the car ourselves
             // (so the armed BLE walk-away-lock path above won't run), a sustained link loss still means
             // you left - so lock it. We deliberately do NOT gate this on an RSSI "out-of-range"
@@ -516,11 +505,8 @@ class ProximityController(
         val smoothed = smoothedD.toInt()
         val dist = rssiToDistance(smoothed)
 
-        // Trend from the smoothed value vs the previous smoothed value. (Unlock no longer needs a
-        // rising trend — arrival is detected from the zone crossing — but `receding` still gates lock.)
+        // Signal trend is diagnostic only. Stable near/far readings drive the decisions.
         val trend = if (prev != null) smoothedD - prev else 0.0
-        val receding = trend < -TREND_DEADBAND
-        lostReceding = receding; lostRssi = smoothed    // remembered for link-loss classification
 
         val prevZone = _state.value.zone
         val zone = when {
@@ -617,13 +603,17 @@ class ProximityController(
         val cooling = lastTriggerMs != 0L && tick - lastTriggerMs < ACTION_COOLDOWN_MS
         val ready = ble.state.value == DkBleManager.State.SESSION_READY
         val blocked = actionInFlight || lockJob?.isActive == true || !ready
+        // A departure withdraws retry permission even during reconnect or cooldown.
+        // It must not cancel the receipt of an unlock already sent.
+        approachUnlock.observeSignal(ready = ready, far = smoothed <= lockThresh,
+            near = rssi >= unlockThresh && smoothed >= unlockThresh)
         if (arrival.sample(tick, near = smoothed >= unlockThresh, far = smoothed <= lockThresh,
                 eligible = cfg.autoUnlockOnApproach && !armedUnlocked && !approachUnlock.active, blocked = blocked || cooling)) {
             Logx.d("prox", "approach-unlock ARM (rssi=$smoothed ~${"%.1f".format(dist)}m prevZone=$prevZone) - confirmed-unlock loop")
             startUnlockLoop()
             return
         }
-        if (arrival.awaitingSample(tick)) {
+        if (arrival.awaitingSample(tick) || approachUnlock.active) {
             farAsleep = false
             _wakeLockNeeded.value = true
             nextIntervalMs = minOf(nextIntervalMs, MONITOR_NEAR_MID_MS)
@@ -632,19 +622,16 @@ class ProximityController(
             arrival.clearRange()
             return
         }
-        // Stop further attempts when we leave, but let a command already sent to the
-        // car finish. Its receipt can precede the final result by several seconds.
-        if (smoothed <= lockThresh) approachUnlock.leaveRange()
         // A weak raw reading starts faster sampling. Both raw and filtered readings must
         // confirm the departure before the authenticated key can lock.
         val rawFar = rssi <= lockThresh
         val departed = arrival.observeRange(tick, near = smoothed >= unlockThresh,
             far = rawFar && smoothed <= lockThresh, probeOnWeakSignal = cfg.autoLockOnWalkAway && rawFar,
-            actionCoolingDown = cooling)
+            actionCoolingDown = cooling, walkAwayEnabled = cfg.autoLockOnWalkAway)
         if (departed && armedUnlocked) {
             val vin = arrival.unlockedVin ?: return
             arrival.onDeparture()
-            if (ble.session.establishedVin != vin) return
+            if (!cfg.autoLockOnWalkAway || ble.session.establishedVin != vin) return
             Logx.d("prox", "walk-away detected (rssi=$smoothed, far readings sustained)")
             startLockLoop("walk-away-lock", vin, openReturnWindow = true)
         }
@@ -672,8 +659,13 @@ class ProximityController(
                         resetLink(); continue
                     }
                 }
+                if (attempt > 1 && !approachUnlock.awaitReturnSignal(UNLOCK_SESSION_WAIT_MS)) break
                 if (!approachUnlock.wanted || skipForExclusionZone("approach-unlock", ParkingZoneCheck.APPROACH)) break
-                if (!approachUnlock.wanted || store.current().vin != targetVin || ble.session.establishedVin != targetVin) break
+                val selected = store.current()
+                if (!approachUnlock.wanted || (attempt > 1 && !approachUnlock.stillNear) ||
+                    !selected.autoUnlockOnApproach || selected.vin != targetVin ||
+                    ble.state.value != DkBleManager.State.SESSION_READY || ble.session.establishedVin != targetVin ||
+                    parkedInside.value || rpaBusy()) break
                 // The owner is back. An old open-door retry must never race this unlock.
                 lockFollowUp.cancel()
                 val sentAt = System.currentTimeMillis()
@@ -751,7 +743,7 @@ class ProximityController(
                 Logx.w("prox", "$reason: BLE lock unconfirmed after $attempt attempts - falling back to CLOUD lock")
                 if (!lockEnabled(vin)) return@launch
                 sentAt = System.currentTimeMillis()
-                val cloud = runCatching { cloudLock(vin) }.getOrDefault(false)
+                val cloud = catchingFailure { cloudLock(vin) }.getOrDefault(false)
                 Logx.d("prox", "$reason: cloud lock -> ${if (cloud) "ok" else "FAILED"}")
                 if (cloud) {
                     _state.value = _state.value.copy(lastAction = "$reason · cloud-locked (verifying)")
@@ -791,7 +783,7 @@ class ProximityController(
         sentryArmedThisLock = true
         scope.launch(lockFollowUp.forDeparture(monitorJob ?: return)) {
             if (!lockEnabled(vin)) return@launch
-            runCatching { onWalkAwayLocked(vin) }
+            catchingFailure { onWalkAwayLocked(vin) }
                 .onFailure { Logx.w("prox", "$reason: walk-away-locked hook failed: ${it.message}") }
         }
     }
@@ -906,7 +898,7 @@ class ProximityController(
         }
         if (skipForExclusionZone("$reason relock fallback") || !lockEnabled(vin)) return false
         currentCoroutineContext().ensureActive()
-        val cloud = runCatching { cloudLock(vin) }.getOrDefault(false)
+        val cloud = catchingFailure { cloudLock(vin) }.getOrDefault(false)
         if (cloud) recordAcceptedKeyAction()
         Logx.d("prox", "$reason: relock via cloud -> ${if (cloud) "ok" else "FAILED"}")
         return true
@@ -1024,7 +1016,7 @@ class ProximityController(
                     return@launch
                 }
                 val sentAt = System.currentTimeMillis()
-                val ok = runCatching { cloudLock(vin) }.getOrDefault(false)
+                val ok = catchingFailure { cloudLock(vin) }.getOrDefault(false)
                 ensureActive()
                 Logx.d("prox", "$reason: car ${if (locked == false) "unlocked" else "state unknown"} " +
                     "-> cloud lock ${if (ok) "ok" else "FAILED"}")
@@ -1111,8 +1103,11 @@ class ProximityController(
         actionInFlight = true
         lastTriggerMs = android.os.SystemClock.elapsedRealtime()
         scope.launch {
-            val result = runCatching { action() }
-            actionInFlight = false
+            val result = try {
+                catchingFailure { action() }
+            } finally {
+                actionInFlight = false
+            }
             val ok = result.getOrNull() == true
             _state.value = _state.value.copy(
                 lastAction = label + (if (ok) " ✓" else " ✗ ${result.exceptionOrNull()?.message ?: "failed"}"),
@@ -1147,9 +1142,7 @@ class ProximityController(
         // Liveness: consecutive null connected-RSSI reads on a READY session before we force a
         // reconnect. At the 200 ms approach cadence that's ~1 s of a wedged link.
         private const val RSSI_NULL_RECONNECT = 5
-        private const val HOME_RECHECK_MS = 60_000L
         private const val JUMP_DB = 4
-        private const val TREND_DEADBAND = 0.6      // dB of smoothed change to count as moving
         private const val ALPHA_FAST = 0.6
         private const val ALPHA_SLOW = 0.35
         private const val LINK_LOSS_LOCK_DELAY_MS = 5_000L

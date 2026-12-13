@@ -6,6 +6,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
 import com.openzeekr.app.util.Logx
 import java.util.UUID
 
@@ -49,7 +51,15 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
      * always win.
      */
     private fun backfillBakedSecrets(cfg: SecretsConfig): SecretsConfig {
-        val d = SecretsConfig.fromBuildDefaults()
+        val region = com.openzeekr.app.net.Region.byCode(cfg.regionCode)
+        val na = com.openzeekr.app.util.NativeSecrets
+        val d = SecretsConfig.fromBuildDefaults().copy(
+            hmacAccessKey = na.hmacAccessKey(region.extractorRegion),
+            hmacSecretKey = na.hmacSecretKey(region.extractorRegion),
+            prodSecret = na.prodSecret(region.extractorRegion),
+            baseUrl = region.tspBaseUrl, azureHost = region.azureHost, xchangerHost = region.xchangerHost,
+            countryCode = region.countryCode, projectId = region.projectId, snsRegion = region.snsRegion,
+        )
         return cfg.copy(
             hmacAccessKey = cfg.hmacAccessKey.ifBlank { d.hmacAccessKey },
             hmacSecretKey = cfg.hmacSecretKey.ifBlank { d.hmacSecretKey },
@@ -272,9 +282,23 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
      *  present keys overwrite, absent keys keep their current value. */
     @Synchronized
     fun importJson(text: String): Result<Unit> = runCatching {
-        val incoming = json.decodeFromString<SecretsConfig>(text)
-        // Merge: only overwrite fields that are non-blank in the incoming doc.
+        val document = json.parseToJsonElement(text).jsonObject
+        val incoming = json.decodeFromJsonElement<SecretsConfig>(document)
         val cur = _config.value
+        // Imports are partial. Never combine a different owner's credentials with this
+        // account's garage or send restored session tokens to a different region.
+        fun conflicts(existing: String, value: String) =
+            existing.isNotBlank() && value.isNotBlank() && existing != value
+        require(!conflicts(cur.email.trim().lowercase(), incoming.email.trim().lowercase()) &&
+            !conflicts(cur.userId, incoming.userId) && !conflicts(cur.accountUuid, incoming.accountUuid)) {
+            "This file belongs to another account. Sign out before importing it."
+        }
+        val restoresSession = incoming.accessToken.isNotBlank() || incoming.azureToken.isNotBlank() ||
+            incoming.xchangerToken.isNotBlank() || incoming.xchangerClientId.isNotBlank()
+        require(!restoresSession || "regionCode" !in document ||
+            incoming.regionCode.equals(cur.regionCode, ignoreCase = true)) {
+            "Select the matching region before importing this session."
+        }
         val merged = cur.copy(
             hmacAccessKey = incoming.hmacAccessKey.ifBlank { cur.hmacAccessKey },
             hmacSecretKey = incoming.hmacSecretKey.ifBlank { cur.hmacSecretKey },
@@ -290,6 +314,9 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
             password = incoming.password.ifBlank { cur.password },
             vin = incoming.vin.ifBlank { cur.vin },
             accessToken = incoming.accessToken.ifBlank { cur.accessToken },
+            azureToken = incoming.azureToken.ifBlank { cur.azureToken },
+            xchangerToken = incoming.xchangerToken.ifBlank { cur.xchangerToken },
+            xchangerClientId = incoming.xchangerClientId.ifBlank { cur.xchangerClientId },
             // NOTE: region/host fields are intentionally NOT merged here. Their defaults are
             // non-blank (EU), so an absent key in a plain zeekr_secrets.json would deserialize to
             // the EU default and silently clobber the user's selected region. Region is changed only

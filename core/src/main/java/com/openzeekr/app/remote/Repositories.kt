@@ -839,7 +839,8 @@ class InboxRepository(private val store: ConfigStore, private val client: ApiCli
                 if (categories.isEmpty()) return@guarded InboxPage(Inbox.parseHome(home), null)
                 InboxCursor(1, categories)
             }
-            readInboxPage(first, 30) { category ->
+            val failed = mutableSetOf<String>()
+            val page = readInboxPage(first, 30) { category ->
                 try {
                     val response = client.api.inbox(INBOX, pageNumber = first.page, pageSize = 30, customTypeId = category, vin = "").checked()
                     Inbox.parse(response.data)
@@ -848,9 +849,11 @@ class InboxRepository(private val store: ConfigStore, private val client: ApiCli
                 } catch (failure: Exception) {
                     // The screen retries the whole page. Background alerts from other categories can still arrive.
                     if (!polling) throw failure
+                    failed += category
                     emptyList()
                 }
             }
+            if (failed.isEmpty()) page else page.copy(feeds = page.feeds - failed)
         }
     }
 

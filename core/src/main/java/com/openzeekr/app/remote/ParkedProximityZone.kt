@@ -3,6 +3,8 @@ package com.openzeekr.app.remote
 import com.openzeekr.app.config.GeoZone
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -133,19 +135,32 @@ internal class EncounterParkingRead(
     private val now: () -> Long = { android.os.SystemClock.elapsedRealtime() },
     private val timeoutMs: Long = 3_000L,
 ) {
-    private var owner: String? = null
-    private var startedAt = 0L
+    class Read(val target: ParkingTarget, val startedAt: Long, var departure: Boolean) {
+        // A late transport response must also be ignored after switching away and back.
+        suspend fun accepts(selected: ParkingTarget?) = currentCoroutineContext().isActive && selected == target
+    }
+    private var current: Read? = null
     private var pending: Job? = null
 
-    fun start(key: String, read: suspend () -> Unit): Job {
+    fun start(target: ParkingTarget, verifyDeparture: Boolean = false, read: suspend (Read) -> Unit): Job {
         val at = now()
-        if (key == owner && at - startedAt < 90_000L) pending?.let { return it }
-        pending?.cancel()
-        owner = key
-        startedAt = at
+        val previous = current
+        val job = pending
+        if (previous?.target == target && job != null) {
+            // A departure needs evidence newer than a completed encounter read. If one is
+            // still running, preserve the departure check when that shared response arrives.
+            if (job.isActive) {
+                if (verifyDeparture) previous.departure = true
+                return job
+            }
+            if (!verifyDeparture && at - previous.startedAt < 90_000L) return job
+        }
+        job?.cancel()
+        val check = Read(target, at, verifyDeparture)
+        current = check
         return scope.launch {
             // A blocking transport may take time to cancel. End the approach wait at its deadline.
-            val request = scope.launch { read() }
+            val request = scope.launch { read(check) }
             try {
                 withTimeoutOrNull(timeoutMs) { request.join() }
             } finally {

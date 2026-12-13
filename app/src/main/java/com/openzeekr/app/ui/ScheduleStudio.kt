@@ -90,6 +90,7 @@ internal class StudioScheduleActions(
     val onChargeEnabled: (Boolean) -> Unit,
     val onKeepCharging: (Boolean) -> Unit,
     val onSaveCharge: () -> Unit,
+    val onCancelCharge: () -> Unit,
     val onRetryCharge: () -> Unit,
     val onToggleDeparture: (BookingTravelSetting, Boolean) -> Unit,
     val onAddDeparture: () -> Unit,
@@ -160,6 +161,11 @@ internal fun StudioSchedule(
                         stringResource(chargingScheduleAction(s.chargeSaving, s.chargePending)),
                         Modifier.fillMaxWidth(), busy = s.chargeSaving, onClick = a.onSaveCharge,
                     )
+                    StudioButton(stringResource(R.string.sched_cancel), Modifier.fillMaxWidth(),
+                        StudioButtonStyle.Outline, enabled = !s.chargeSaving) {
+                        a.onCancelCharge()
+                        editingCharge = false
+                    }
                 } else {
                     StudioNavRow(
                         stringResource(R.string.design_edit_charge_schedule),
@@ -290,7 +296,7 @@ internal fun StudioDepartureSheet(
     cycle: Boolean, onCycle: (Boolean) -> Unit,
     /** Indexed by day - 1 (day 1 = Monday). */
     dayLabels: List<String>, days: List<Int>, onToggleDay: (Int) -> Unit,
-    comfortFields: @Composable () -> Unit,
+    comfortFields: @Composable () -> Unit, deleteButton: @Composable () -> Unit,
     canSave: Boolean, onSave: () -> Unit, onDismiss: () -> Unit,
 ) {
     StudioSheet(onDismiss, title) {
@@ -302,6 +308,7 @@ internal fun StudioDepartureSheet(
         comfortFields()
         StudioButton(saveLabel, Modifier.fillMaxWidth(), enabled = canSave, onClick = onSave)
         StudioButton(stringResource(R.string.sched_cancel), Modifier.fillMaxWidth(), StudioButtonStyle.Outline, onClick = onDismiss)
+        deleteButton()
     }
 }
 

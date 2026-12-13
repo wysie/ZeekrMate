@@ -145,7 +145,12 @@ internal fun StudioLocationPage(
             }
             (s.address ?: coords)?.let { label ->
                 val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-                androidx.compose.material3.TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(label)) }) {
+                val context = androidx.compose.ui.platform.LocalContext.current
+                androidx.compose.material3.TextButton(onClick = {
+                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(label))
+                    if (android.os.Build.VERSION.SDK_INT < 33)
+                        android.widget.Toast.makeText(context, R.string.location_copied, android.widget.Toast.LENGTH_SHORT).show()
+                }) {
                     Text(stringResource(R.string.location_copy_address))
                 }
             }

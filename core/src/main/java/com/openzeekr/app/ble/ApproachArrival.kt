@@ -16,6 +16,10 @@ internal class ApproachArrival {
     var waitingForDepartureVin: String? = null
         private set
     val waitingForDeparture get() = waitingForDepartureVin != null
+    // Connecting to the key while leaving an exclusion is not walking up to the car.
+    // This only suppresses an arrival. It cannot arm a lock or stand in for a BLE session.
+    private var ridingVin: String? = null
+    private var reconnectUntil: Long? = null
     private var confirmingReturn = false
     private var acted = false
     private var retryUntil = 0L
@@ -27,7 +31,28 @@ internal class ApproachArrival {
         lastLockAt = 0L
     }
 
+    fun onTripFromHome(vin: String, now: Long) {
+        if (unlockedVin != null || waitingForDeparture) return
+        ridingVin = vin
+        // Don't suppress a later approach if this phone never connects during the trip.
+        reconnectUntil = now + FIRST_TRIP_LINK_MS
+        cancelRetry()
+        clearRange()
+    }
+
+    fun onAuthenticatedDrop(vin: String, now: Long, lossDelay: Long) {
+        if (ridingVin == vin) reconnectUntil = now + lossDelay
+    }
+
+    fun onAuthenticatedLink(vin: String, now: Long) {
+        val trip = ridingVin ?: return
+        if (vin != trip || reconnectUntil?.let { now >= it } == true) onDeparture()
+        reconnectUntil = null
+    }
+
     fun onDeparture() {
+        ridingVin = null
+        reconnectUntil = null
         unlockedVin = null
         waitingForDepartureVin = null
         acted = false
@@ -70,7 +95,7 @@ internal class ApproachArrival {
      * rearming approach still requires a sustained departure. A cooldown gates actions while
      * allowing the phone to collect fresh readings. */
     fun observeRange(now: Long, near: Boolean, far: Boolean, probeOnWeakSignal: Boolean = false,
-                     actionCoolingDown: Boolean = false): Boolean {
+                     actionCoolingDown: Boolean = false, walkAwayEnabled: Boolean = true): Boolean {
         // The first weak raw sample can precede the filtered crossing by a whole quiet read.
         // It can speed up observation, but only consecutive confirmed far samples count below.
         if (near) {
@@ -80,11 +105,11 @@ internal class ApproachArrival {
             if (start == null || now - start >= PROBE_WINDOW_MS + QUIET_READ_MS) departureProbeAt = now
         }
         val departed = departureSignal.sample(now, far)
-        val walkedAway = connectedWalkAway.sample(now, unlockedByApproach && far)
+        val walkedAway = connectedWalkAway.sample(now, walkAwayEnabled && unlockedByApproach && far)
         if (near) lastDistantAt = null
         if (far && departureSignal.heldFor(now) >= RETURN_DWELL_MS) lastDistantAt = now
         if (actionCoolingDown) return false
-        if (departed && waitingForDeparture) onDeparture()
+        if (departed && (waitingForDeparture || ridingVin != null)) onDeparture()
         return walkedAway || departed
     }
 
@@ -101,7 +126,7 @@ internal class ApproachArrival {
             cancelRetry()
         }
         if (!near) returnSignal.reset()
-        if (waitingForDeparture || !eligible || acted) {
+        if (waitingForDeparture || ridingVin != null || !eligible || acted) {
             cancelRetry()
             return false
         }
@@ -119,6 +144,7 @@ internal class ApproachArrival {
     }
 
     private companion object {
+        const val FIRST_TRIP_LINK_MS = 90_000L
         const val QUIET_READ_MS = 3_000L
         const val PROBE_READ_MS = 500L
         const val PROBE_WINDOW_MS = 7_000L

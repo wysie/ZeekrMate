@@ -5,6 +5,12 @@ import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class HttpLogScrubTest {
+    @Test fun escapedQuotesCannotExposeTheRestOfASecret() {
+        assertEquals("""{"password":"***","next":1}""",
+            HttpLog.scrub("""{"password":"with\"quote\\tail","next":1}"""))
+        assertFalse(HttpLog.scrub("""{"password":"with\"quote\\tail\""").contains("tail"))
+    }
+
     private val jwt = "eyJhbGciOiJSUzI1NiJ9." + "A".repeat(800) + ".sig"
 
     @Test

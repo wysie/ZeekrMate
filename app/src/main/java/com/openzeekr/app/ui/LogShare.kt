@@ -24,6 +24,9 @@ suspend fun shareEncryptedLog(ctx: Context): String {
             val blob = LogCrypto.encryptToBase64(diagnosticLog(ctx))
                 ?: return@withContext null
             val dir = File(ctx.cacheDir, "exports").apply { mkdirs() }
+            val cutoff = System.currentTimeMillis() - java.util.concurrent.TimeUnit.DAYS.toMillis(1)
+            dir.listFiles()?.filter { it.isFile && it.name.startsWith("zeekrmate-log-") &&
+                it.extension == "txt" && it.lastModified() in 1L until cutoff }?.forEach { it.delete() }
             val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
             val file = File.createTempFile("zeekrmate-log-$stamp-", ".txt", dir).apply { writeText(blob) }
             val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)

@@ -237,6 +237,7 @@ fun SettingsScreen(
             passwordPublicKey = cfg.passwordPublicKey, prodSecret = cfg.prodSecret,
             vinKey = cfg.vinKey, vinIv = cfg.vinIv, xchangerSignSecret = cfg.xchangerSignSecret,
             overseasAccessKey = cfg.overseasAccessKey, overseasSecretKey = cfg.overseasSecretKey,
+            inboxAuthSecret = cfg.inboxAuthSecret,
             vin = cfg.vin,
         ) }
             .onSuccess { cfg = store.current(); deps.onEndpointChanged(); say(SettingsStatusArea.Secrets, ctx.getString(R.string.settings_saved)) }
@@ -708,6 +709,7 @@ private fun SecretsSection(cfg: SecretsConfig, set: ((SecretsConfig) -> SecretsC
         SettingsField(stringResource(R.string.settings_secret_vin_iv), cfg.vinIv, secret = true, supportingText = if (vinIvBad) err16 else stringResource(R.string.settings_vin_iv_hint), isError = vinIvBad) { v -> set { it.copy(vinIv = v) } },
         SettingsField(stringResource(R.string.settings_secret_xchanger_sign_secret), cfg.xchangerSignSecret, secret = true) { v -> set { it.copy(xchangerSignSecret = v) } },
         SettingsField(stringResource(R.string.settings_secret_overseas_access_key), cfg.overseasAccessKey, secret = true, supportingText = overseasErr, isError = overseasErr != null) { v -> set { it.copy(overseasAccessKey = v) } },
+        SettingsField(stringResource(R.string.settings_secret_inbox), cfg.inboxAuthSecret, secret = true) { v -> set { it.copy(inboxAuthSecret = v) } },
         SettingsField(stringResource(R.string.settings_secret_overseas_secret_key), cfg.overseasSecretKey, secret = true, supportingText = overseasErr, isError = overseasErr != null) { v -> set { it.copy(overseasSecretKey = v) } },
         SettingsField(stringResource(R.string.settings_secret_vin), cfg.vin, supportingText = if (cfg.vin.isBlank()) requiredHint else null) { v -> set { it.copy(vin = v) } },
     )

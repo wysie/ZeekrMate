@@ -279,10 +279,7 @@ internal fun AppRoot(
         return
     }
 
-    var selectedTab by remember { mutableStateOf(Tab.SETTINGS) }
-    LaunchedEffect(loggedIn) {
-        selectedTab = if (loggedIn) Tab.VEHICLE else Tab.SETTINGS
-    }
+    var selectedTab by rememberSaveable(loggedIn) { mutableStateOf(if (loggedIn) Tab.VEHICLE else Tab.SETTINGS) }
     // The cloud only allows the owner to check or start vehicle updates.
     val canOpenVehicleUpdates = loggedIn && cfg.isOwner
     LaunchedEffect(widgetSheet, activeSelection) {
@@ -361,12 +358,13 @@ internal fun AppRoot(
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                        modifier = if (showVehicleMenu) Modifier.clickable { showCarMenu = true } else Modifier,
+                                        modifier = if (showVehicleMenu) Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                            .clickable(role = androidx.compose.ui.semantics.Role.Button) { showCarMenu = true } else Modifier,
                                     ) {
                                         Text(carName, fontWeight = FontWeight.Bold, fontSize = if (studio) 25.sp else 18.sp, fontFamily = Brand.display,
                                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                                             modifier = if (studio) Modifier.weight(1f, fill = false) else Modifier)
-                                        if (showVehicleMenu) Icon(Icons.Filled.ArrowDropDown, stringResource(R.string.nav_switch_car_cd),
+                                        if (showVehicleMenu) Icon(Icons.Filled.ArrowDropDown, stringResource(if (multiCar) R.string.nav_switch_car_cd else R.string.vehicle_menu_label),
                                             tint = if (studio) Brand.text else Brand.accent, modifier = Modifier.size(22.dp))
                                     }
                                     DropdownMenu(expanded = showCarMenu, onDismissRequest = { showCarMenu = false }) {
