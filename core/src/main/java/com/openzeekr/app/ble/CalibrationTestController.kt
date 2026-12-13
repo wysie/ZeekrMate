@@ -34,6 +34,7 @@ class CalibrationTestController(
     data class State(
         val phase: Phase = Phase.IDLE,
         val busy: Boolean = false,
+        val changingPassiveSetting: Boolean = false,
         val message: String = "",
         /** True once a 200-byte table has been captured + persisted (replay is then possible). */
         val hasTable: Boolean = false,
@@ -254,9 +255,10 @@ class CalibrationTestController(
     suspend fun sendPassiveSetting(target: PassiveKeyTarget, setting: PassiveSetting, enabled: Boolean): Boolean {
         if (ble.passiveKeyTarget(store.current()) != target || !operation.tryLock()) return false
         val previous = _state.value
-        setState { it.copy(busy = true) }
+        setState { it.copy(busy = true, changingPassiveSetting = true) }
         return try {
-            if (!ensureSession() || ble.passiveKeyTarget(store.current()) != target) false
+            // Never queue a preference change to run after a later reconnect.
+            if (ble.state.value != DkBleManager.State.SESSION_READY || ble.passiveKeyTarget(store.current()) != target) false
             else catchingFailure {
                 realSession()?.sendCustomCommand(target, setting, enabled) == true
             }.getOrDefault(false)

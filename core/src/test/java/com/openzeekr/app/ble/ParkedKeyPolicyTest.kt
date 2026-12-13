@@ -6,6 +6,48 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ParkedKeyPolicyTest {
+    @Test fun manualStopsPositioningAndCarRespectsHomeWhileAllowingManualActions() {
+        var automatic = false
+        var home = false
+        val policy = ParkedKeyPolicy().also { it.automatic = { automatic }; it.inZone = { home } }
+        assertFalse(policy.allowBeacon)
+        assertFalse(policy.allowLink)
+        policy.useManualKey {}.use {
+            assertTrue(policy.allowLink)
+            assertFalse(policy.allowBeacon)
+        }
+        assertFalse(policy.allowLink)
+        automatic = true
+        assertTrue(policy.allowBeacon)
+        home = true
+        assertFalse(policy.allowBeacon)
+        assertFalse(policy.allowLink)
+        policy.useManualKey {}.use {
+            assertTrue(policy.allowLink)
+            assertFalse(policy.allowBeacon)
+        }
+        home = false
+        assertTrue(policy.allowBeacon)
+        automatic = false
+        assertFalse(policy.allowBeacon)
+        assertFalse(policy.allowLink)
+    }
+
+    @Test fun latePresenceCannotReopenTheLinkAfterSwitchingToManual() {
+        val radio = DkBleManager(android.content.ContextWrapper(null))
+        radio.parkedKey.automatic = { false }
+        radio.connect(null)
+        assertFalse(radio.reconnectLast())
+        assertEquals(DkBleManager.State.IDLE, radio.state.value)
+        radio.useManualKey().use {
+            radio.engageFromPresence(null)
+            assertEquals(DkBleManager.State.IDLE, radio.state.value)
+            radio.connect(null)
+            assertEquals(DkBleManager.State.ERROR, radio.state.value)
+        }
+        assertEquals(DkBleManager.State.IDLE, radio.state.value)
+    }
+
     @Test
     fun homeBlocksTheBackgroundLinkAndBeaconAcrossReconnects() {
         var parked: Boolean? = false

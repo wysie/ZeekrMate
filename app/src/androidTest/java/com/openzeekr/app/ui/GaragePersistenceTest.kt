@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.test.platform.app.InstrumentationRegistry
 import com.openzeekr.app.config.ConfigStore
+import com.openzeekr.app.config.PassiveEntryMode
 import com.openzeekr.app.config.VehicleRef
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -25,6 +26,30 @@ class GaragePersistenceTest {
         .apply { isAccessible = true }.newInstance(prefs)
 
     @After fun cleanUp() { context.deleteSharedPreferences(name) }
+
+    @Test fun carControlIsLocalAndDoesNotReturnAfterSwitchingAwayAndBack() {
+        val initial = reopen()
+        initial.update { it.copy(vin = "first", vehicles = listOf(VehicleRef("first"), VehicleRef("second")),
+            userId = "sample", accountUuid = "sample-id", accessToken = "test", proximityEnabled = false) }
+        // Seed a previously confirmed binding without a Bluetooth device.
+        val config = org.json.JSONObject(prefs.getString("config_json", null)!!)
+        config.put("carPassiveKey", org.json.JSONObject().apply {
+            put("userId", "sample")
+            put("accountUuid", "sample-id")
+            put("baseUrl", initial.current().baseUrl)
+            put("vin", "first")
+            put("deviceId", "test-phone")
+            put("cloudKeyId", "test-key-identity")
+        })
+        prefs.edit().putString("config_json", config.toString()).apply()
+        val store = reopen()
+        assertEquals(PassiveEntryMode.CAR, store.current().passiveEntryMode)
+        assertTrue(!store.exportJson(includeAccountCredentials = true).contains("test-key-identity"))
+        store.setActiveVehicle("second")
+        assertEquals(PassiveEntryMode.MANUAL, reopen().current().passiveEntryMode)
+        store.setActiveVehicle("first")
+        assertEquals(PassiveEntryMode.MANUAL, reopen().current().passiveEntryMode)
+    }
 
     @Test fun overseasConfigurationSurvivesReopeningAndFillsOnlyMissingDefaults() {
         val store = reopen()

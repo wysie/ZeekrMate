@@ -129,7 +129,6 @@ class ProximityService : Service() {
         if (loops?.isActive != true) {
             // The manager may have been created before the user granted Bluetooth permission.
             deps.ble.refreshAdapterState()
-            deps.ble.passiveListening = true   // gates the demand-scan handoff (see DkBleManager)
             loops = scope.launch {
                 launch {
                     // Also covers the foreground scan and known-device reconnection paths.
@@ -210,6 +209,7 @@ class ProximityService : Service() {
         (application as? DepsHolder)?.deps?.let {
             it.ble.passiveListening = false
             it.proximity.stop()
+            it.motion.stop()
             runCatching { it.ble.disarmPresenceScan() }
         }
         sigActiveJob?.cancel(); sigActiveJob = null; sigMotionActive.value = false
@@ -274,9 +274,8 @@ class ProximityService : Service() {
                 WearLinkArbiter.linkSuspended.awaitWatchReturn(deps.ble.state, WearLinkArbiter.remainingMs())
                 continue
             }
-            // No auto-proximity option enabled -> nothing consumes the scan, so stop it entirely (0 battery)
-            // and don't keep-connect; manual control connects on demand. A live GATT (if any) is cheap and
-            // left to drop on its own.
+            // Manual controls borrow the link on demand. The key policy releases background
+            // connections as soon as automatic mode is disabled.
             if (!autoProximityWanted(deps)) {
                 probedVin = null
                 if (deps.ble.presenceArmed) runCatching { deps.ble.disarmPresenceScan() }
@@ -336,11 +335,13 @@ class ProximityService : Service() {
         }
     }
 
-    /** Start or stop the RSSI controller as the proximity settings change. */
+    /** Movement wakes Bluetooth discovery for either automatic mode. Only Phone issues commands. */
     private suspend fun runApproach(deps: Deps) {
         deps.config.config.collect { cfg ->
             val running = deps.proximity.state.value.running
-            val wanted = cfg.isAutoProximityEnabled
+            val wanted = cfg.phoneProximityEnabled
+            deps.ble.passiveListening = cfg.isAutoProximityEnabled
+            if (cfg.isAutoProximityEnabled) deps.motion.start() else deps.motion.stop()
             if (wanted && !running) runCatching { deps.proximity.start() }
             else if (!wanted && running) runCatching { deps.proximity.stop() }
         }

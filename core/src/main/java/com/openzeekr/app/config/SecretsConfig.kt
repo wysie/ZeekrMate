@@ -1,11 +1,14 @@
 package com.openzeekr.app.config
 
 import android.annotation.SuppressLint
+import com.openzeekr.app.ble.PassiveKeyTarget
 import com.openzeekr.app.net.model.GrilleFinish
 import com.openzeekr.app.util.NativeSecrets
 import com.openzeekr.core.BuildConfig
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+
+enum class PassiveEntryMode { PHONE, CAR, MANUAL }
 
 /**
  * All runtime configuration for the app.
@@ -145,11 +148,10 @@ data class SecretsConfig(
     val sigVersion: String = "1.0",
 
     // ---- proximity (RSSI-based approach-unlock / walk-away-lock) ----
-    /** MASTER gate for the whole proximity feature: when on, the
-     *  foreground key service starts the [com.openzeekr.app.ble.ProximityController]. The two
-     *  sub-flags below then decide, INSIDE the controller, which half actually actuates - so the
-     *  user can run approach-unlock and walk-away-lock independently. */
+    /** Keep the old switch for upgrades. It only authorises phone-issued commands. */
     val proximityEnabled: Boolean = false,
+    /** Local confirmation for this specific digital key. Neither phone direction is changed. */
+    internal val carPassiveKey: PassiveKeyTarget? = null,
     /** Auto-unlock as you walk UP to the car (approach). Gated by [proximityEnabled].
      *  Defaults TRUE so an upgrade from a config that only had [proximityEnabled] keeps the old
      *  "both halves on" behaviour (the key is absent in old persisted JSON -> this default applies). */
@@ -290,7 +292,7 @@ data class SecretsConfig(
         // location + car BLE identity
         sentryExclusionZones = emptyList(), proximityExclusionZones = emptyList(),
         proximityDeviceMac = "",
-        autoSentryOnLock = false, proximityEnabled = false,
+        autoSentryOnLock = false, proximityEnabled = false, carPassiveKey = null,
     )
 
     /** True when the mandatory app-global secrets (non-account) are present and valid. */
@@ -311,6 +313,7 @@ data class SecretsConfig(
      * working login. [ConfigStore.importJson] only merges non-blank fields, so this still imports.
      */
     fun withoutAccountCredentials(): SecretsConfig = copy(
+        carPassiveKey = null,
         password = "", accessToken = "", azureToken = "", xchangerToken = "", xchangerClientId = "",
     )
 
@@ -413,9 +416,22 @@ data class SecretsConfig(
      */
     val effectiveLockRssi: Int get() = effectiveUnlockRssi - LOCK_RSSI_GAP_DB
 
-    /** True when the master switch and at least one automatic proximity action are enabled. */
-    internal val isAutoProximityEnabled: Boolean
-        get() = proximityEnabled && (autoUnlockOnApproach || autoLockOnWalkAway)
+    val passiveEntryMode: PassiveEntryMode
+        get() = when {
+            carPassiveKey != null -> if (carPassiveKey.matches(this)) PassiveEntryMode.CAR else PassiveEntryMode.MANUAL
+            proximityEnabled -> PassiveEntryMode.PHONE
+            else -> PassiveEntryMode.MANUAL
+        }
+
+    fun withPhoneControl(enabled: Boolean) = copy(proximityEnabled = enabled, carPassiveKey = null)
+
+    internal val phoneUnlockEnabled get() = passiveEntryMode == PassiveEntryMode.PHONE && autoUnlockOnApproach
+    internal val phoneLockEnabled get() = passiveEntryMode == PassiveEntryMode.PHONE && autoLockOnWalkAway
+    internal val phoneProximityEnabled get() = phoneUnlockEnabled || phoneLockEnabled
+
+    /** Both automatic modes need key discovery. Only Phone runs the distance controller. */
+    val isAutoProximityEnabled: Boolean
+        get() = passiveEntryMode == PassiveEntryMode.CAR || phoneProximityEnabled
 
     internal fun canConnectFromPresence(watchHasLink: Boolean): Boolean =
         isAutoProximityEnabled && presenceOffloadEnabled && !watchHasLink

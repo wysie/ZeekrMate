@@ -685,7 +685,32 @@
     <string name="setup_calib_again">Calibrate again</string>
     <string name="setup_calib_start">Start calibration</string>
     <string name="setup_calib_walk_footnote">Stay near the car for the whole walk and keep the area clear of other people.</string>
+    <string name="setup_mode_phone" tools:ignore="MissingTranslation">Phone</string>
+    <string name="setup_mode_car" tools:ignore="MissingTranslation">Car</string>
+    <string name="setup_mode_manual" tools:ignore="MissingTranslation">Manual</string>
+    <string name="setup_mode_phone_hint" tools:ignore="MissingTranslation">Your phone uses Bluetooth distance to lock and unlock. Keep the car’s own switches off to avoid duplicate actions.</string>
+    <string name="setup_mode_car_hint" tools:ignore="MissingTranslation">Experimental · Your phone keeps the key connected. The car decides when to lock and unlock. Exclusion zones only pause this phone’s background key.</string>
+    <string name="setup_mode_manual_hint" tools:ignore="MissingTranslation">Use the lock and unlock buttons. ZeekrMate won’t reconnect in the background. The car’s own settings stay unchanged.</string>
+    <string name="setup_mode_experiment" tools:ignore="MissingTranslation">Car control · Experimental</string>
+    <string name="setup_mode_edit_warning" tools:ignore="MissingTranslation">Changing either switch puts ZeekrMate in Manual. To use car control, connect your key and confirm both switches are on.</string>
+    <string name="setup_mode_manual_setup" tools:ignore="MissingTranslation">Manual is active. Connect your key and turn on both switches to use car control.</string>
+    <string name="setup_mode_activate" tools:ignore="MissingTranslation">Use car control</string>
+    <string name="setup_mode_review" tools:ignore="MissingTranslation">Check car settings</string>
+    <string name="setup_mode_close" tools:ignore="MissingTranslation">Close</string>
+    <string name="setup_mode_not_ready" tools:ignore="MissingTranslation">Zeekr hasn’t confirmed both settings are on. Check the switches and refresh.</string>
+    <string name="setup_mode_key_changed" tools:ignore="MissingTranslation">Couldn’t confirm the connected key. Reconnect to the selected car and try again.</string>
+    <string name="setup_mode_return_hint" tools:ignore="MissingTranslation">Phone control won’t turn off the car’s settings. Turn off both car switches first to avoid duplicate actions.</string>
+    <string name="setup_mode_use_phone" tools:ignore="MissingTranslation">Use phone control</string>
+    <string name="setup_mode_return" tools:ignore="MissingTranslation">Switch to phone control?</string>
     <string name="setup_carside_checking" tools:ignore="MissingTranslation">Checking…</string>
+    <string name="setup_carside_connect" tools:ignore="MissingTranslation">To change these settings, stand near the car and connect your digital key. Refresh only checks the current settings.</string>
+    <string name="setup_carside_timeout" tools:ignore="MissingTranslation">Zeekr took too long to respond. Check your internet connection and tap Refresh.</string>
+    <string name="setup_carside_choose" tools:ignore="MissingTranslation">Set…</string>
+    <string name="setup_carside_unknown_hint" tools:ignore="MissingTranslation">Zeekr hasn’t reported the current setting. Choose what you want the car to do for this key.</string>
+    <string name="setup_carside_turn_on" tools:ignore="MissingTranslation">Turn on</string>
+    <string name="setup_carside_turn_off" tools:ignore="MissingTranslation">Turn off</string>
+    <string name="setup_carside_turning_on" tools:ignore="MissingTranslation">Turning on…</string>
+    <string name="setup_carside_turning_off" tools:ignore="MissingTranslation">Turning off…</string>
     <string name="setup_carside_unconfirmed" tools:ignore="MissingTranslation">Unconfirmed</string>
     <string name="setup_carside_no_confirmation" tools:ignore="MissingTranslation">The car hasn’t confirmed this change. Tap Refresh to check again.</string>
     <string name="setup_carside_send_failed" tools:ignore="MissingTranslation">Couldn’t send the change. Check the digital key’s Bluetooth connection and try again.</string>

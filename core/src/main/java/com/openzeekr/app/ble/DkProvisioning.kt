@@ -50,6 +50,16 @@ class DkProvisioning(
     val state: StateFlow<State> = _state
     private val keyRemoval = Mutex()
 
+    init {
+        // Deps loads the saved Bluetooth credential before creating this object.
+        val saved = store.current().carPassiveKey
+        if (saved != null && saved != passiveKeyTarget()) clearCarControl()
+    }
+
+    private fun clearCarControl() {
+        if (store.current().carPassiveKey != null) store.update { it.withPhoneControl(false) }
+    }
+
     private companion object {
         // Gateway 429 backoff for create-owner-blu-key (mirrors the stock app's ~5s wait+retry).
         const val OWNER_CREATE_ATTEMPTS = 4
@@ -276,6 +286,7 @@ class DkProvisioning(
             )
             // Fresh key for this car: drop its old vehicle-cert pin so a re-issued cert / ECU swap
             // re-pins on the next (possession-verified) handshake instead of being locked out.
+            clearCarControl()
             ble.forgetCertPin(vin)
             identity.credential()?.let { ble.setCredential(it) }
 
@@ -367,6 +378,7 @@ class DkProvisioning(
                     Logx.d("provision", "remove-one-key -> ${response.code}")
                     check(response.success != false && ok(response.code)) { "Cloud revocation failed (code=${response.code}); the digital key is still active" }
                 }
+                clearCarControl()
                 ble.clearCredential()
                 identity.wipeAll()
                 ble.clearCertPins()
@@ -398,6 +410,19 @@ class DkProvisioning(
     }
 
     fun passiveKeyTarget() = ble.passiveKeyTarget(store.current())
+
+    /** Called only from the explicit handoff after a fresh read of both vehicle flags. */
+    fun activateCarControl(target: PassiveKeyTarget, report: PassiveSettings): Boolean {
+        var activated = false
+        store.update { cfg ->
+            val authenticated = ble.passiveKeyTarget(cfg)?.takeIf {
+                ble.state.value == DkBleManager.State.SESSION_READY &&
+                    (ble.session as? RealDkSession)?.authenticatedFor(it) == true
+            }
+            cfg.confirmCarControl(target, authenticated, report).also { activated = it !== cfg }
+        }
+        return activated
+    }
 
     suspend fun passiveState(target: PassiveKeyTarget): PassiveSettings = withContext(Dispatchers.IO) {
         catchingFailure {

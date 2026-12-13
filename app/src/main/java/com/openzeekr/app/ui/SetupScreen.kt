@@ -30,7 +30,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -72,8 +71,10 @@ import com.openzeekr.app.ble.PassiveSettings
 import com.openzeekr.app.ble.changePassiveSetting
 import com.openzeekr.app.ble.DkProvisioning
 import com.openzeekr.app.config.ConfigStore
+import com.openzeekr.app.config.PassiveEntryMode
 import com.openzeekr.app.ui.theme.Brand
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Digital-key screen ("Key" tab), cockpit-styled. When provisioned it shows a compact
@@ -156,8 +157,10 @@ fun SetupScreen(
     val keyLine = dkId?.takeIf { it.isNotBlank() }
         ?.let { context.getString(R.string.setup_key_offline_dkid, it.takeLast(4).uppercase()) }
         ?: context.getString(R.string.setup_key_offline)
-    val connected = sessionReady || bleState == DkBleManager.State.CONNECTED
-    val connecting = bleState == DkBleManager.State.CONNECTING || bleState == DkBleManager.State.SCANNING
+    // A Bluetooth link still has to authenticate the key before it can change settings.
+    val connected = sessionReady
+    val connecting = bleState == DkBleManager.State.CONNECTING || bleState == DkBleManager.State.SCANNING ||
+        bleState == DkBleManager.State.CONNECTED
     val (statusText, statusColor) = when {
         connected -> context.getString(R.string.setup_status_connected) to Brand.good
         connecting -> context.getString(R.string.setup_status_connecting) to Brand.accent
@@ -170,8 +173,7 @@ fun SetupScreen(
             ble.disconnect()
         } else connect()
     }
-    val passiveOn = cfg.proximityEnabled
-    fun setPassive(on: Boolean) { config.update { it.copy(proximityEnabled = on) } }
+    val mode = cfg.passiveEntryMode
     fun openCalibration() {
         if (sessionReady) showCalib = true
         else { connect(); snackbar(context.getString(R.string.setup_connecting_try_again)) }
@@ -193,7 +195,26 @@ fun SetupScreen(
         else config.update { it.copy(forceUnlockKeyCombo = false) }
     }
 
-    val passiveKey = if (cfg.devMode) provisioning.passiveKeyTarget() else null
+    val modeSelector: @Composable () -> Unit = {
+        PassiveEntryControls(
+            mode = mode, target = provisioning.passiveKeyTarget(), enabled = !calibState.busy && !busy,
+            connected = sessionReady, connecting = connecting, onConnect = ::connect,
+            currentTarget = provisioning::passiveKeyTarget,
+            read = provisioning::passiveState, send = calib::sendPassiveSetting,
+            onPhoneControl = { on ->
+                config.update { it.withPhoneControl(on) }
+                releaseManualKey()
+            },
+            onStartEdit = {
+                // Keep an existing automatic connection available only for the foreground setup.
+                if (manualKey == null) manualKey = ble.useManualKey()
+                config.update { it.withPhoneControl(false) }
+            },
+            onActivate = { key, report ->
+                provisioning.activateCarControl(key, report).also { if (it) releaseManualKey() }
+            },
+        )
+    }
     if (Brand.isStudio) {
         StudioKeyPage(
             StudioKeyState(
@@ -206,15 +227,14 @@ fun SetupScreen(
                 },
                 linkText = statusText,
                 calibrated = cfg.isProximityCalibrated, calibNear = cfg.calibNearRssi, calibFar = cfg.calibFarRssi,
-                passiveOn = passiveOn, autoUnlock = cfg.autoUnlockOnApproach, autoLock = cfg.autoLockOnWalkAway,
+                mode = mode, autoUnlock = cfg.autoUnlockOnApproach, autoLock = cfg.autoLockOnWalkAway,
                 unlockDistance = cfg.proximitySensitivity, unlockDistanceHint = unlockDistanceHint, lockDistance = cfg.lockSensitivity,
-                devMode = cfg.devMode, deviceSecure = deviceSecure, shortcutOn = shortcutOn,
+                deviceSecure = deviceSecure, shortcutOn = shortcutOn,
             ),
             StudioKeyActions(
                 onProvision = { provision() },
                 onRemove = { confirmRemove = true },
                 onToggleLink = { toggleLink() },
-                onPassive = { setPassive(it) },
                 onCalibrate = { openCalibration() },
                 onResetCalibration = { resetCalibration() },
                 onAutoUnlock = { setAutoUnlock(it) },
@@ -225,7 +245,7 @@ fun SetupScreen(
             ),
             // #42: zones (e.g. Home) where approach-unlock / walk-away-lock are suppressed.
             zones = { ProximityExclusionSection(config, sentryAutoArm) },
-            carSide = { CarSidePassiveEntry(passiveKey, provisioning, calib, enabled = !calibState.busy && !busy) },
+            modeSelector = modeSelector,
         )
     } else Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -295,22 +315,8 @@ fun SetupScreen(
         }
 
         SectionHeader(stringResource(R.string.setup_passive_entry))
-        CockpitCard {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(Brand.surface2), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.Sensors, null, tint = Brand.accent, modifier = Modifier.size(20.dp))
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.setup_passive_title), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    Text(stringResource(R.string.setup_passive_subtitle), color = Brand.muted, fontSize = 12.sp)
-                }
-                Switch(
-                    checked = passiveOn,
-                    onCheckedChange = { on -> setPassive(on) },
-                    colors = brandSwitchColors(Brand.good),
-                )
-            }
-
+        CockpitCard { modeSelector() }
+        if (mode == PassiveEntryMode.PHONE) CockpitCard {
             if (cfg.isProximityCalibrated) {
                 Text(stringResource(R.string.setup_calibrated, cfg.calibNearRssi, cfg.calibFarRssi),
                     color = Brand.good, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
@@ -323,49 +329,38 @@ fun SetupScreen(
                 PrimaryButton(stringResource(R.string.setup_calibrate_btn), Modifier.fillMaxWidth()) { openCalibration() }
             }
 
-            if (passiveOn) {
-                PassiveToggle(
-                    stringResource(R.string.setup_toggle_approach_title), stringResource(R.string.setup_toggle_approach_sub),
-                    checked = cfg.autoUnlockOnApproach, enabled = true,
-                ) { on -> setAutoUnlock(on) }
-                PassiveToggle(
-                    stringResource(R.string.setup_toggle_walkaway_title), stringResource(R.string.setup_toggle_walkaway_sub),
-                    checked = cfg.autoLockOnWalkAway, enabled = true,
-                ) { on -> setAutoLock(on) }
-                // #42: zones (e.g. Home) where approach-unlock / walk-away-lock are suppressed.
-                ProximityExclusionSection(config, sentryAutoArm)
-            }
+            PassiveToggle(
+                stringResource(R.string.setup_toggle_approach_title), stringResource(R.string.setup_toggle_approach_sub),
+                checked = cfg.autoUnlockOnApproach, enabled = true,
+            ) { on -> setAutoUnlock(on) }
+            PassiveToggle(
+                stringResource(R.string.setup_toggle_walkaway_title), stringResource(R.string.setup_toggle_walkaway_sub),
+                checked = cfg.autoLockOnWalkAway, enabled = true,
+            ) { on -> setAutoLock(on) }
 
-            if (passiveOn) {
-                Text(stringResource(R.string.setup_sensitivity_label), color = Brand.muted, fontSize = 12.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PROXIMITY_DISTANCES.forEach { (key, label) ->
-                        SelectChip(stringResource(label), selected = cfg.proximitySensitivity == key) { setUnlockDistance(key) }
-                    }
+            Text(stringResource(R.string.setup_sensitivity_label), color = Brand.muted, fontSize = 12.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PROXIMITY_DISTANCES.forEach { (key, label) ->
+                    SelectChip(stringResource(label), selected = cfg.proximitySensitivity == key) { setUnlockDistance(key) }
                 }
-                Text(unlockDistanceHint, color = Brand.faint, fontSize = 11.5.sp)
-                // #44: walk-away LOCK distance, set independently of the approach-unlock distance above.
-                Text(stringResource(R.string.setup_lock_sensitivity_label), color = Brand.muted, fontSize = 12.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PROXIMITY_DISTANCES.forEach { (key, label) ->
-                        SelectChip(stringResource(label), selected = cfg.lockSensitivity == key) { setLockDistance(key) }
-                    }
+            }
+            Text(unlockDistanceHint, color = Brand.faint, fontSize = 11.5.sp)
+            // #44: walk-away LOCK distance, set independently of the approach-unlock distance above.
+            Text(stringResource(R.string.setup_lock_sensitivity_label), color = Brand.muted, fontSize = 12.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PROXIMITY_DISTANCES.forEach { (key, label) ->
+                    SelectChip(stringResource(label), selected = cfg.lockSensitivity == key) { setLockDistance(key) }
                 }
-                Text(stringResource(R.string.setup_lock_sensitivity_hint), color = Brand.faint, fontSize = 11.5.sp)
             }
-
-            // --- Car-side passive entry (0x0151), DEV-ONLY. Tells the CAR to run its own approach/walk
-            // behaviour for this key; moved here from the Location smart-calibration harness. Owner-gated
-            // car-side and not reliable under our clean-room key yet, so kept behind developer mode. ---
-            if (cfg.devMode) {
-                CarSidePassiveEntry(passiveKey, provisioning, calib, enabled = !calibState.busy && !busy)
-            }
+            Text(stringResource(R.string.setup_lock_sensitivity_hint), color = Brand.faint, fontSize = 11.5.sp)
 
             Text(
                 stringResource(R.string.setup_proximity_footnote),
                 color = Brand.faint, fontSize = 11.sp,
             )
         }
+
+        if (mode != PassiveEntryMode.MANUAL) CockpitCard { ProximityExclusionSection(config, sentryAutoArm) }
 
         // --- Force unlock: volume-button combo on the lock screen ---
         SectionHeader(stringResource(R.string.setup_force_unlock))
@@ -487,90 +482,235 @@ private fun ProximityCalibrationSheet(
     }
 }
 
+/** Opening setup only reads the key flags. The selected segment always means the active mode. */
 @Composable
-private fun CarSidePassiveEntry(
+internal fun PassiveEntryControls(
+    mode: PassiveEntryMode,
     target: PassiveKeyTarget?,
-    provisioning: DkProvisioning,
-    calib: CalibrationTestController,
     enabled: Boolean,
+    connected: Boolean,
+    connecting: Boolean,
+    onConnect: () -> Unit,
+    currentTarget: () -> PassiveKeyTarget?,
+    read: suspend (PassiveKeyTarget) -> PassiveSettings,
+    send: suspend (PassiveKeyTarget, PassiveSetting, Boolean) -> Boolean,
+    onPhoneControl: (Boolean) -> Unit,
+    onStartEdit: () -> Unit,
+    onActivate: (PassiveKeyTarget, PassiveSettings) -> Boolean,
+) {
+    var setup by remember(target) { mutableStateOf(false) }
+    var confirmPhone by remember(target) { mutableStateOf(false) }
+    val labels = listOf(R.string.setup_mode_phone, R.string.setup_mode_car, R.string.setup_mode_manual)
+    StudioSegmented(labels.map { stringResource(it) }, mode.ordinal, enabled = enabled) { index ->
+        when (PassiveEntryMode.entries[index]) {
+            PassiveEntryMode.PHONE -> when (mode) {
+                PassiveEntryMode.CAR -> confirmPhone = true
+                PassiveEntryMode.MANUAL -> onPhoneControl(true)
+                PassiveEntryMode.PHONE -> Unit
+            }
+            PassiveEntryMode.CAR -> setup = true
+            PassiveEntryMode.MANUAL -> if (mode != PassiveEntryMode.MANUAL) onPhoneControl(false)
+        }
+    }
+    val hint = when (mode) {
+        PassiveEntryMode.PHONE -> R.string.setup_mode_phone_hint
+        PassiveEntryMode.CAR -> R.string.setup_mode_car_hint
+        PassiveEntryMode.MANUAL -> R.string.setup_mode_manual_hint
+    }
+    Text(stringResource(hint), color = Brand.muted, fontSize = 13.sp)
+    if (mode == PassiveEntryMode.CAR) {
+        StudioButton(stringResource(R.string.setup_mode_review), Modifier.fillMaxWidth(), StudioButtonStyle.Outline,
+            enabled = enabled) { setup = true }
+    }
+    if (confirmPhone) {
+        StudioSheet({ confirmPhone = false }, stringResource(R.string.setup_mode_return),
+            stringResource(R.string.setup_mode_return_hint)) {
+            StudioButton(stringResource(R.string.setup_mode_review), Modifier.fillMaxWidth()) {
+                confirmPhone = false
+                setup = true
+            }
+            StudioButton(stringResource(R.string.setup_mode_use_phone), Modifier.fillMaxWidth(), StudioButtonStyle.Outline) {
+                confirmPhone = false
+                onPhoneControl(true)
+            }
+        }
+    }
+    if (setup) {
+        StudioSheet({ setup = false }, stringResource(R.string.setup_mode_experiment),
+            stringResource(if (mode == PassiveEntryMode.MANUAL) R.string.setup_mode_manual_setup
+                else R.string.setup_mode_edit_warning)) {
+            CarSidePassiveEntry(
+                target, enabled, connected, connecting, onConnect, currentTarget, read,
+                send = { key, setting, desired ->
+                    // Pause before the write, including when a lost receipt leaves the outcome unknown.
+                    if (mode != PassiveEntryMode.MANUAL) onStartEdit()
+                    send(key, setting, desired)
+                },
+                activate = if (mode == PassiveEntryMode.CAR) null else { key, report ->
+                    onActivate(key, report).also { if (it) setup = false }
+                },
+            )
+            StudioButton(stringResource(R.string.setup_mode_close), Modifier.fillMaxWidth(), StudioButtonStyle.Outline) {
+                setup = false
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CarSidePassiveEntry(
+    target: PassiveKeyTarget?,
+    enabled: Boolean,
+    connected: Boolean,
+    connecting: Boolean,
+    onConnect: () -> Unit,
+    currentTarget: () -> PassiveKeyTarget?,
+    read: suspend (PassiveKeyTarget) -> PassiveSettings,
+    send: suspend (PassiveKeyTarget, PassiveSetting, Boolean) -> Boolean,
+    activate: ((PassiveKeyTarget, PassiveSettings) -> Boolean)? = null,
 ) {
     key(target) {
         var reading by remember { mutableStateOf(PassiveSettings()) }
-        var checking by remember { mutableStateOf(target != null) }
+        var refreshing by remember { mutableStateOf(target != null) }
+        var pending by remember { mutableStateOf<Pair<PassiveSetting, Boolean>?>(null) }
         var message by remember { mutableStateOf<Int?>(null) }
         val scope = rememberCoroutineScope()
-        suspend fun refresh() {
-            if (target == null) return
-            checking = true
+        suspend fun refresh(confirm: Boolean = false) {
+            if (target == null || pending != null) return
+            refreshing = true
             message = null
-            try { reading = provisioning.passiveState(target) } finally { checking = false }
+            try {
+                val report = withTimeoutOrNull(8_000L) { read(target) }
+                if (currentTarget() != target) return
+                reading = report ?: PassiveSettings()
+                message = when {
+                    report == null -> R.string.setup_carside_timeout
+                    !confirm -> null
+                    !report.bothEnabled -> R.string.setup_mode_not_ready
+                    activate?.invoke(target, report) != true -> R.string.setup_mode_key_changed
+                    else -> null
+                }
+            } finally {
+                refreshing = false
+            }
         }
         LaunchedEffect(target) { refresh() }
+
+        val idle = enabled && !refreshing && pending == null
         val controls: @Composable () -> Unit = {
-            for (setting in PassiveSetting.entries) {
-                val title = if (setting == PassiveSetting.APPROACH) R.string.setup_carside_approach_title
-                    else R.string.setup_carside_walkaway_title
-                val value = reading[setting]
-                val status = when {
-                    checking -> R.string.setup_carside_checking
-                    value == true -> R.string.vehicle_state_on
-                    value == false -> R.string.sec_off
-                    else -> R.string.setup_carside_unconfirmed
-                }
-                val canChange = enabled && target != null && !checking
-                fun change(desired: Boolean) {
-                    if (!canChange || checking) return
-                    checking = true
-                    message = null
-                    scope.launch {
-                        try {
-                            val change = changePassiveSetting(setting, desired,
-                                stillSelected = { target == provisioning.passiveKeyTarget() },
-                                send = { calib.sendPassiveSetting(target, setting, desired) },
-                                read = { provisioning.passiveState(target) })
-                            if (target == provisioning.passiveKeyTarget()) reading = change.updated(reading, setting)
-                            message = when (change.result) {
-                                PassiveChangeResult.CONFIRMED -> null
-                                PassiveChangeResult.UNCONFIRMED -> R.string.setup_carside_no_confirmation
-                                PassiveChangeResult.SEND_FAILED -> R.string.setup_carside_send_failed
+            if (target == null) {
+                Text(stringResource(R.string.setup_carside_key_needed), color = Brand.muted)
+            } else {
+                for (setting in PassiveSetting.entries) {
+                    val canChange = idle && connected
+                    CarSideSettingRow(
+                        setting, reading[setting], canChange, refreshing,
+                        pending?.takeIf { it.first == setting }?.second,
+                    ) { desired ->
+                        if (!canChange || refreshing || pending != null || target != currentTarget()) return@CarSideSettingRow
+                        pending = setting to desired
+                        message = null
+                        scope.launch {
+                            try {
+                                val change = changePassiveSetting(setting, desired,
+                                    stillSelected = { target == currentTarget() },
+                                    send = { send(target, setting, desired) },
+                                    read = { read(target) })
+                                if (target != currentTarget()) return@launch
+                                reading = change.updated(reading, setting)
+                                message = when (change.result) {
+                                    PassiveChangeResult.CONFIRMED -> null
+                                    PassiveChangeResult.UNCONFIRMED -> R.string.setup_carside_no_confirmation
+                                    PassiveChangeResult.SEND_FAILED -> R.string.setup_carside_send_failed
+                                }
+                            } finally {
+                                pending = null
                             }
-                        } finally { checking = false }
-                    }
-                }
-                val label = stringResource(title)
-                val toggle = if (value == null) Modifier else Modifier.toggleable(
-                    value, enabled = canChange, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = ::change)
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).then(toggle), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(label, fontWeight = FontWeight.SemiBold)
-                        Text(stringResource(status), color = Brand.muted, fontSize = 13.sp)
-                    }
-                    if (checking) {
-                        androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), color = Brand.accent, strokeWidth = 2.dp)
-                    } else if (value != null) {
-                        Switch(checked = value, onCheckedChange = null, enabled = canChange, colors = brandSwitchColors())
-                    } else if (target != null) {
-                        for (desired in listOf(false, true)) {
-                            val action = stringResource(if (desired) R.string.vehicle_state_on else R.string.sec_off)
-                            TextButton(enabled = canChange, onClick = { change(desired) },
-                                modifier = Modifier.semantics { contentDescription = "$label, $action" }) { Text(action) }
                         }
                     }
                 }
-            }
-            if (target == null) Text(stringResource(R.string.setup_carside_key_needed), color = Brand.muted)
-            message?.let { Text(stringResource(it), color = Brand.muted) }
-            if (target != null) {
-                StudioButton(stringResource(R.string.ctrl_refresh), style = StudioButtonStyle.Outline,
-                    enabled = !checking && enabled) { scope.launch { refresh() } }
+                message?.let { Text(stringResource(it), color = Brand.muted) }
+                if (!connected && pending == null) {
+                    Text(stringResource(R.string.setup_carside_connect), color = Brand.muted, fontSize = 13.sp)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (!connected && pending == null) {
+                        StudioButton(
+                            stringResource(if (connecting) R.string.setup_status_connecting else R.string.setup_cd_connect),
+                            Modifier.weight(1f), enabled = enabled && !connecting, onClick = onConnect,
+                        )
+                    }
+                    StudioButton(
+                        stringResource(if (refreshing) R.string.setup_carside_checking else R.string.ctrl_refresh),
+                        Modifier.weight(1f), StudioButtonStyle.Outline, enabled = idle || refreshing, busy = refreshing,
+                    ) { if (!refreshing && pending == null) scope.launch { refresh() } }
+                }
             }
         }
         if (Brand.isStudio) {
             StudioCarSideCard(controls)
         } else {
-            Text(stringResource(R.string.setup_carside_title), color = Brand.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             controls()
             Text(stringResource(R.string.setup_carside_zone_warning), color = Brand.muted, fontSize = 12.sp)
+        }
+        if (activate != null && target != null) {
+            StudioButton(stringResource(R.string.setup_mode_activate), Modifier.fillMaxWidth(),
+                enabled = idle && connected && reading.bothEnabled) {
+                if (!refreshing && pending == null && target == currentTarget()) {
+                    scope.launch { refresh(confirm = true) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CarSideSettingRow(
+    setting: PassiveSetting, value: Boolean?, enabled: Boolean, refreshing: Boolean,
+    requested: Boolean?, onChange: (Boolean) -> Unit,
+) {
+    val label = stringResource(if (setting == PassiveSetting.APPROACH) R.string.setup_carside_approach_title
+        else R.string.setup_carside_walkaway_title)
+    val status = when {
+        requested == true -> R.string.setup_carside_turning_on
+        requested == false -> R.string.setup_carside_turning_off
+        value == true -> R.string.vehicle_state_on
+        value == false -> R.string.sec_off
+        refreshing -> R.string.setup_carside_checking
+        else -> R.string.setup_carside_unconfirmed
+    }
+    val toggle = if (value == null || requested != null) Modifier else Modifier.toggleable(
+        value, enabled = enabled, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onChange)
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).then(toggle), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(label, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(status), color = Brand.muted, fontSize = 13.sp)
+        }
+        if (requested != null) {
+            CircularProgressIndicator(Modifier.size(22.dp), color = Brand.accent, strokeWidth = 2.dp)
+        } else if (value != null) {
+            Switch(checked = value, onCheckedChange = null, enabled = enabled, colors = brandSwitchColors())
+        } else if (enabled) {
+            // A missing reading has no safe toggle direction. Ask for an explicit choice.
+            var choosing by remember { mutableStateOf(false) }
+            val action = stringResource(R.string.setup_carside_choose)
+            TextButton(onClick = { choosing = true }, modifier = Modifier.semantics {
+                contentDescription = "$label, $action"
+            }) { Text(action) }
+            if (choosing) {
+                StudioSheet({ choosing = false }, label, stringResource(R.string.setup_carside_unknown_hint)) {
+                    for (desired in listOf(false, true)) {
+                        val text = stringResource(if (desired) R.string.setup_carside_turn_on else R.string.setup_carside_turn_off)
+                        StudioButton(text, Modifier.fillMaxWidth(), StudioButtonStyle.Tonal) {
+                            choosing = false
+                            onChange(desired)
+                        }
+                    }
+                    StudioButton(stringResource(R.string.setup_cancel), Modifier.fillMaxWidth(), StudioButtonStyle.Outline) {
+                        choosing = false
+                    }
+                }
+            }
         }
     }
 }

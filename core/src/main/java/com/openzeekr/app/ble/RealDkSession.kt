@@ -477,10 +477,12 @@ class RealDkSession(
      * Body = nSeq(2) | ts(4) | type(1) | data(1), GCM, GATT channel 2. Fire-and-forget (car answers
      * 0x0152 but the enable is idempotent). Requires a live session.
      */
+    internal fun authenticatedFor(target: PassiveKeyTarget): Boolean =
+        isEstablished && cryptoReady && target.vin == establishedVin && target.cloudKeyId == establishedCloudKeyId
+
     internal suspend fun sendCustomCommand(target: PassiveKeyTarget, setting: PassiveSetting, enable: Boolean): Boolean {
-        if (target.vin != establishedVin || target.cloudKeyId != establishedCloudKeyId) return false
+        if (!authenticatedFor(target)) return false
         val type = setting.commandType
-        if (!isEstablished || !cryptoReady) { Logx.w("dk", "cust cmd: session not ready"); return false }
         val tail = byteArrayOf(type, if (enable) DkProtocol.CUST_ENABLE else DkProtocol.CUST_DISABLE)
         val ok = send(DkProtocol.CMD_A2V_CUST_REQ, tail)
         Logx.d("dk", "cust cmd type=0x%02x data=%d (0x0151, ch2) write=%s".format(type, if (enable) 1 else 0, ok))

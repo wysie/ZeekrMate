@@ -217,7 +217,6 @@ class ProximityController(
         _state.value = State(running = true, phase = Phase.PASSIVE, zone = Zone.UNKNOWN)
         ble.onInboundActivity = { activityWake?.complete(Unit) } // wake the unlocked idle-wait instantly
         motion.onMovingEdge = { motionWake?.complete(Unit) }      // wake the FAR-still sleep the instant you move
-        motion.start()
         Logx.d("prox", "monitor start (near/far thresholds on the keep-alive session)")
         monitorJob = scope.launch {
             parkedInside.collectLatest { inside ->
@@ -381,7 +380,6 @@ class ProximityController(
         resetEncounter()
         ble.onInboundActivity = null; activityWake?.complete(Unit); activityWake = null
         motion.onMovingEdge = null; motionWake?.complete(Unit); motionWake = null
-        motion.stop()
         _wakeLockNeeded.value = false
         _state.value = State()
     }
@@ -611,7 +609,7 @@ class ProximityController(
         approachUnlock.observeSignal(ready = ready, far = smoothed <= lockThresh,
             near = rssi >= unlockThresh && smoothed >= unlockThresh)
         if (arrival.sample(tick, near = smoothed >= unlockThresh, far = smoothed <= lockThresh,
-                eligible = cfg.autoUnlockOnApproach && !armedUnlocked && !approachUnlock.active, blocked = blocked || cooling)) {
+                eligible = cfg.phoneUnlockEnabled && !armedUnlocked && !approachUnlock.active, blocked = blocked || cooling)) {
             Logx.d("prox", "approach-unlock ARM (rssi=$smoothed ~${"%.1f".format(dist)}m prevZone=$prevZone) - confirmed-unlock loop")
             startUnlockLoop()
             return
@@ -629,12 +627,12 @@ class ProximityController(
         // confirm the departure before the authenticated key can lock.
         val rawFar = rssi <= lockThresh
         val departed = arrival.observeRange(tick, near = smoothed >= unlockThresh,
-            far = rawFar && smoothed <= lockThresh, probeOnWeakSignal = cfg.autoLockOnWalkAway && rawFar,
-            actionCoolingDown = cooling, walkAwayEnabled = cfg.autoLockOnWalkAway)
+            far = rawFar && smoothed <= lockThresh, probeOnWeakSignal = cfg.phoneLockEnabled && rawFar,
+            actionCoolingDown = cooling, walkAwayEnabled = cfg.phoneLockEnabled)
         if (departed && armedUnlocked) {
             val vin = arrival.unlockedVin ?: return
             arrival.onDeparture()
-            if (!cfg.autoLockOnWalkAway || ble.session.establishedVin != vin) return
+            if (!cfg.phoneLockEnabled || ble.session.establishedVin != vin) return
             Logx.d("prox", "walk-away detected (rssi=$smoothed, far readings sustained)")
             startLockLoop("walk-away-lock", vin, openReturnWindow = true)
         }
@@ -649,7 +647,7 @@ class ProximityController(
             val vehicle = ApproachVehicleCheck(targetVin, approachSnapshot, refreshForApproach)
             fun canUnlock(): Boolean {
                 val selected = store.current()
-                if (!isActive || !approachUnlock.wanted || !selected.proximityEnabled || !selected.autoUnlockOnApproach ||
+                if (!isActive || !approachUnlock.wanted || !selected.phoneUnlockEnabled ||
                     selected.vin != targetVin || selected.userId != owner.userId || selected.accountUuid != owner.accountUuid ||
                     selected.baseUrl != owner.baseUrl || selected.accessToken.isBlank() ||
                     ble.state.value != DkBleManager.State.SESSION_READY || ble.session.establishedVin != targetVin ||
@@ -803,7 +801,7 @@ class ProximityController(
 
     private fun lockEnabled(vin: String): Boolean {
         val config = store.current()
-        return config.proximityEnabled && config.autoLockOnWalkAway && walkAwayVinMatches(vin, config.vin)
+        return config.phoneLockEnabled && walkAwayVinMatches(vin, config.vin)
     }
 
     private fun verifyLockThenArm(

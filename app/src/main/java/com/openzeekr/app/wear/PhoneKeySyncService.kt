@@ -178,7 +178,7 @@ private class WatchMessages(private val context: android.content.Context) {
         val state = deps?.ble?.state?.value
         val connected = !WearLinkArbiter.linkSuspended.value &&
             (state == DkBleManager.State.CONNECTED || state == DkBleManager.State.SESSION_READY)
-        val prox = deps?.config?.config?.value?.proximityEnabled == true
+        val prox = deps?.config?.config?.value?.isAutoProximityEnabled == true
         val json = Json.encodeToString(mapOf("connected" to if (connected) "1" else "0", "prox" to if (prox) "1" else "0"))
         Log.i(TAG, "status → watch connected=$connected prox=$prox")
         send(nodeId, WearKeyProtocol.PATH_STATUS, json.toByteArray(Charsets.UTF_8))

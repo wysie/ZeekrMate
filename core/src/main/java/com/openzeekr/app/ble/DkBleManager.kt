@@ -77,7 +77,7 @@ class DkBleManager(base: Context) : DkTransport {
         if (!parkedKey.allowBeacon) stopPositioningBeacon()
         else if (session.isEstablished) startPositioningBeacon()
         if (!parkedKey.allowLink && (_state.value != State.IDLE || gatt != null || scanCb != null)) {
-            Logx.d("ble", "parked in exclusion zone: releasing digital-key connection")
+            Logx.d("ble", "background key paused: releasing digital-key connection")
             disconnect()
         }
     }
@@ -400,7 +400,7 @@ class DkBleManager(base: Context) : DkTransport {
      */
     @SuppressLint("MissingPermission")
     fun engageFromPresence(mac: String?) {
-        if (parkedKey.inZone()) return
+        if (!parkedKey.automatic() || parkedKey.inZone()) return
         when (_state.value) {
             // Already bringing a link up or holding one: this FIRST_MATCH is redundant. Don't preempt a
             // connect that's already in flight and don't tear down a live GATT.

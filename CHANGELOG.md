@@ -3,6 +3,13 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.31
+
+- Choose **Phone**, **Car** or **Manual** under **Security → Digital key → Passive entry**. Your existing phone settings and calibration carry over.
+- **Car is experimental.** It keeps the Bluetooth key connected while the car handles locking and unlocking. ZeekrMate checks that both car switches are on for the connected key before activation.
+- Changing either car switch puts ZeekrMate in Manual. If a setting is unconfirmed, tap **Refresh** to check again without resending the change. Turn off both car switches before returning to Phone.
+- Home and other exclusion zones pause this phone’s background key. Other keys and the car’s own rules can still operate. Test Car mode outside your zones with a backup key and verify that the doors lock.
+
 ## ZeekrMate 0.4.30
 
 - Settings now uses the same section headings, icons and spacing as Vehicle and Security. Your car’s controls, app preferences and support options each have their own group.

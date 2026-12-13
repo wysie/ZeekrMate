@@ -22,7 +22,6 @@ import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,13 +41,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openzeekr.app.R
+import com.openzeekr.app.config.PassiveEntryMode
 import com.openzeekr.app.ble.CalibrationTestController
 import com.openzeekr.app.ble.DkProvisioning
 import com.openzeekr.app.ui.theme.Brand
 
 /*
  * The Key tab in the Studio look: the key and its state first, the link to the car, then passive entry (the
- * calibration it depends on, one card per half with its distance, the exclusion zones) and the lock-screen
+ * mode selector, optional phone calibration and distance controls, exclusion zones) and the lock-screen
  * shortcut.
  *
  * It is layout only. SetupScreen owns the state, the permission flow, the dialogs and every command for both
@@ -77,15 +77,13 @@ internal class StudioKeyState(
     val calibrated: Boolean,
     val calibNear: Int,
     val calibFar: Int,
-    /** Passive entry is switched on. */
-    val passiveOn: Boolean,
+    val mode: PassiveEntryMode,
     val autoUnlock: Boolean,
     val autoLock: Boolean,
     /** The chosen distance presets, as their keys in [PROXIMITY_DISTANCES]. */
     val unlockDistance: String,
     val unlockDistanceHint: String,
     val lockDistance: String,
-    val devMode: Boolean,
     /** The phone has a PIN, pattern or password: the lock-screen shortcut may be switched on. */
     val deviceSecure: Boolean,
     val shortcutOn: Boolean,
@@ -98,7 +96,6 @@ internal class StudioKeyActions(
     val onRemove: () -> Unit,
     /** Connect, or disconnect / stop connecting. */
     val onToggleLink: () -> Unit,
-    val onPassive: (Boolean) -> Unit,
     /** Open the calibration walk (connects first when there is no session yet). */
     val onCalibrate: () -> Unit,
     val onResetCalibration: () -> Unit,
@@ -112,14 +109,14 @@ internal class StudioKeyActions(
 /**
  * @param zones the exclusion zones of passive entry (list, add, remove and their dialogs), drawn by the shared
  *   section that both looks use.
- * @param carSide the developer-only car-side passive entry card.
+ * @param modeSelector shared selection and explicit car-control setup.
  */
 @Composable
 internal fun StudioKeyPage(
     s: StudioKeyState,
     a: StudioKeyActions,
     zones: @Composable () -> Unit,
-    carSide: @Composable () -> Unit,
+    modeSelector: @Composable () -> Unit,
 ) {
     StudioPage {
         KeyStatusPill(s)
@@ -128,8 +125,9 @@ internal fun StudioKeyPage(
         if (s.ready) KeyLinkCard(s, a)
 
         StudioGroupLabel(stringResource(R.string.setup_passive_entry))
-        KeyPassiveCard(s, a)
-        if (s.passiveOn) {
+        StudioCard { modeSelector() }
+        if (s.mode == PassiveEntryMode.PHONE) {
+            KeyPassiveCard(s, a)
             KeyDistanceCard(
                 Icons.Filled.LockOpen, stringResource(R.string.setup_toggle_approach_title), stringResource(R.string.setup_toggle_approach_sub),
                 s.autoUnlock, a.onAutoUnlock,
@@ -140,9 +138,8 @@ internal fun StudioKeyPage(
                 s.autoLock, a.onAutoLock,
                 stringResource(R.string.setup_lock_sensitivity_label), s.lockDistance, stringResource(R.string.setup_lock_sensitivity_hint), a.onLockDistance,
             )
-            StudioCard { zones() }
         }
-        if (s.devMode) carSide()
+        if (s.mode != PassiveEntryMode.MANUAL) StudioCard { zones() }
 
         StudioGroupLabel(stringResource(R.string.setup_force_unlock))
         KeyShortcutCard(s, a)
@@ -288,11 +285,6 @@ private fun KeyLinkCard(s: StudioKeyState, a: StudioKeyActions) {
 @Composable
 private fun KeyPassiveCard(s: StudioKeyState, a: StudioKeyActions) {
     StudioCard {
-        StudioSwitchRow(
-            stringResource(R.string.setup_passive_title), s.passiveOn, subtitle = stringResource(R.string.setup_passive_subtitle),
-            icon = Icons.Filled.Sensors, onCheckedChange = a.onPassive,
-        )
-        StudioDivider()
         StudioCardTitle(stringResource(R.string.setup_studio_calibration)) {
             if (s.calibrated) StudioPill(stringResource(R.string.setup_studio_calibrated), Brand.good)
         }
@@ -332,13 +324,10 @@ private fun KeyDistanceCard(
     }
 }
 
-/** Developer mode: the car's own approach-unlock / walk-away lock for this key. */
+/** The car’s own settings for the selected key. */
 @Composable
 internal fun StudioCarSideCard(controls: @Composable () -> Unit) {
     StudioCard {
-        StudioCardTitle(stringResource(R.string.setup_carside_title)) {
-            StudioPill(stringResource(R.string.settings_dev_badge), Brand.energy)
-        }
         controls()
         StudioNote(stringResource(R.string.setup_carside_zone_warning), color = Brand.energy, icon = Icons.Filled.Warning)
     }

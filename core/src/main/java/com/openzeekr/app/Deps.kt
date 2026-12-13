@@ -268,10 +268,13 @@ class Deps(context: Context) {
     init {
         recordParkingReport(config.current(), vehicleState.snapshot.value)
         ble.parkedKey.inZone = { parkedInKeyExclusion.value }
-        ble.parkedKey.positioning = { rpa.isBusy || calibTest.state.value.busy }
+        ble.parkedKey.automatic = { config.current().isAutoProximityEnabled }
+        ble.parkedKey.positioning = {
+            rpa.isBusy || calibTest.state.value.let { it.busy && !it.changingPassiveSetting }
+        }
         appScope.launch {
-            combine(parkedInKeyExclusion, rpa.state, calibTest.state) { inside, _, _ ->
-                inside to ble.parkedKey.positioning()
+            combine(parkedInKeyExclusion, rpa.state, calibTest.state, config.config) { inside, _, _, cfg ->
+                Triple(inside, ble.parkedKey.positioning(), cfg.isAutoProximityEnabled)
             }.distinctUntilChanged().collect { ble.reconcileKeyZone() }
         }
         // Capture travel between BLE encounters using reports that the app already receives.

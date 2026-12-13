@@ -273,7 +273,9 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
         persist(next)
     }
 
-    private fun persist(cfg: SecretsConfig) {
+    private fun persist(next: SecretsConfig) {
+        // A change of car, owner or device must never transfer or later revive car control.
+        val cfg = if (next.carPassiveKey?.matches(next) == false) next.withPhoneControl(false) else next
         prefs.edit().putString(KEY_CONFIG, json.encodeToString(SecretsConfig.serializer(), cfg)).apply()
         _config.value = cfg
     }
@@ -329,7 +331,7 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
     /** Export the config as JSON. Account credentials (password + session tokens) are left out
      *  unless [includeAccountCredentials] is set; see [SecretsConfig.withoutAccountCredentials]. */
     fun exportJson(includeAccountCredentials: Boolean = false): String {
-        val cfg = _config.value
+        val cfg = _config.value.copy(carPassiveKey = null)
         return json.encodeToString(SecretsConfig.serializer(), if (includeAccountCredentials) cfg else cfg.withoutAccountCredentials())
     }
 

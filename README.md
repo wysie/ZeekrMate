@@ -182,6 +182,38 @@ inbox still loads the full page.
 
 ## Proximity unlock / walk-away lock
 
+Choose who handles passive entry under **Security → Digital key → Passive entry**.
+
+- **Phone** uses Bluetooth signal strength and your distance settings. Approach
+  unlock and walk-away lock can be enabled independently. Keep the car’s own
+  switches off to avoid duplicate actions.
+- **Car (experimental)** keeps the Bluetooth key connected and lets the car decide
+  when to lock and unlock. ZeekrMate sends no automatic lock or unlock commands,
+  including cloud retries. The car decides its own distances.
+- **Manual** stops background key connections and both automatic actions. Manual
+  controls remain available. Choosing a mode never changes the car’s own switches.
+
+Upgrading keeps your current phone settings. If passive entry was off, it stays
+off in Manual. Switching modes preserves phone distances and calibration.
+
+### Testing car control
+
+Near the car, tap **Car**. **Connect** establishes the key session and **Refresh**
+checks the reported settings. Neither changes the switches. To change a value
+that Zeekr hasn’t reported, use **Set…**. Editing a switch puts ZeekrMate in
+Manual before sending the change. If the result is unconfirmed, use **Refresh**.
+
+Once both switches show **On**, tap **Use car control**. ZeekrMate checks again
+for both settings on the same connected key before switching modes. Switching
+vehicles or replacing the key requires a new confirmation. To return to Phone,
+open **Check car settings** and turn off both car switches first.
+
+At Home and other exclusion zones, ZeekrMate pauses this phone’s background
+key in either automatic mode. The car’s own rules and other keys can still
+operate. Test outside those zones with a backup key and verify the doors lock.
+
+### How Phone mode works
+
 **Auto-unlock on approach** uses the phone’s Bluetooth signal and the selected car’s
 status. The car must report that it is locked, stationary and powered off within the
 last 15 seconds. If the report is missing, incomplete or older, the phone checks

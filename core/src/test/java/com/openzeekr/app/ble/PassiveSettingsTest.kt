@@ -1,6 +1,8 @@
 package com.openzeekr.app.ble
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -76,5 +78,22 @@ class PassiveSettingsTest {
             send = { true }, read = { selected = false; read = true; PassiveSettings(walkAway = false) }, wait = {})
         assertTrue(read)
         assertEquals(PassiveChange(PassiveChangeResult.UNCONFIRMED), result)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun stalledWriteAndSlowConfirmationShareOneDeadlineAndNeverResend() = runTest {
+        for (writeDelay in listOf(20_000L, 4_000L)) {
+            val started = testScheduler.currentTime
+            var writes = 0
+            var reads = 0
+            val result = changePassiveSetting(PassiveSetting.APPROACH, false, { true },
+                send = { writes++; delay(writeDelay); true },
+                read = { reads++; delay(10_000L); PassiveSettings(approach = false) })
+            assertEquals(12_000L, testScheduler.currentTime - started)
+            assertEquals(1, writes)
+            assertEquals(if (writeDelay > 12_000L) 0 else 1, reads)
+            assertEquals(PassiveChangeResult.UNCONFIRMED, result.result)
+            assertEquals(PassiveSettings(null, true), result.updated(PassiveSettings(true, true), PassiveSetting.APPROACH))
+        }
     }
 }

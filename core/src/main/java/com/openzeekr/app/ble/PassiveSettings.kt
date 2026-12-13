@@ -1,13 +1,21 @@
 package com.openzeekr.app.ble
 
+import com.openzeekr.app.config.SecretsConfig
+import kotlinx.serialization.Serializable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** A key-list lookup is scoped to the selected account, service, vehicle and phone key. */
+@Serializable
 data class PassiveKeyTarget(
     val userId: String, val accountUuid: String, val baseUrl: String,
     val vin: String, val deviceId: String, val cloudKeyId: String,
 ) {
+    internal fun matches(config: SecretsConfig): Boolean =
+        userId.isNotBlank() && userId == config.userId && accountUuid == config.accountUuid &&
+            baseUrl == config.baseUrl && vin.isNotBlank() && vin == config.vin &&
+            deviceId.isNotBlank() && cloudKeyId.isNotBlank()
+
     internal fun read(response: DkResp<List<KeyItem>>): PassiveSettings {
         if (response.success == false || response.code != "000000") return PassiveSettings()
         val key = response.data?.singleOrNull {
@@ -30,10 +38,22 @@ enum class PassiveSetting(internal val commandType: Byte) {
 }
 
 data class PassiveSettings(val approach: Boolean? = null, val walkAway: Boolean? = null) {
+    val bothEnabled get() = approach == true && walkAway == true
+
     operator fun get(setting: PassiveSetting): Boolean? = when (setting) {
         PassiveSetting.APPROACH -> approach
         PassiveSetting.WALK_AWAY -> walkAway
     }
+}
+
+/** A combined display from separate reads is never enough to hand off control. */
+internal fun SecretsConfig.confirmCarControl(
+    expected: PassiveKeyTarget,
+    authenticated: PassiveKeyTarget?,
+    report: PassiveSettings,
+): SecretsConfig {
+    if (!report.bothEnabled || expected != authenticated || !expected.matches(this) || accessToken.isBlank()) return this
+    return copy(proximityEnabled = false, carPassiveKey = expected)
 }
 
 enum class PassiveChangeResult { CONFIRMED, UNCONFIRMED, SEND_FAILED }
@@ -58,19 +78,20 @@ suspend fun changePassiveSetting(
     read: suspend () -> PassiveSettings,
     wait: suspend (Long) -> Unit = { delay(it) },
 ): PassiveChange {
-    if (!stillSelected() || !send()) return PassiveChange(PassiveChangeResult.SEND_FAILED)
     var latest = PassiveSettings()
-    val confirmed = withTimeoutOrNull(12_000L) {
+    // One deadline for the entire tap, including time spent waiting for the Bluetooth writer.
+    // A timeout after starting a write is inconclusive. Never resend it automatically.
+    val result = withTimeoutOrNull(12_000L) {
+        if (!stillSelected() || !send()) return@withTimeoutOrNull PassiveChangeResult.SEND_FAILED
         for (backoff in listOf(0L, 1_000L, 2_000L, 3_000L)) {
             if (backoff > 0) wait(backoff)
-            if (!stillSelected()) return@withTimeoutOrNull false
+            if (!stillSelected()) break
             latest = read()
-            if (!stillSelected()) return@withTimeoutOrNull false
-            if (latest[setting] == enabled) return@withTimeoutOrNull true
+            if (!stillSelected()) break
+            if (latest[setting] == enabled) return@withTimeoutOrNull PassiveChangeResult.CONFIRMED
         }
-        false
-    }
-    if (!stillSelected()) return PassiveChange(PassiveChangeResult.UNCONFIRMED)
-    val result = if (confirmed == true) PassiveChangeResult.CONFIRMED else PassiveChangeResult.UNCONFIRMED
+        PassiveChangeResult.UNCONFIRMED
+    } ?: PassiveChangeResult.UNCONFIRMED
+    if (result != PassiveChangeResult.SEND_FAILED && !stillSelected()) return PassiveChange(PassiveChangeResult.UNCONFIRMED)
     return PassiveChange(result, latest)
 }
