@@ -1,5 +1,6 @@
 package com.openzeekr.app.ui
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -76,9 +77,13 @@ import com.openzeekr.app.ui.theme.Brand
 
 /** The scrolling column a Studio page lives in. */
 @Composable
-fun StudioPage(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+fun StudioPage(
+    modifier: Modifier = Modifier,
+    scroll: ScrollState = rememberScrollState(),
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Column(
-        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 12.dp, bottom = 24.dp),
+        modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 20.dp).padding(top = 12.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp), content = content,
     )
 }

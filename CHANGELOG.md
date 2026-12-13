@@ -3,6 +3,12 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.30
+
+- Settings now uses the same section headings, icons and spacing as Vehicle and Security. Your car’s controls, app preferences and support options each have their own group.
+- On the 009, open **Settings → Paint & grille** to preview both finishes. On other models, look for **Paint colour**.
+- Settings keeps your place when you return from a detail page, including when you scroll down to Support.
+
 ## ZeekrMate 0.4.29
 
 - Settings now groups your account, vehicle, preferences and support in one list. Classic, Light and Dark share the same layout.

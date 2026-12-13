@@ -37,6 +37,7 @@
     <string name="settings_slide_to_unlock">Slide to unlock</string>
     <string name="settings_slide_to_unlock_hint">Turn off to unlock with one tap in Vehicle and the widget.</string>
     <string name="inbox_older">Load older messages</string>
+    <string name="settings_paint_grille" tools:ignore="MissingTranslation">Paint &amp; grille</string>
     <string name="settings_vehicle_appearance" tools:ignore="MissingTranslation">Vehicle appearance</string>
     <string name="settings_shortcuts_widget" tools:ignore="MissingTranslation">Quick actions &amp; widget</string>
     <string name="settings_support" tools:ignore="MissingTranslation">Support</string>
@@ -195,16 +196,16 @@
     <string name="settings_unit_celsius">°C</string>
     <string name="settings_unit_fahrenheit">°F</string>
     <string name="settings_app">App</string>
-    <string name="settings_alerts">Car alerts</string>
-    <string name="settings_push_missing">Push is unavailable in this build.</string>
-    <string name="settings_push_waiting">Waiting for your account to connect.</string>
-    <string name="settings_push_connecting">Connecting to push notifications…</string>
-    <string name="settings_push_registered">Push registered. Waiting for the first alert.</string>
-    <string name="settings_push_active">Push registered.</string>
-    <string name="settings_push_failed">Couldn’t register for push notifications.</string>
-    <string name="settings_push_inbox">While your digital key is active, ZeekrMate checks your inbox every five minutes.</string>
-    <string name="settings_last_push">Last push alert · %1$s</string>
-    <string name="settings_last_inbox">Last inbox alert · %1$s</string>
+    <string name="settings_alerts" tools:ignore="MissingTranslation">Car alerts</string>
+    <string name="settings_push_missing" tools:ignore="MissingTranslation">Push is unavailable in this build.</string>
+    <string name="settings_push_waiting" tools:ignore="MissingTranslation">Waiting for your account to connect.</string>
+    <string name="settings_push_connecting" tools:ignore="MissingTranslation">Connecting to push notifications…</string>
+    <string name="settings_push_registered" tools:ignore="MissingTranslation">Push registered. Waiting for the first alert.</string>
+    <string name="settings_push_active" tools:ignore="MissingTranslation">Push registered.</string>
+    <string name="settings_push_failed" tools:ignore="MissingTranslation">Couldn’t register for push notifications.</string>
+    <string name="settings_push_inbox" tools:ignore="MissingTranslation">While your digital key is active, ZeekrMate checks your inbox every five minutes.</string>
+    <string name="settings_last_push" tools:ignore="MissingTranslation">Last push alert · %1$s</string>
+    <string name="settings_last_inbox" tools:ignore="MissingTranslation">Last inbox alert · %1$s</string>
     <string name="settings_http_logging">HTTP logging</string>
     <string name="settings_http_logging_desc">Logs cloud requests + responses (tokens, VIN).</string>
     <string name="settings_ble_logging">BLE logging</string>

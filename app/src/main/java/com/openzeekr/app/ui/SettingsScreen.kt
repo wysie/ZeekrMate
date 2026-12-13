@@ -329,6 +329,7 @@ fun SettingsScreen(
     val model = info?.let { CarCatalog.findModel(it.model, it.appModelCode, it.appInnerCode) }
     val savedPaint = liveCfg.vehiclePaintOverrides[vin]
     val paint = model?.let { CarCatalog.colorFor(it, info.colorName, info.alternatePaintValues, savedPaint) }
+    val hasGrille = model?.key == "009"
     val savedGrille = liveCfg.vehicleGrilleOverrides[vin]
     val grille = savedGrille ?: info?.grilleFinish ?: GrilleFinish.BODY_COLOUR
 
@@ -372,21 +373,23 @@ fun SettingsScreen(
                 }
                 SettingsDestination.Vehicle -> if (model != null && paint != null) key(vin) {
                     SettingsVehiclePreview(model, paint, grille)
-                    VehiclePaintPicker(model, paint, savedPaint) { choice ->
-                        store.update { current ->
-                            val overrides = current.vehiclePaintOverrides
-                            if (current.vin != vin) current else current.copy(
-                                vehiclePaintOverrides = if (choice == null) overrides - vin else overrides + (vin to choice),
-                            )
-                        }
-                    }
-                    if (model.key == "009") {
-                        VehicleGrillePicker(grille, savedGrille) { choice ->
+                    SettingsRows {
+                        VehiclePaintPicker(model, paint, savedPaint) { choice ->
                             store.update { current ->
-                                val overrides = current.vehicleGrilleOverrides
+                                val overrides = current.vehiclePaintOverrides
                                 if (current.vin != vin) current else current.copy(
-                                    vehicleGrilleOverrides = if (choice == null) overrides - vin else overrides + (vin to choice),
+                                    vehiclePaintOverrides = if (choice == null) overrides - vin else overrides + (vin to choice),
                                 )
+                            }
+                        }
+                        if (hasGrille) {
+                            VehicleGrillePicker(grille, savedGrille) { choice ->
+                                store.update { current ->
+                                    val overrides = current.vehicleGrilleOverrides
+                                    if (current.vin != vin) current else current.copy(
+                                        vehicleGrilleOverrides = if (choice == null) overrides - vin else overrides + (vin to choice),
+                                    )
+                                }
                             }
                         }
                     }
@@ -449,7 +452,7 @@ fun SettingsScreen(
             accountSummary = if (loggedIn) signedInFallback + " · " + country else accountTitle,
             vehicleTitle = carTitle,
             paintName = if (model != null && paint != null) paintLabel(model, paint, savedPaint) else null,
-            hasCar = hasCar, slideToUnlock = liveCfg.slideToUnlock, themeName = themeLabel(liveCfg.theme),
+            hasGrille = hasGrille, hasCar = hasCar, slideToUnlock = liveCfg.slideToUnlock, themeName = themeLabel(liveCfg.theme),
             unitSummary = units.joinToString(" · ") { u ->
                 u.options.getOrNull(u.selectedIndex)?.second ?: dashFallback
             },

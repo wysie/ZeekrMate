@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,33 +20,38 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.outlined.AccountCircle
-import androidx.compose.material.icons.outlined.Cast
-import androidx.compose.material.icons.outlined.Contrast
-import androidx.compose.material.icons.outlined.DirectionsCar
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material.icons.outlined.Straighten
-import androidx.compose.material.icons.outlined.SystemUpdate
-import androidx.compose.material.icons.outlined.SystemUpdateAlt
-import androidx.compose.material.icons.outlined.Troubleshoot
-import androidx.compose.material.icons.outlined.Widgets
+import androidx.compose.material.icons.filled.Straighten
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.SystemUpdateAlt
+import androidx.compose.material.icons.filled.Troubleshoot
+import androidx.compose.material.icons.filled.Widgets
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,7 +64,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.expand
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.paneTitle
@@ -70,7 +76,6 @@ import androidx.compose.ui.unit.sp
 import com.openzeekr.app.R
 import com.openzeekr.app.net.model.GrilleFinish
 import com.openzeekr.app.ui.theme.Brand
-import java.util.Locale
 
 internal enum class SettingsDestination(val title: Int) {
     Home(R.string.nav_tab_settings),
@@ -92,6 +97,7 @@ internal fun SettingsHome(
     accountSummary: String,
     vehicleTitle: String,
     paintName: String?,
+    hasGrille: Boolean,
     hasCar: Boolean,
     slideToUnlock: Boolean,
     themeName: String,
@@ -103,57 +109,73 @@ internal fun SettingsHome(
     onAndroidAuto: () -> Unit,
     onVehicleUpdates: (() -> Unit)?,
 ) {
-    Column(modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 8.dp)) {
+    StudioPage(modifier, scroll) {
         StudioPageHeader(stringResource(R.string.nav_tab_settings))
-        SettingsLink(R.string.design_account, Icons.Outlined.AccountCircle, accountSummary) {
-            onOpen(SettingsDestination.Account)
-        }
-
-        SettingsHeading(vehicleTitle)
-        if (paintName != null) {
-            SettingsLink(R.string.settings_vehicle_appearance, Icons.Outlined.DirectionsCar, paintName) {
-                onOpen(SettingsDestination.Vehicle)
+        StudioCard(padding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)) {
+            StudioNavRow(stringResource(R.string.design_account), subtitle = accountSummary, icon = Icons.Filled.Person) {
+                onOpen(SettingsDestination.Account)
             }
         }
-        if (hasCar) {
-            SettingsLink(R.string.settings_shortcuts_widget, Icons.Outlined.Widgets) {
-                onOpen(SettingsDestination.Shortcuts)
+
+        SettingsGroup(vehicleTitle) {
+            if (paintName != null) {
+                val label = if (hasGrille) R.string.settings_paint_grille else R.string.settings_vehicle_paint
+                SettingsLink(label, Icons.Filled.DirectionsCar, paintName) {
+                    onOpen(SettingsDestination.Vehicle)
+                }
+            }
+            if (hasCar) {
+                StudioNavRow(stringResource(R.string.settings_shortcuts_widget), icon = Icons.Filled.Widgets) {
+                    onOpen(SettingsDestination.Shortcuts)
+                }
+            }
+            val hint = stringResource(R.string.settings_slide_to_unlock_hint)
+            StudioSwitchRow(
+                stringResource(R.string.settings_slide_to_unlock), slideToUnlock,
+                modifier = Modifier.semantics { onClick(label = hint, action = null) },
+                icon = Icons.Filled.LockOpen, iconTint = Brand.text, onCheckedChange = onSlideToUnlock,
+            )
+            onVehicleUpdates?.let {
+                StudioNavRow(stringResource(R.string.settings_vehicle_updates), icon = Icons.Filled.SystemUpdateAlt, onClick = it)
             }
         }
-        val hint = stringResource(R.string.settings_slide_to_unlock_hint)
-        StudioSwitchRow(
-            stringResource(R.string.settings_slide_to_unlock), slideToUnlock,
-            modifier = Modifier.semantics { onClick(label = hint, action = null) },
-            icon = Icons.Outlined.LockOpen, iconTint = Brand.text, onCheckedChange = onSlideToUnlock,
-        )
-        onVehicleUpdates?.let {
-            SettingsLink(R.string.settings_vehicle_updates, Icons.Outlined.SystemUpdateAlt, onClick = it)
+
+        SettingsGroup(stringResource(R.string.design_preferences)) {
+            SettingsLink(R.string.settings_appearance, Icons.Filled.Contrast, themeName) { onOpen(SettingsDestination.Theme) }
+            SettingsLink(R.string.settings_units, Icons.Filled.Straighten, unitSummary) { onOpen(SettingsDestination.Units) }
+            StudioNavRow(stringResource(R.string.nav_tab_android_auto), icon = Icons.Filled.Cast, onClick = onAndroidAuto)
         }
 
-        SettingsHeading(stringResource(R.string.design_preferences))
-        SettingsLink(R.string.settings_appearance, Icons.Outlined.Contrast, themeName) { onOpen(SettingsDestination.Theme) }
-        SettingsLink(R.string.settings_units, Icons.Outlined.Straighten, unitSummary) { onOpen(SettingsDestination.Units) }
-        SettingsLink(R.string.nav_tab_android_auto, Icons.Outlined.Cast, onClick = onAndroidAuto)
-
-        SettingsHeading(stringResource(R.string.settings_support))
-        SettingsLink(R.string.settings_studio_diagnostics, Icons.Outlined.Troubleshoot) {
-            onOpen(SettingsDestination.Diagnostics)
+        SettingsGroup(stringResource(R.string.settings_support)) {
+            StudioNavRow(stringResource(R.string.settings_studio_diagnostics), icon = Icons.Filled.Troubleshoot) {
+                onOpen(SettingsDestination.Diagnostics)
+            }
+            SettingsLink(
+                R.string.settings_app_updates, Icons.Filled.SystemUpdate,
+                if (updateAvailable) stringResource(R.string.settings_update_available) else version,
+                highlight = updateAvailable,
+            ) { onOpen(SettingsDestination.Updates) }
+            StudioNavRow(stringResource(R.string.settings_about_zeekrmate), icon = Icons.Filled.Info) {
+                onOpen(SettingsDestination.About)
+            }
         }
-        SettingsLink(
-            R.string.settings_app_updates, Icons.Outlined.SystemUpdate,
-            if (updateAvailable) stringResource(R.string.settings_update_available) else version,
-            highlight = updateAvailable,
-        ) { onOpen(SettingsDestination.Updates) }
-        SettingsLink(R.string.settings_about_zeekrmate, Icons.Outlined.Info) { onOpen(SettingsDestination.About) }
     }
 }
 
 @Composable
-private fun SettingsHeading(text: String) {
-    Text(
-        text.uppercase(Locale.getDefault()),
-        modifier = Modifier.padding(top = 14.dp, bottom = 2.dp).semantics { heading() },
-        fontWeight = FontWeight.SemiBold, fontSize = 12.sp, letterSpacing = 1.sp, color = Brand.muted,
+private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        StudioCardTitle(title)
+        SettingsRows(content)
+    }
+}
+
+@Composable
+internal fun SettingsRows(content: @Composable ColumnScope.() -> Unit) {
+    StudioCard(
+        padding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+        spacing = 4.dp,
+        content = content,
     )
 }
 
@@ -161,7 +183,7 @@ private fun SettingsHeading(text: String) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SettingsLink(
-    title: Int, icon: ImageVector? = null, value: String? = null, highlight: Boolean = false, onClick: () -> Unit,
+    title: Int, icon: ImageVector? = null, value: String, highlight: Boolean = false, onClick: () -> Unit,
 ) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(MaterialTheme.shapes.small)
@@ -175,29 +197,31 @@ internal fun SettingsLink(
         ) {
             Text(stringResource(title), Modifier.align(Alignment.CenterVertically).padding(end = 8.dp),
                 fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
-            if (value != null) {
-                Text(value, Modifier.align(Alignment.CenterVertically), fontSize = 13.sp,
-                    color = if (highlight) Brand.accent else Brand.muted)
-            }
+            Text(value, Modifier.align(Alignment.CenterVertically), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                color = if (highlight) Brand.accent else Brand.muted)
         }
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Brand.faint, modifier = Modifier.size(22.dp))
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SettingsDetail(
     modifier: Modifier, title: String, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(modifier.fillMaxSize().semantics { paneTitle = title }) {
-        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 20.dp).heightIn(min = 58.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.nav_back), tint = Brand.text)
-            }
-            Text(title, Modifier.semantics { heading() }, color = Brand.text, fontFamily = Brand.display,
-                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        }
-        StudioPage(Modifier.weight(1f).imePadding(), content)
+        CenterAlignedTopAppBar(
+            title = { Text(title) },
+            navigationIcon = {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.nav_back))
+                }
+            },
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = Brand.bg),
+            // The parent scaffold has already applied the status bar inset.
+            windowInsets = WindowInsets(0, 0, 0, 0),
+        )
+        StudioPage(Modifier.weight(1f).imePadding(), content = content)
     }
 }
 
@@ -205,8 +229,9 @@ internal fun SettingsDetail(
 internal fun SettingsVehiclePreview(model: CarModel, paint: PaintColor, grille: GrilleFinish) {
     val context = LocalContext.current.applicationContext
     val renderKey = model.heroRenderKey(grille)
-    val image by produceState<ImageBitmap?>(null, renderKey, paint.color) {
-        value = Hero3dAssets.preview(context, renderKey, paint.color, model.renderAsset)?.asImageBitmap()
+    var image by remember(model.key) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(renderKey, paint.color, model.renderAsset) {
+        image = Hero3dAssets.preview(context, renderKey, paint.color, model.renderAsset)?.asImageBitmap()
     }
     // Reserve the preview space before decoding to avoid moving the pickers under a tap.
     if (model.renderAsset != null || image != null) {

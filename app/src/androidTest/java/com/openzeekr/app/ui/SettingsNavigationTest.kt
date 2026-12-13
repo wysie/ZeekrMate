@@ -43,13 +43,13 @@ class SettingsNavigationTest {
 
     @After fun cleanUp() { app.deleteSharedPreferences(name) }
 
-    private fun show(theme: String, scale: Float = 1f, owner: Boolean = true, onOpen: (String) -> Unit = {}) {
+    private fun show(theme: String, scale: Float = 1f, owner: Boolean = true, model: String = "009", onOpen: (String) -> Unit = {}) {
         store.update {
             SecretsConfig(accessToken = "fixture", userId = "sample", vin = "TEST009", carNickname = "Hulk",
                 regionCode = "SEA", countryCode = "SG", isOwner = owner, slideToUnlock = true,
                 distanceUnit = "km", pressureUnit = "bar", tempUnit = "c", theme = theme)
         }
-        val info = VehicleInfo("009", "I43", null, null, null, isOwner = owner, vin = "TEST009")
+        val info = VehicleInfo(model, if (model == "009") "I43" else null, null, null, null, isOwner = owner, vin = "TEST009")
         compose.setContent {
             val config by store.config.collectAsState()
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) {
@@ -82,12 +82,18 @@ class SettingsNavigationTest {
     @Test fun darkVehicleAppearanceAndAccount() {
         show(ThemeKeys.DARK)
         compose.onNodeWithText("Signed in · Singapore").assertIsDisplayed()
-        compose.onNodeWithText("HULK · ZEEKR 009").assertIsDisplayed()
+        compose.onNodeWithText("Hulk · Zeekr 009").assertIsDisplayed()
         compose.onNodeWithText("Mineral Green").assertIsDisplayed()
         compose.onNodeWithText("Slide to unlock").assertIsOn()
         compose.onNodeWithText("HTTP logging").assertDoesNotExist()
         preview("dark")
-        tap("Vehicle appearance")
+        compose.onNodeWithText("About ZeekrMate").performScrollTo().assertIsDisplayed()
+        preview("support")
+        tap("About ZeekrMate")
+        compose.onNodeWithText("ZeekrMate on GitHub").assertIsDisplayed()
+        back()
+        compose.onNodeWithText("About ZeekrMate").assertIsDisplayed()
+        tap("Paint & grille")
         compose.waitUntil(5000) {
             compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Zeekr 009")).fetchSemanticsNodes().isNotEmpty()
         }
@@ -167,17 +173,27 @@ class SettingsNavigationTest {
         assertEquals(false, store.current().devMode)
     }
 
+    @Test fun paintOnlyCarOmitsGrilleOnBothScreens() {
+        show(ThemeKeys.DARK, model = "7X")
+        compose.onNodeWithText("Paint & grille").assertDoesNotExist()
+        tap("Paint colour")
+        compose.onNodeWithText("Vehicle appearance").assertIsDisplayed()
+        compose.onNodeWithText("Paint colour").assertIsDisplayed()
+        compose.onNodeWithText("Grille finish").assertDoesNotExist()
+    }
+
     @Test fun classicControlsAndVehicleSwitch() {
         show(ThemeKeys.CLASSIC)
         tap("Slide to unlock")
         assertEquals(false, store.current().slideToUnlock)
+        preview("classic")
         tap("Quick actions & widget")
         compose.onNodeWithText("Customise controls").assertIsDisplayed()
         instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-        tap("Vehicle appearance")
+        tap("Paint & grille")
         compose.runOnIdle { store.update { it.copy(vin = "SECOND", carNickname = "") } }
         compose.onNodeWithText("Grille finish").assertDoesNotExist()
         compose.onNodeWithText("Mineral Green").assertDoesNotExist()
-        compose.onNodeWithText("Vehicle appearance").assertDoesNotExist()
+        compose.onNodeWithText("Paint & grille").assertDoesNotExist()
     }
 }
