@@ -4,6 +4,76 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ApproachArrivalTest {
+    private fun ApproachArrival.read(at: Long, raw: Int, filtered: Int = raw, vin: String? = "009",
+                                     enabled: Boolean = true, cooling: Boolean = false) =
+        connectedDeparture(at, vin, near = raw >= -65 && filtered >= -65,
+            far = raw <= -75 && filtered <= -75, rawFar = raw <= -75, cooling = cooling, lockEnabled = enabled)
+
+    @Test fun tripThenWalkingAwayWithTheLinkUpRequestsOneCheckWithoutAPriorAutoUnlock() {
+        val a = ApproachArrival()
+        // 17:46:08 Home cleared, key ready at 17:46:21. No near samples before walking.
+        a.onTripFromHome("009", 8_145L)
+        a.onAuthenticatedLink("009", 21_634L)
+        a.clearRange() // The first RSSI read timed out.
+        val samples = listOf(
+            Triple(189_635L, -81, -81), Triple(192_638L, -80, -80), Triple(195_640L, -76, -77),
+            Triple(195_841L, -85, -82), Triple(198_845L, -85, -83), Triple(201_849L, -91, -87),
+            Triple(275_009L, -95, -91), Triple(278_009L, -73, -80),
+        )
+        val checks = samples.mapNotNull { (at, raw, filtered) ->
+            a.onAuthenticatedLink("009", at)
+            assertFalse(a.sample(at, filtered >= -65, filtered <= -75, eligible = true, blocked = false))
+            a.read(at, raw, filtered)?.let { at to it }
+        }
+        assertEquals(listOf(195_640L to ApproachArrival.Departure("009", true)), checks)
+        assertFalse(a.unlockedByApproach)
+        assertFalse(a.sample(281_013L, true, false, true, false))
+        assertTrue(a.sample(282_026L, true, false, true, false))
+    }
+
+    @Test fun anotherKeyCanStartTheEncounterEvenIfPhoneUnlockIsDisabled() {
+        val a = ApproachArrival()
+        assertNull(a.read(0, -52))
+        assertNull(a.read(1_000, -52))
+        assertNull(a.read(2_000, -80))
+        assertNull(a.read(3_000, -73, -78)) // Only filtered far.
+        assertNull(a.read(4_000, -81))
+        assertNull(a.read(7_000, -83))
+        assertEquals(ApproachArrival.Departure("009", true), a.read(9_000, -83))
+        for (at in 10_000L..20_000L step 1_000L) assertNull(a.read(at, -90))
+    }
+
+    @Test fun distantStartupDisabledSwitchResetAndManualLockCannotTriggerACheck() {
+        for (case in listOf("far", "spike", "disabled", "other", "lost", "reset", "locked", "unidentified")) {
+            val a = ApproachArrival()
+            if (case != "far") a.read(0, -55)
+            if (case != "far" && case != "spike") a.read(1_000, -55)
+            when (case) {
+                "lost" -> a.onAuthenticatedDrop("009", 1_100, 5_000)
+                "locked" -> a.onVehicleLocked("009", 1_100, 1_100, manual = true)
+                "reset" -> a.reset()
+            }
+            val vin = when (case) { "other" -> "7X"; "unidentified" -> null; else -> "009" }
+            for (t in 2_000L..12_000L step 1_000L)
+                assertNull(case, a.read(t, -88, vin = vin, enabled = case != "disabled"))
+        }
+    }
+
+    @Test fun twoKeysCannotContributeHalfOfTheSameNearSignal() {
+        val a = ApproachArrival()
+        a.read(0, -52, vin = "009")
+        a.read(1_000, -52, vin = "7X")
+        for (t in 2_000L..10_000L step 1_000L) assertNull(a.read(t, -88, vin = "7X"))
+    }
+
+    @Test fun ourConfirmedUnlockKeepsTheFastPathAndNeverRunsTheExtraCheck() {
+        val a = ApproachArrival()
+        a.onUnlockConfirmed("009", 10)
+        assertNull(a.read(2_000, -80))
+        assertEquals(ApproachArrival.Departure("009", false), a.read(2_500, -82))
+        for (at in 3_000L..12_000L step 1_000L) assertNull(a.read(at, -90))
+    }
+
     @Test fun resumingDuringADriveIsNotAnotherApproachOrASyntheticUnlock() {
         val a = ApproachArrival()
         a.onTripFromHome("009", 99_000L)

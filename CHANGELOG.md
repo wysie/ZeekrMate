@@ -3,6 +3,13 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.32
+
+- **Walk-away lock in Phone mode** can now lock the car after a drive or after you used another key, even when Bluetooth stays connected. After five seconds of consistently weak signal, ZeekrMate checks that the car is parked and unlocked before sending the command.
+- If ZeekrMate can’t confirm the car’s status during that check, it alerts you to check the lock.
+- **Approach unlock** now refreshes a stale report even if a location check just finished. It still requires a parked, locked report from the last 15 seconds.
+- Your passive entry mode and exclusion zones stay the same.
+
 ## ZeekrMate 0.4.31
 
 - Choose **Phone**, **Car** or **Manual** under **Security → Digital key → Passive entry**. Your existing phone settings and calibration carry over.

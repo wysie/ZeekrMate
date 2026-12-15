@@ -4,6 +4,7 @@ package com.openzeekr.app.ble
  * sample can start an unlock. A timer or a Bluetooth connection alone cannot do so. */
 internal class ApproachArrival {
     private val returnSignal = SignalDwell(durationMs = RETURN_DWELL_MS, maxGapMs = RETURN_GAP_MS)
+    private val nearbySignal = SignalDwell(durationMs = RETURN_DWELL_MS, maxGapMs = RETURN_GAP_MS)
     private val departureSignal = SignalDwell(durationMs = 5_000, maxGapMs = 4_500)
     private val connectedWalkAway = SignalDwell(durationMs = PROBE_READ_MS, maxGapMs = 1_500)
     private var departureProbeAt: Long? = null
@@ -17,8 +18,10 @@ internal class ApproachArrival {
         private set
     val waitingForDeparture get() = waitingForDepartureVin != null
     // Connecting to the key while leaving an exclusion is not walking up to the car.
-    // This only suppresses an arrival. It cannot arm a lock or stand in for a BLE session.
+    // The trip can justify a departure check, never a command by itself.
     private var ridingVin: String? = null
+    private var rangeVin: String? = null
+    private var wasNearby = false
     private var reconnectUntil: Long? = null
     private var confirmingReturn = false
     private var acted = false
@@ -57,6 +60,8 @@ internal class ApproachArrival {
     }
 
     fun onAuthenticatedDrop(vin: String, now: Long, lossDelay: Long) {
+        rangeVin = null
+        wasNearby = false
         if (ridingVin == vin) reconnectUntil = now + lossDelay
     }
 
@@ -67,6 +72,7 @@ internal class ApproachArrival {
     }
 
     fun onDeparture() {
+        wasNearby = false
         ridingVin = null
         reconnectUntil = null
         unlockedVin = null
@@ -96,6 +102,7 @@ internal class ApproachArrival {
     }
 
     fun clearRange() {
+        nearbySignal.reset()
         departureSignal.reset()
         connectedWalkAway.reset()
         lastDistantAt = null
@@ -105,6 +112,34 @@ internal class ApproachArrival {
     fun quietReadDelayMs(now: Long): Long {
         val start = departureProbeAt ?: return QUIET_READ_MS
         return if (now - start in 0L until PROBE_WINDOW_MS) PROBE_READ_MS else QUIET_READ_MS
+    }
+
+    data class Departure(val vin: String, val needsReport: Boolean)
+
+    /** The motion sensor may wake us when we are already far after a drive. A ride
+     * or an authenticated near sample allows one status check on sustained departure.
+     * Only our own confirmed unlock qualifies for the fast path. */
+    fun connectedDeparture(
+        now: Long, vin: String?, near: Boolean, far: Boolean, rawFar: Boolean,
+        cooling: Boolean, lockEnabled: Boolean,
+    ): Departure? {
+        if (rangeVin != vin) {
+            rangeVin = vin
+            wasNearby = false
+            clearRange()
+        }
+        val canObserve = lockEnabled && !vin.isNullOrBlank() && !waitingForDeparture
+        if (!canObserve) wasNearby = false
+        if (nearbySignal.sample(now, canObserve && near)) wasNearby = true
+        // observeRange clears the trip guard when the departure completes.
+        val confirmed = unlockedVin
+        val candidate = confirmed ?: ridingVin ?: vin?.takeIf { wasNearby }
+        val departed = observeRange(now, near, far, probeOnWeakSignal = lockEnabled && rawFar,
+            actionCoolingDown = cooling, walkAwayEnabled = lockEnabled)
+        if (!departed || candidate == null) return null
+        if (confirmed != null || wasNearby) onDeparture()
+        if (!canObserve || candidate != vin) return null
+        return Departure(candidate, needsReport = confirmed == null)
     }
 
     /** An unlocked car can lock on closely spaced far readings. After a lock at the door,

@@ -164,15 +164,24 @@ internal class EncounterParkingRead(
     private val now: () -> Long = { android.os.SystemClock.elapsedRealtime() },
     private val timeoutMs: Long = 3_000L,
 ) {
-    class Read(val target: ParkingTarget, val startedAt: Long, var departure: Boolean) {
+    class Read(val target: ParkingTarget, val startedAt: Long, var departure: Boolean, var forAction: Boolean) {
+        var report: VehicleSnapshot? = null
         // A late transport response must also be ignored after switching away and back.
         suspend fun accepts(selected: ParkingTarget?) = currentCoroutineContext().isActive && selected == target
     }
     private var current: Read? = null
     private var pending: Job? = null
 
+    /** Return only the response to this lookup. A failed, cancelled or superseded
+     * lookup must never fall back to the last dashboard reading. */
+    suspend fun result(job: Job?): VehicleSnapshot? {
+        if (job == null) return null
+        job.join()
+        return if (job === pending && !job.isCancelled) current?.report else null
+    }
+
     fun start(
-        target: ParkingTarget, verifyDeparture: Boolean = false, verifyApproach: Boolean = false,
+        target: ParkingTarget, verifyDeparture: Boolean = false, forAction: Boolean = false,
         read: suspend (Read) -> Unit,
     ): Job {
         val at = now()
@@ -183,15 +192,17 @@ internal class EncounterParkingRead(
             // still running, preserve the departure check when that shared response arrives.
             if (job.isActive) {
                 if (verifyDeparture) previous.departure = true
+                if (forAction) previous.forAction = true
                 return job
             }
-            // A parking lookup made at first radio contact can predate an approach by
-            // minutes. Share a simultaneous near-entry check, including its timeout.
-            val reuseMs = if (verifyApproach) timeoutMs else 90_000L
-            if (!verifyDeparture && at - previous.startedAt <= reuseMs) return job
+            // A completed location lookup can contain stale vehicle data even if it
+            // finished a moment ago. Give the action its own single, bounded refresh.
+            val reuse = if (forAction) previous.forAction && at - previous.startedAt <= timeoutMs
+                else at - previous.startedAt <= 90_000L
+            if (!verifyDeparture && reuse) return job
         }
         job?.cancel()
-        val check = Read(target, at, verifyDeparture)
+        val check = Read(target, at, verifyDeparture, forAction)
         current = check
         return scope.launch {
             // A blocking transport may take time to cancel. End the approach wait at its deadline.

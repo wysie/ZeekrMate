@@ -26,21 +26,37 @@ internal class ApproachVehicleCheck(
     }
 
     /** Call again immediately before writing, after any location or Bluetooth wait. */
-    fun state(): State {
-        val report = snapshot()?.takeIf { it.vin == vin && it.error == null } ?: return State.UNAVAILABLE
-        val at = report.status?.updateTime ?: return State.INCOMPLETE
-        if (at <= 0L || now() - at !in 0L..MAX_REPORT_AGE_MS) return State.STALE
-        val basic = report.status.basicVehicleStatus
-        val engine = basic?.engineStatus?.trim()?.takeIf { it.isNotEmpty() }
-        if ((basic?.speed ?: 0) > 0 || (engine != null && !engine.equals("engine-off", true))) return State.IN_USE
-        return when {
-            report.locked == false -> State.UNLOCKED
-            report.locked == true && engine != null && basic.speed == 0 -> State.PARKED_LOCKED
-            else -> State.INCOMPLETE
-        }
-    }
+    fun state(): State = assess(vin, snapshot(), now(), departure = false)
 
-    private companion object {
-        const val MAX_REPORT_AGE_MS = 15_000L
+    companion object {
+        private const val MAX_REPORT_AGE_MS = 15_000L
+        // The 009 log shows reports about a minute apart. This longer window applies only
+        // to the result of a new read on departure, never to permission to unlock.
+        private const val DEPARTURE_REPORT_AGE_MS = 60_000L
+
+        fun departureState(vin: String, response: VehicleSnapshot?, latest: VehicleSnapshot?, now: Long,
+                           lastLockAt: Long? = null): State {
+            if (response == null || latest?.vin != vin || latest.error != null || latest.status != response.status)
+                return State.UNAVAILABLE
+            if (lastLockAt != null && (response.status?.updateTime ?: 0L) <= lastLockAt) return State.STALE
+            return assess(vin, response, now, departure = true)
+        }
+
+        private fun assess(vin: String, snapshot: VehicleSnapshot?, now: Long, departure: Boolean): State {
+            val report = snapshot?.takeIf { it.vin == vin && it.error == null } ?: return State.UNAVAILABLE
+            val at = report.status?.updateTime ?: return State.INCOMPLETE
+            val maxAge = if (departure) DEPARTURE_REPORT_AGE_MS else MAX_REPORT_AGE_MS
+            if (at <= 0L || now - at !in 0L..maxAge) return State.STALE
+            val basic = report.status.basicVehicleStatus
+            val engine = basic?.engineStatus?.trim()?.takeIf { it.isNotEmpty() }
+            if ((basic?.speed ?: 0) > 0 || (engine != null && !engine.equals("engine-off", true))) return State.IN_USE
+            // An unlocked reading alone vetoes an approach, but cannot authorize a lock.
+            val parked = engine != null && basic.speed == 0
+            return when {
+                report.locked == false && (parked || !departure) -> State.UNLOCKED
+                report.locked == true && parked -> State.PARKED_LOCKED
+                else -> State.INCOMPLETE
+            }
+        }
     }
 }

@@ -225,9 +225,15 @@ approach. It waits for you to leave and return before trying again. A brief sign
 dip or reconnect won’t trigger another unlock. If the car is asleep or the phone is
 offline, you can still unlock manually with the Bluetooth key.
 
-**Walk-away lock** has its own signal threshold and link-loss check. Both automatic
-actions pause when the car is parked in an exclusion zone. These settings control
-the phone’s digital key. The car’s own passive entry settings are separate.
+**Walk-away lock** can also work after a drive or when another key unlocked the
+car. If Bluetooth stays connected, five seconds of consistently weak readings
+trigger one status check. For this check, ZeekrMate accepts a report up to
+60 seconds old showing the car unlocked, stationary and powered off. If the
+reading is missing or too old, you’ll get a reminder to check the lock.
+
+The faster lock after ZeekrMate’s own automatic unlock and the separate check
+after a lost connection still apply. Both automatic actions pause when the car
+is parked in an exclusion zone. The car’s own passive entry settings are separate.
 
 When Bluetooth is already connected or waiting for the car to come into range,
 the reconnect service waits for changes. It uses an eight-second retry delay

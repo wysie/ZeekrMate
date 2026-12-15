@@ -5,6 +5,8 @@ import com.openzeekr.app.net.model.AdditionalStatusVo
 import com.openzeekr.app.net.model.BasicVehicleStatusVo
 import com.openzeekr.app.net.model.DrivingSafetyStatusVo
 import com.openzeekr.app.net.model.VehicleStatusBean
+import com.openzeekr.app.remote.EncounterParkingRead
+import com.openzeekr.app.remote.ParkingTarget
 import com.openzeekr.app.remote.VehicleSnapshot
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
@@ -25,6 +27,53 @@ class ApproachVehicleCheckTest {
             updateTime = at,
         ), checkedAt = now,
     )
+
+    @Test fun departureRequiresAConfirmedParkedUnlockedCarFromTheNewLookup() {
+        val parked = report(locked = "0", at = now - 27_000)
+        assertEquals(State.UNLOCKED, ApproachVehicleCheck.departureState(vin, parked, parked, now))
+        assertEquals(State.STALE, ApproachVehicleCheck(vin, { parked }, {}, { now }).state())
+        assertEquals(State.STALE, ApproachVehicleCheck.departureState(vin, parked, parked, now, now - 10_000))
+        for ((snapshot, expected) in listOf(
+            report(locked = "0", at = now - 60_000) to State.UNLOCKED,
+            report(locked = "0", at = now - 60_001) to State.STALE,
+            report(locked = "0", at = now + 1) to State.STALE,
+            report(locked = "0", at = null) to State.INCOMPLETE,
+            report(locked = "0", engine = null) to State.INCOMPLETE,
+            report(locked = "0", speed = null) to State.INCOMPLETE,
+            report(locked = "0", speed = -1) to State.INCOMPLETE,
+            report(locked = "0", speed = 10) to State.IN_USE,
+            report(locked = "0", engine = "engine-on") to State.IN_USE,
+            report(locked = null) to State.INCOMPLETE,
+            report() to State.PARKED_LOCKED,
+            parked.copy(vin = "7X") to State.UNAVAILABLE,
+            parked.copy(error = "timeout") to State.UNAVAILABLE,
+            null to State.UNAVAILABLE,
+        )) assertEquals(expected, ApproachVehicleCheck.departureState(vin, snapshot, snapshot, now))
+        assertEquals(State.UNAVAILABLE, ApproachVehicleCheck.departureState(vin, null, parked, now))
+        assertEquals(State.UNAVAILABLE, ApproachVehicleCheck.departureState(vin, parked, report(), now))
+        assertEquals(State.UNAVAILABLE, ApproachVehicleCheck.departureState(vin, parked, null, now))
+    }
+
+    @Test fun aStalePreliminaryReportGetsOneActionReadAndOnlyFreshParkedLockedCanUnlock() = runBlocking {
+        val target = ParkingTarget("driver", "account", "server", vin, emptyList())
+        for (fresh in listOf(false, true)) {
+            val lookup = EncounterParkingRead(this, now = { now })
+            var snapshot = report(locked = "0", at = now - 52_530)
+            lookup.start(target) { it.report = snapshot }.join()
+            now += 1_013
+            var queries = 0
+            val check = ApproachVehicleCheck(vin, { snapshot }, {
+                lookup.result(lookup.start(target, forAction = true) {
+                    queries++
+                    if (fresh) snapshot = report()
+                    it.report = snapshot
+                })
+            }, { now })
+            repeat(3) { check.refreshIfNeeded() }
+            assertEquals(1, queries)
+            assertEquals(fresh, ApproachArrival().permitsUnlock(vin, check.state()))
+        }
+    }
 
     @Test fun aFreshReportDecidesWithoutWaitingOrFetching() = runBlocking {
         for ((snapshot, expected) in listOf(
