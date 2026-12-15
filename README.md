@@ -182,6 +182,11 @@ inbox still loads the full page.
 
 ## Proximity unlock / walk-away lock
 
+The phone and watch check each Bluetooth advertisement against the vehicle
+linked to your digital key before connecting. A nearby car with a stronger
+signal or a similar Bluetooth name is ignored. If setup fails, ZeekrMate
+closes the failed connection so it can try again.
+
 Choose who handles passive entry under **Security → Digital key → Passive entry**.
 
 - **Phone** uses Bluetooth signal strength and your distance settings. Approach

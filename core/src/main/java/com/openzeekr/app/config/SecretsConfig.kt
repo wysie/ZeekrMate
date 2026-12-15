@@ -199,7 +199,7 @@ data class SecretsConfig(
     val calibInsideRssi: Int = 0,
     /**
      * Hardware-offloaded presence scan: when idle (no live DK session), hand the car's
-     * advert filter (0xFDFD / company 0x06FE) to the Bluetooth controller via a
+     * advert filter (Zeekr manufacturer and VIN suffix) to the Bluetooth controller via a
      * PendingIntent scan and let the CPU sleep. The controller wakes us with FIRST_MATCH
      * when the car comes into range; we only hold a wakelock + a live GATT while actually
      * engaged. This removes the always-on PARTIAL_WAKE_LOCK that drained the battery while

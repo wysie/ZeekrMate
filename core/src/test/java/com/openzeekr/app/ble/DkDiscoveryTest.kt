@@ -1,0 +1,244 @@
+package com.openzeekr.app.ble
+
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
+import android.bluetooth.BluetoothGattService
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.bluetooth.le.BluetoothLeScanner
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanRecord
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
+import android.content.Context
+import com.openzeekr.app.ble.DkBleManager.State
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Test
+import org.mockito.ArgumentCaptor
+import org.mockito.Mockito.*
+import java.util.UUID
+
+// Synthetic manufacturer payloads. The tags were calculated independently with OpenSSL.
+internal object TestCar {
+    const val VIN = "ZTEST123456789063"
+    const val OTHER_VIN = "ZTEST123456780063"
+    const val PAYLOAD = "000100003633ccb16b850123456789abcdef"
+    const val OTHER = "000100003633233625370123456789abcdef"
+    const val ROTATED = "00010000363366f3f7561032547698badcfe"
+
+    fun bytes(hex: String) = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+
+    fun key(vin: String = VIN): DkCredential {
+        val key = mock(DkCredential::class.java)
+        doReturn(vin).`when`(key).vin
+        return key
+    }
+
+    fun advert(
+        address: String = "02:00:00:00:00:01",
+        payload: String = PAYLOAD,
+        company: Int = 0x06fe,
+        rssi: Int = -65,
+    ): ScanResult {
+        val device = mock(BluetoothDevice::class.java)
+        doReturn(address).`when`(device).address
+        val record = mock(ScanRecord::class.java)
+        doReturn(bytes(payload)).`when`(record).getManufacturerSpecificData(company)
+        val result = mock(ScanResult::class.java)
+        doReturn(device).`when`(result).device
+        doReturn(record).`when`(result).scanRecord
+        doReturn(rssi).`when`(result).rssi
+        return result
+    }
+}
+
+class DkDiscoveryTest {
+    private val context = mock(Context::class.java)
+    private val scanner = mock(BluetoothLeScanner::class.java)
+    private val radio: DkBleManager
+    private val car = TestCar.advert()
+    private val other = TestCar.advert("02:00:00:00:00:02", TestCar.OTHER, rssi = -35)
+    private val foreign = TestCar.advert("02:00:00:00:00:03", company = 0x0bfe, rssi = -25)
+
+    init {
+        val manager = mock(BluetoothManager::class.java)
+        val adapter = mock(BluetoothAdapter::class.java)
+        doReturn(manager).`when`(context).getSystemService(Context.BLUETOOTH_SERVICE)
+        doReturn(adapter).`when`(manager).adapter
+        doReturn(true).`when`(adapter).isEnabled
+        doReturn(scanner).`when`(adapter).bluetoothLeScanner
+        radio = DkBleManager(context)
+        radio.setCredential(TestCar.key())
+    }
+
+    @After fun release() = radio.disconnect()
+
+    @Test fun fullVinAndIntactBroadcastRequiredEvenWhenSuffixMatches() {
+        val data = TestCar.bytes(TestCar.PAYLOAD)
+        fun match(payload: ByteArray?, vin: String = TestCar.VIN) = DkAdvertisement.match(vin) { payload }
+        assertArrayEquals(TestCar.bytes("0123456789abcdef"), match(data))
+        assertArrayEquals(TestCar.bytes("1032547698badcfe"), match(TestCar.bytes(TestCar.ROTATED)))
+        assertNull(match(data, TestCar.OTHER_VIN))
+        assertNull(match(data, ""))
+        assertNull(match(null))
+        for (size in 0..19) if (size != 18) assertNull(match(data.copyOf(size)))
+        for (i in 4..17) {
+            val corrupt = data.clone()
+            corrupt[i] = (corrupt[i].toInt() xor 1).toByte()
+            assertNull(match(corrupt))
+        }
+        val (prefix, mask) = DkAdvertisement.filter(TestCar.VIN)
+        assertArrayEquals(TestCar.bytes("000000003633"), prefix)
+        assertArrayEquals(TestCar.bytes("00000000ffff"), mask)
+    }
+
+    @Test fun strongerUnrelatedDevicesCannotClaimPresenceOrReplaceTheCache() {
+        assertNull(radio.primeFromPresence(listOf(other, foreign)))
+        assertFalse(radio.carInRange)
+        assertFalse(radio.reconnectLast())
+        assertSame(car, radio.primeFromPresence(listOf(foreign, car, other)))
+        assertTrue(radio.carInRange)
+        assertFalse(radio.onPresenceLost(listOf(foreign, other)))
+        assertTrue(radio.carInRange)
+        assertNull(radio.primeFromPresence(listOf(foreign)))
+        openLink()
+        assertArrayEquals(TestCar.bytes("0123456789abcdef"), radio.broadcastRnd())
+    }
+
+    @Test fun delayedLostAndEngageEventsDoNotSupersedeANewAddressOrKey() {
+        val rotated = TestCar.advert("02:00:00:00:00:04", TestCar.ROTATED)
+        radio.primeFromPresence(listOf(car))
+        radio.primeFromPresence(listOf(rotated))
+        assertFalse(radio.onPresenceLost(listOf(car)))
+        radio.engageFromPresence(car.device.address)
+        assertEquals(State.IDLE, radio.state.value)
+        radio.setCredential(TestCar.key(TestCar.OTHER_VIN))
+        assertFalse(radio.carInRange)
+        assertFalse(radio.reconnectLast())
+        assertNull(radio.primeFromPresence(listOf(car, rotated)))
+        assertSame(other, radio.primeFromPresence(listOf(other)))
+    }
+
+    private fun connectAnswer(result: ScanResult, gatt: BluetoothGatt?): ArgumentCaptor<BluetoothGattCallback> {
+        val callback = ArgumentCaptor.forClass(BluetoothGattCallback::class.java)
+        val device = result.device
+        doReturn(gatt).`when`(device).connectGatt(
+            eq(context), eq(false), callback.capture(), eq(BluetoothDevice.TRANSPORT_LE),
+        )
+        return callback
+    }
+
+    private fun openLink(): Pair<BluetoothGatt, BluetoothGattCallback> {
+        val gatt = mock(BluetoothGatt::class.java)
+        doReturn(true).`when`(gatt).requestMtu(247)
+        val callback = connectAnswer(car, gatt)
+        assertTrue(radio.reconnectLast())
+        assertEquals(State.CONNECTING, radio.state.value)
+        callback.value.onConnectionStateChange(gatt, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED)
+        assertEquals(State.CONNECTED, radio.state.value)
+        return gatt to callback.value
+    }
+
+    @Test fun failureClosesClientBeforeNextPresenceAndOldCallbacksCannotClearNewLink() {
+        radio.primeFromPresence(listOf(car))
+        val (old, callback) = openLink()
+        callback.onServicesDiscovered(old, BluetoothGatt.GATT_SUCCESS) // No digital key service.
+        verify(old).disconnect()
+        verify(old).close()
+        assertEquals(State.ERROR, radio.state.value)
+        assertFalse(radio.reconnectLast())
+        radio.primeFromPresence(listOf(car))
+        val (current, _) = openLink()
+        callback.onConnectionStateChange(old, 19, BluetoothProfile.STATE_DISCONNECTED)
+        callback.onServicesDiscovered(old, 133)
+        assertEquals(State.CONNECTED, radio.state.value)
+        verify(current, never()).close()
+    }
+
+    @Test fun discoveryRefusedReleasesClientEvenIfDisconnectThrows() {
+        radio.primeFromPresence(listOf(car))
+        val (gatt, callback) = openLink()
+        doThrow(SecurityException("permission revoked")).`when`(gatt).disconnect()
+        doReturn(false).`when`(gatt).discoverServices()
+        callback.onMtuChanged(gatt, 247, BluetoothGatt.GATT_SUCCESS)
+        verify(gatt).close()
+        assertEquals(State.ERROR, radio.state.value)
+        assertFalse(radio.reconnectLast())
+    }
+
+    @Test fun refusedClientDoesNotPublishPhantomConnecting() {
+        radio.primeFromPresence(listOf(car))
+        connectAnswer(car, null)
+        assertFalse(radio.reconnectLast())
+        assertEquals(State.ERROR, radio.state.value)
+        assertFalse(radio.reconnectLast())
+    }
+
+    @Test fun foregroundScanSkipsWrongCarAndIgnoresLateScanErrors() {
+        val settings = mock(ScanSettings::class.java)
+        mockConstruction(ScanSettings.Builder::class.java) { builder, _ ->
+            doReturn(builder).`when`(builder).setScanMode(anyInt())
+            doReturn(settings).`when`(builder).build()
+        }.use {
+            radio.connect(null, diagnostic = true)
+            val callback = ArgumentCaptor.forClass(ScanCallback::class.java)
+            verify(scanner).startScan(isNull(), eq(settings), callback.capture())
+            `when`(other.scanRecord!!.deviceName).thenReturn("Zeekr063")
+            `when`(foreign.scanRecord!!.deviceName).thenReturn("VOLVO316")
+            callback.value.onScanResult(1, foreign)
+            callback.value.onScanResult(1, other)
+            assertEquals(State.SCANNING, radio.state.value)
+            val gatt = mock(BluetoothGatt::class.java)
+            connectAnswer(car, gatt)
+            callback.value.onScanResult(1, car)
+            assertEquals(State.CONNECTING, radio.state.value)
+            callback.value.onScanFailed(2)
+            assertEquals(State.CONNECTING, radio.state.value)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    @Test fun failedHandshakeReleasesGattAndAnotherMatchCanConnect() = runBlocking {
+        mockConstruction(RealDkSession::class.java).use {
+            val session = radio.session as RealDkSession
+            doThrow(IllegalStateException("test rejection")).`when`(session).establish()
+            radio.primeFromPresence(listOf(car))
+            val (old, callback) = openLink()
+            val service = mock(BluetoothGattService::class.java)
+            val channel = mock(BluetoothGattCharacteristic::class.java)
+            val descriptor = mock(BluetoothGattDescriptor::class.java)
+            doReturn(service).`when`(old).getService(UUID.fromString(DkProtocol.SERVICE_UUID))
+            doReturn(channel).`when`(service).getCharacteristic(any(UUID::class.java))
+            doReturn(descriptor).`when`(channel).getDescriptor(any(UUID::class.java))
+            doReturn(true).`when`(old).setCharacteristicNotification(channel, true)
+            doAnswer {
+                callback.onDescriptorWrite(old, descriptor, BluetoothGatt.GATT_SUCCESS)
+                true
+            }.`when`(old).writeDescriptor(descriptor)
+            callback.onServicesDiscovered(old, BluetoothGatt.GATT_SUCCESS)
+            withTimeout(5_000) { radio.state.first { it == State.ERROR } }
+            assertTrue(radio.lastError.orEmpty().contains("test rejection"))
+            verify(old).close()
+            assertNull(radio.broadcastRnd())
+            assertFalse(radio.reconnectLast())
+            val fresh = TestCar.advert("02:00:00:00:00:04", TestCar.ROTATED)
+            val nextGatt = mock(BluetoothGatt::class.java)
+            val next = connectAnswer(fresh, nextGatt)
+            assertSame(fresh, radio.primeFromPresence(listOf(foreign, fresh)))
+            radio.engageFromPresence(fresh.device.address)
+            assertNotNull(next.value)
+            assertEquals(State.CONNECTING, radio.state.value)
+            assertArrayEquals(TestCar.bytes("1032547698badcfe"), radio.broadcastRnd())
+            callback.onConnectionStateChange(old, 19, BluetoothProfile.STATE_DISCONNECTED)
+            assertEquals(State.CONNECTING, radio.state.value)
+        }
+    }
+}

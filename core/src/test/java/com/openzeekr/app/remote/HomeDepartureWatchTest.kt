@@ -3,6 +3,7 @@ package com.openzeekr.app.remote
 import com.openzeekr.app.ble.ApproachArrival
 import com.openzeekr.app.net.model.BasicVehicleStatusVo
 import com.openzeekr.app.ble.DkBleManager
+import com.openzeekr.app.ble.TestCar
 import com.openzeekr.app.ble.WalkAwaySession
 import com.openzeekr.app.config.GeoZone
 import com.openzeekr.app.config.SecretsConfig
@@ -229,10 +230,12 @@ class HomeDepartureWatchTest {
     @Test fun presenceChangesReachTheWatchWithoutConnectingTheKey() {
         val radio = DkBleManager(android.content.ContextWrapper(null))
         assertFalse(radio.presence.value)
-        radio.onPresenceFound()
+        radio.setCredential(TestCar.key())
+        val results = listOf(TestCar.advert())
+        assertNotNull(radio.primeFromPresence(results))
         assertNotNull(target(nearby = radio.presence.value))
         assertEquals(DkBleManager.State.IDLE, radio.state.value)
-        radio.onPresenceLost()
+        assertTrue(radio.onPresenceLost(results))
         assertNull(target(nearby = radio.presence.value))
         assertFalse(radio.carInRange)
     }

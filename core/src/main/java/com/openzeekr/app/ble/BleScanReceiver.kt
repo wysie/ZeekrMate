@@ -47,22 +47,18 @@ class BleScanReceiver : BroadcastReceiver() {
             (intent.getParcelableArrayListExtra<ScanResult>(BluetoothLeScanner.EXTRA_LIST_SCAN_RESULT)
                 ?: emptyList())
 
-        // Pick the strongest advertiser (only our car should realistically match the 0xFDFD/0x06FE
-        // filter near us; identity is verified by the DK handshake regardless).
-        val best = results.maxByOrNull { it.rssi }
-        val mac = best?.device?.address
-        val rssi = best?.rssi
-
         when (callbackType) {
             ScanSettings.CALLBACK_TYPE_MATCH_LOST -> {
-                Logx.d("ble", "presence MATCH_LOST${if (mac != null) " $mac" else ""} — car out of range")
-                ble.onPresenceLost()   // ends the walk/idle reconnect window; never touches a live link
+                if (!ble.onPresenceLost(results)) return
+                Logx.d("ble", "presence MATCH_LOST — car out of range")
                 ProximityService.notifyPresenceLost(context)
             }
             else -> {
                 // FIRST_MATCH (or ALL_MATCHES fallback): the car just came into range.
                 val newEncounter = !ble.carInRange
-                ble.onPresenceFound()
+                val best = ble.primeFromPresence(results) ?: return
+                val mac = best.device.address
+                val rssi = best.rssi
                 // Keep the range hint for the phone to use when the watch returns the link.
                 if (!config.canConnectFromPresence(WearLinkArbiter.linkSuspended.value)) return
                 // Repeated advertisements while parked are not new evidence of travel.
@@ -82,8 +78,6 @@ class BleScanReceiver : BroadcastReceiver() {
                 // once the service's onStartCommand runs and manageWakeLock reacts to CONNECTING. Screen
                 // off, the CPU can suspend in that gap. Bridge it with a short self-expiring wakelock.
                 holdCpuForEngage(context)
-                // Hand the fresh device + broadcast-random to the connect, so it needs no follow-up scan.
-                ble.primeFromPresence(results)
                 if (!ProximityService.notifyPresent(context, mac)) {
                     // FGS start refused (background-start restriction): engage in-process anyway.
                     Logx.w("ble", "presence: service start refused - engaging directly from receiver")
