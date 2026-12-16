@@ -9,6 +9,100 @@ class ApproachArrivalTest {
         connectedDeparture(at, vin, near = raw >= -65 && filtered >= -65,
             far = raw <= -75 && filtered <= -75, rawFar = raw <= -75, cooling = cooling, lockEnabled = enabled)
 
+    @Test fun alreadyUnlocked009StartsOneVehicleCheckOnTheFirstSustainedDeparture() {
+        val a = ApproachArrival()
+        assertFalse(a.permitsUnlock("009", ApproachVehicleCheck.State.UNLOCKED))
+        // 18:10:50 through 18:11:02, relative to the start of the minute.
+        // The first weak stretch lasted only 401 ms. Both signals then recovered.
+        val samples = listOf(
+            Triple(50_801L, -63, -62), Triple(51_808L, -72, -69), Triple(52_815L, -65, -65),
+            Triple(53_823L, -76, -74), Triple(54_026L, -78, -76), Triple(54_226L, -79, -78),
+            Triple(54_427L, -77, -77), Triple(54_628L, -74, -75), Triple(54_841L, -72, -73),
+            Triple(55_043L, -71, -71), Triple(55_244L, -76, -74), Triple(55_446L, -79, -77),
+            Triple(55_648L, -79, -78), Triple(55_851L, -79, -78), Triple(56_052L, -79, -78),
+            Triple(56_254L, -79, -78), Triple(56_456L, -80, -79), Triple(59_457L, -83, -80),
+            Triple(62_460L, -87, -84),
+        )
+        val checks = samples.mapNotNull { (at, raw, filtered) -> a.read(at, raw, filtered)?.let { at to it } }
+        assertEquals(listOf(56_052L to ApproachArrival.Departure("009", true)), checks)
+    }
+
+    @Test fun firstWeakTripSampleSpeedsUpTheNextReadWithoutArmingAnUnlock() {
+        val a = ApproachArrival()
+        a.onTripFromHome("009", 0)
+        a.onAuthenticatedLink("009", 500)
+        assertNull(a.read(120_000L, -80))
+        assertEquals(500L, a.quietReadDelayMs(120_000L))
+        assertEquals(200L, a.quietReadDelayMs(120_000L, normalMs = 200L))
+        assertNull(a.read(120_499L, -80))
+        assertEquals(ApproachArrival.Departure("009", true), a.read(120_500L, -81))
+        assertEquals(3_000L, a.quietReadDelayMs(120_500L))
+        assertEquals(30_000L, a.quietReadDelayMs(120_500L, normalMs = 30_000L))
+        // An early check that fails or is cancelled must not turn an in-car bounce into an arrival.
+        for (t in 121_000L..123_000L step 500L) {
+            assertFalse(a.sample(t, true, false, true, false))
+            assertNull(a.read(t, -55))
+        }
+        assertNull(a.read(124_000L, -80))
+        assertEquals(ApproachArrival.Departure("009", true), a.read(124_500L, -81))
+    }
+
+    @Test fun sustainedProximityAllowsOneEarlyCheckAfterAnotherKeyUnlocks() {
+        val a = ApproachArrival()
+        assertNull(a.read(0, -52))
+        assertNull(a.read(1_000, -52))
+        assertNull(a.read(1_500, -80, filtered = -73))
+        assertEquals(500L, a.quietReadDelayMs(1_500))
+        assertNull(a.read(2_000, -80))
+        assertEquals(ApproachArrival.Departure("009", true), a.read(2_500, -80))
+        for (at in 3_000L..10_000L step 500L) assertNull(a.read(at, -80))
+    }
+
+    @Test fun reconnectDoesNotCombineWeakSamplesAcrossASessionBreak() {
+        val a = ApproachArrival()
+        a.onTripFromHome("009", 0)
+        a.onAuthenticatedLink("009", 500)
+        assertNull(a.read(1_000, -80))
+        a.onAuthenticatedDrop("009", 1_200, 5_000)
+        a.onAuthenticatedLink("009", 1_500)
+        assertNull(a.read(1_500, -80))
+        assertEquals(ApproachArrival.Departure("009", true), a.read(2_000, -80))
+        a.onAuthenticatedDrop("009", 2_200, 5_000)
+        a.onAuthenticatedLink("009", 2_500)
+        for (at in 2_500L..9_000L step 500L) assertNull(a.read(at, -83))
+    }
+
+    @Test fun connectedWalkAwayStillRequiresThisCarAndFreshPairedReadings() {
+        val a = ApproachArrival()
+        assertNull(a.read(0, -82)) // Distant startup
+        assertEquals(3_000L, a.quietReadDelayMs(0))
+        assertNull(a.read(1_000, -55))
+        assertNull(a.read(2_000, -55))
+        assertNull(a.read(3_000, -80))
+        assertNull(a.read(3_500, -80, filtered = -74))
+        assertNull(a.read(4_000, -80))
+        assertNull(a.read(4_500, -74, filtered = -80))
+        assertNull(a.read(5_000, -80))
+        a.clearRange()
+        assertNull(a.read(5_500, -80))
+        assertNull(a.read(6_000, -80, vin = "7X"))
+        assertNull(a.read(6_500, -80, vin = "7X"))
+        assertEquals(3_000L, a.quietReadDelayMs(6_500))
+    }
+
+    @Test fun manualLockAndRecentAutomaticUnlockKeepTheirGuards() {
+        val a = ApproachArrival()
+        assertTrue(a.onVehicleLocked("009", 1_000, 1_000, manual = true))
+        assertNull(a.read(1_100, -80))
+        assertNull(a.read(1_600, -80))
+        assertTrue(a.waitingForDeparture)
+        assertFalse(a.sample(2_000, true, false, true, false))
+        a.reset()
+        a.onUnlockConfirmed("009", 10_000)
+        for (at in 10_500L..14_500L step 500L) assertNull(a.read(at, -80, cooling = true))
+        assertEquals(ApproachArrival.Departure("009", false), a.read(15_000, -80))
+    }
+
     @Test fun tripThenWalkingAwayWithTheLinkUpRequestsOneCheckWithoutAPriorAutoUnlock() {
         val a = ApproachArrival()
         // 17:46:08 Home cleared, key ready at 17:46:21. No near samples before walking.

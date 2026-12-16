@@ -79,7 +79,7 @@ Legend: ✅ working & verified · 🟡 built but **unverified** (may or may not 
 | **Cloud remote control** (lock/unlock, climate, engine, charge, windows, flash/horn, sentry, …) | ✅ **Core verified** — commands accepted (`000000`) via the stock body shape + `X-SIGNATURE`; some commands are vehicle-state gated (e.g. refused at low battery SOC) so remain effectively unverified |
 | **Unified quick action** (BLE if a DK session is connected, else cloud) | ✅ Working |
 | **Foreground service** (keeps the DK BLE session connected; approach unlock/lock) | ✅ **Working at the car.** Sole owner of the DK link — holds it connected and reconnects on drop; releases it on request so the watch companion can borrow the car's single BLE slot (pause → act → resume), then reclaims it. Screen-off approach uses a hardware-offloaded presence scan (zero-CPU wake) |
-| **Proximity unlock / walk-away lock (RSSI)** | ✅ **Working at the car.** Rides the keep-alive session's connected-GATT RSSI with adaptive cadence (2 s idle → 250 ms burst near the threshold) + EMA smoothing; unlocks on approach and locks on walk-away (zone crossings + a link-loss walk-away lock when the session drops as you leave). Auto-retries a failed unlock by resetting the BLE link |
+| **Proximity unlock / walk-away lock (RSSI)** | In Phone mode, ZeekrMate uses Bluetooth signal strength and motion to detect an approach or departure. See [how Phone mode works](#how-phone-mode-works) for timing, vehicle checks and exclusion zones. |
 | **Vehicle status** | ✅ **Working (EU)** — single GET (`vehicle/status/latest?latest=false&target=new`), tolerant JSON map (lock/doors/SOC/range/climate/odometer/tyres/location). Handles this platform's quirks: SOC lives in `chargeLevel` (not blank `stateOfCharge`); charging derived from live `chargeIAct×chargeUAct` kW (the `isCharging` flag is wrong) |
 | **SIM data balance (ZeekrMate)** | The Sevenfold SIM Store (`rf-mall-h5.sf-universe.com`) provides the combined allowance, remaining data, and active plans, including paid plans, when Zeekr returns an authenticated store session. Other providers show basic vehicle-reported data usage when available. |
 | **Sentry footage / live view** | 🔴 **CN-only — not available on EU (or any overseas) gateway.** `sentinel-monitoring-service` is unrouted (gateway 404 `00A01`); our request is byte-identical to stock, so it's a server-side regional gap, not a client bug. **Hidden in the app for now; back-burner** — see below |
@@ -230,15 +230,18 @@ approach. It waits for you to leave and return before trying again. A brief sign
 dip or reconnect won’t trigger another unlock. If the car is asleep or the phone is
 offline, you can still unlock manually with the Bluetooth key.
 
-**Walk-away lock** can also work after a drive or when another key unlocked the
-car. If Bluetooth stays connected, five seconds of consistently weak readings
-trigger one status check. For this check, ZeekrMate accepts a report up to
-60 seconds old showing the car unlocked, stationary and powered off. If the
-reading is missing or too old, you’ll get a reminder to check the lock.
+**Walk-away lock** can start after about half a second of consistently weak
+Bluetooth readings while the key stays connected. After a drive or an unlock
+by another key, ZeekrMate checks the car once before locking. The report must
+be at most 60 seconds old and show the car unlocked, stationary and powered
+off. If the reading is missing or too old, you’ll get a reminder to check the
+lock. ZeekrMate can skip this extra check after its own confirmed auto-unlock.
 
-The faster lock after ZeekrMate’s own automatic unlock and the separate check
-after a lost connection still apply. Both automatic actions pause when the car
-is parked in an exclusion zone. The car’s own passive entry settings are separate.
+After a lock or unlock, a five-second cooldown helps prevent immediate reversals.
+If Bluetooth disconnects, the phone allows five seconds for it to reconnect.
+A brief dip in signal alone won’t enable another approach unlock after a drive
+or a manual lock at the door. Both automatic actions pause when the car is
+parked in an exclusion zone. The car’s own passive entry settings are separate.
 
 When Bluetooth is already connected or waiting for the car to come into range,
 the reconnect service waits for changes. It uses an eight-second retry delay

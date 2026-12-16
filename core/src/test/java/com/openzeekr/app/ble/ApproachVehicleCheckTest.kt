@@ -7,6 +7,7 @@ import com.openzeekr.app.net.model.DrivingSafetyStatusVo
 import com.openzeekr.app.net.model.VehicleStatusBean
 import com.openzeekr.app.remote.EncounterParkingRead
 import com.openzeekr.app.remote.ParkingTarget
+import com.openzeekr.app.remote.ProximityAction
 import com.openzeekr.app.remote.VehicleSnapshot
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
@@ -54,6 +55,22 @@ class ApproachVehicleCheckTest {
         assertEquals(State.UNAVAILABLE, ApproachVehicleCheck.departureState(vin, parked, null, now))
     }
 
+    @Test fun quickWalkAwayCannotReuseTheUnlockedReportFromApproach() = runBlocking {
+        val target = ParkingTarget("driver", "account", "server", vin, emptyList())
+        val lookup = EncounterParkingRead(this, now = { now })
+        val unlocked = report(locked = "0")
+        val approach = lookup.start(target, action = ProximityAction.APPROACH) { it.report = unlocked }
+        assertSame(unlocked, lookup.result(approach))
+        now += 600
+        val locked = report()
+        val departure = lookup.start(target, action = ProximityAction.WALK_AWAY) { it.report = locked }
+        assertNotSame(approach, departure)
+        assertSame(departure, lookup.start(target, action = ProximityAction.WALK_AWAY) { error("duplicate read") })
+        val response = lookup.result(departure)
+        assertEquals(State.PARKED_LOCKED, ApproachVehicleCheck.departureState(vin, response, locked, now))
+        assertNull(lookup.result(approach))
+    }
+
     @Test fun aStalePreliminaryReportGetsOneActionReadAndOnlyFreshParkedLockedCanUnlock() = runBlocking {
         val target = ParkingTarget("driver", "account", "server", vin, emptyList())
         for (fresh in listOf(false, true)) {
@@ -63,7 +80,7 @@ class ApproachVehicleCheckTest {
             now += 1_013
             var queries = 0
             val check = ApproachVehicleCheck(vin, { snapshot }, {
-                lookup.result(lookup.start(target, forAction = true) {
+                lookup.result(lookup.start(target, action = ProximityAction.APPROACH) {
                     queries++
                     if (fresh) snapshot = report()
                     it.report = snapshot

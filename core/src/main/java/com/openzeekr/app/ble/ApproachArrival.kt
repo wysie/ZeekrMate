@@ -21,7 +21,8 @@ internal class ApproachArrival {
     // The trip can justify a departure check, never a command by itself.
     private var ridingVin: String? = null
     private var rangeVin: String? = null
-    private var wasNearby = false
+    // Consumed by one status check. The trip guard can outlive that check.
+    private var checkOnDepartureVin: String? = null
     private var reconnectUntil: Long? = null
     private var confirmingReturn = false
     private var acted = false
@@ -45,6 +46,7 @@ internal class ApproachArrival {
      * pretending we sent an unlock or taking ownership of walk-away locking. */
     private fun holdUntilDeparture(vin: String) {
         ridingVin = vin
+        checkOnDepartureVin = vin
         reconnectUntil = null
         cancelRetry()
         clearRange()
@@ -61,8 +63,8 @@ internal class ApproachArrival {
 
     fun onAuthenticatedDrop(vin: String, now: Long, lossDelay: Long) {
         rangeVin = null
-        wasNearby = false
         if (ridingVin == vin) reconnectUntil = now + lossDelay
+        else checkOnDepartureVin = null
     }
 
     fun onAuthenticatedLink(vin: String, now: Long) {
@@ -72,7 +74,7 @@ internal class ApproachArrival {
     }
 
     fun onDeparture() {
-        wasNearby = false
+        checkOnDepartureVin = null
         ridingVin = null
         reconnectUntil = null
         unlockedVin = null
@@ -109,36 +111,44 @@ internal class ApproachArrival {
         departureProbeAt = null
     }
 
-    fun quietReadDelayMs(now: Long): Long {
-        val start = departureProbeAt ?: return QUIET_READ_MS
-        return if (now - start in 0L until PROBE_WINDOW_MS) PROBE_READ_MS else QUIET_READ_MS
+    fun quietReadDelayMs(now: Long, normalMs: Long = QUIET_READ_MS): Long {
+        val start = departureProbeAt ?: return normalMs
+        return if (now - start in 0L until PROBE_WINDOW_MS) minOf(PROBE_READ_MS, normalMs) else normalMs
     }
 
     data class Departure(val vin: String, val needsReport: Boolean)
 
-    /** The motion sensor may wake us when we are already far after a drive. A ride
-     * or an authenticated near sample allows one status check on sustained departure.
-     * Only our own confirmed unlock qualifies for the fast path. */
+    /** A trip or sustained authenticated proximity allows one check on departure.
+     * Only our own confirmed unlock can skip the vehicle check. */
     fun connectedDeparture(
         now: Long, vin: String?, near: Boolean, far: Boolean, rawFar: Boolean,
         cooling: Boolean, lockEnabled: Boolean,
     ): Departure? {
         if (rangeVin != vin) {
             rangeVin = vin
-            wasNearby = false
+            if (checkOnDepartureVin != vin) checkOnDepartureVin = null
             clearRange()
         }
         val canObserve = lockEnabled && !vin.isNullOrBlank() && !waitingForDeparture
-        if (!canObserve) wasNearby = false
-        if (nearbySignal.sample(now, canObserve && near)) wasNearby = true
+        if (!canObserve) checkOnDepartureVin = null
+        if (nearbySignal.sample(now, canObserve && near)) checkOnDepartureVin = vin
         // observeRange clears the trip guard when the departure completes.
         val confirmed = unlockedVin
-        val candidate = confirmed ?: ridingVin ?: vin?.takeIf { wasNearby }
-        val departed = observeRange(now, near, far, probeOnWeakSignal = lockEnabled && rawFar,
-            actionCoolingDown = cooling, walkAwayEnabled = lockEnabled)
+        val candidate = confirmed ?: checkOnDepartureVin
+        val eligible = canObserve && candidate == vin
+        val departed = observeRange(now, near, far, probeOnWeakSignal = rawFar,
+            actionCoolingDown = cooling, walkAwayEnabled = eligible)
         if (!departed || candidate == null) return null
-        if (confirmed != null || wasNearby) onDeparture()
-        if (!canObserve || candidate != vin) return null
+        if (ridingVin == null) {
+            onDeparture()
+        } else {
+            // A short dip can start a check, but must not rearm approach inside the car.
+            // Keep the longer departure evidence if the check is cancelled or inconclusive.
+            checkOnDepartureVin = null
+            departureProbeAt = null
+            connectedWalkAway.reset()
+        }
+        if (!eligible) return null
         return Departure(candidate, needsReport = confirmed == null)
     }
 
@@ -146,17 +156,17 @@ internal class ApproachArrival {
      * rearming approach still requires a sustained departure. A cooldown gates actions while
      * allowing the phone to collect fresh readings. */
     fun observeRange(now: Long, near: Boolean, far: Boolean, probeOnWeakSignal: Boolean = false,
-                     actionCoolingDown: Boolean = false, walkAwayEnabled: Boolean = true): Boolean {
+                     actionCoolingDown: Boolean = false, walkAwayEnabled: Boolean = unlockedByApproach): Boolean {
         // The first weak raw sample can precede the filtered crossing by a whole quiet read.
         // It can speed up observation, but only consecutive confirmed far samples count below.
-        if (near) {
+        if (near || !walkAwayEnabled) {
             departureProbeAt = null
-        } else if (unlockedByApproach && probeOnWeakSignal) {
+        } else if (probeOnWeakSignal) {
             val start = departureProbeAt
             if (start == null || now - start >= PROBE_WINDOW_MS + QUIET_READ_MS) departureProbeAt = now
         }
         val departed = departureSignal.sample(now, far)
-        val walkedAway = connectedWalkAway.sample(now, walkAwayEnabled && unlockedByApproach && far)
+        val walkedAway = connectedWalkAway.sample(now, walkAwayEnabled && far)
         if (near) lastDistantAt = null
         if (far && departureSignal.heldFor(now) >= RETURN_DWELL_MS) lastDistantAt = now
         if (actionCoolingDown) return false

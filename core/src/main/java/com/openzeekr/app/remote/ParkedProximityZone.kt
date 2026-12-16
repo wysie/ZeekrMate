@@ -158,13 +158,15 @@ internal class ParkedProximityZone(
     }
 }
 
-/** Presence, connection and the final approach check share one bounded vehicle-location read. */
+enum class ProximityAction { APPROACH, WALK_AWAY }
+
+/** Presence, connection and proximity actions can share one in-flight status read. */
 internal class EncounterParkingRead(
     private val scope: CoroutineScope,
     private val now: () -> Long = { android.os.SystemClock.elapsedRealtime() },
     private val timeoutMs: Long = 3_000L,
 ) {
-    class Read(val target: ParkingTarget, val startedAt: Long, var departure: Boolean, var forAction: Boolean) {
+    class Read(val target: ParkingTarget, val startedAt: Long, var departure: Boolean, var action: ProximityAction?) {
         var report: VehicleSnapshot? = null
         // A late transport response must also be ignored after switching away and back.
         suspend fun accepts(selected: ParkingTarget?) = currentCoroutineContext().isActive && selected == target
@@ -181,7 +183,7 @@ internal class EncounterParkingRead(
     }
 
     fun start(
-        target: ParkingTarget, verifyDeparture: Boolean = false, forAction: Boolean = false,
+        target: ParkingTarget, verifyDeparture: Boolean = false, action: ProximityAction? = null,
         read: suspend (Read) -> Unit,
     ): Job {
         val at = now()
@@ -192,17 +194,20 @@ internal class EncounterParkingRead(
             // still running, preserve the departure check when that shared response arrives.
             if (job.isActive) {
                 if (verifyDeparture) previous.departure = true
-                if (forAction) previous.forAction = true
+                if (action != null) previous.action = action
                 return job
             }
-            // A completed location lookup can contain stale vehicle data even if it
-            // finished a moment ago. Give the action its own single, bounded refresh.
-            val reuse = if (forAction) previous.forAction && at - previous.startedAt <= timeoutMs
-                else at - previous.startedAt <= 90_000L
+            // A quick walk-away can fall inside the approach cache window. Never
+            // authorize a lock from a lookup completed before the departure.
+            val reuse = when (action) {
+                null -> at - previous.startedAt <= 90_000L
+                ProximityAction.APPROACH -> previous.action == action && at - previous.startedAt <= timeoutMs
+                ProximityAction.WALK_AWAY -> false
+            }
             if (!verifyDeparture && reuse) return job
         }
         job?.cancel()
-        val check = Read(target, at, verifyDeparture, forAction)
+        val check = Read(target, at, verifyDeparture, action)
         current = check
         return scope.launch {
             // A blocking transport may take time to cancel. End the approach wait at its deadline.

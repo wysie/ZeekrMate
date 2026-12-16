@@ -48,14 +48,14 @@ class ParkedProximityZoneTest {
         now = 37_000L // The phone detected the car well before reaching the door.
         assertSame(first, lookup.start(target) { error("ordinary presence should reuse the result") })
         val reply = CompletableDeferred<Unit>()
-        val check = lookup.start(target, forAction = true) { reads++; reply.await() }
+        val check = lookup.start(target, action = ProximityAction.APPROACH) { reads++; reply.await() }
         assertNotSame(first, check)
         yield()
         assertSame(check, lookup.start(target) { error("duplicate Home read") })
-        assertSame(check, lookup.start(target, forAction = true) { error("duplicate approach read") })
+        assertSame(check, lookup.start(target, action = ProximityAction.APPROACH) { error("duplicate approach read") })
         reply.complete(Unit)
         check.join()
-        assertSame(check, lookup.start(target, forAction = true) { error("duplicate near-entry read") })
+        assertSame(check, lookup.start(target, action = ProximityAction.APPROACH) { error("duplicate near-entry read") })
         assertEquals(2, reads)
     }
 
@@ -67,11 +67,11 @@ class ParkedProximityZoneTest {
         assertSame(stale, lookup.result(near))
         now = 42_026L
         val fresh = VehicleSnapshot("009", checkedAt = now)
-        val action = lookup.start(target, forAction = true) { it.report = fresh }
+        val action = lookup.start(target, action = ProximityAction.APPROACH) { it.report = fresh }
         assertNotSame(near, action)
         assertSame(fresh, lookup.result(action))
         assertNull(lookup.result(near))
-        assertSame(action, lookup.start(target, forAction = true) { error("duplicate refresh") })
+        assertSame(action, lookup.start(target, action = ProximityAction.APPROACH) { error("duplicate refresh") })
         assertSame(action, lookup.start(target) { error("duplicate parking check") })
     }
 
@@ -81,13 +81,13 @@ class ParkedProximityZoneTest {
         val reply = CompletableDeferred<VehicleSnapshot>()
         val first = lookup.start(target) { it.report = reply.await() }
         yield()
-        val shared = lookup.start(target, forAction = true) { error("duplicate read") }
+        val shared = lookup.start(target, action = ProximityAction.APPROACH) { error("duplicate read") }
         val valid = VehicleSnapshot("009", checkedAt = now)
         reply.complete(valid)
         assertSame(first, shared)
         assertSame(valid, lookup.result(shared))
         now += 6_000
-        val failed = lookup.start(target, forAction = true) { /* transport failed */ }
+        val failed = lookup.start(target, action = ProximityAction.APPROACH) { /* transport failed */ }
         assertNull(lookup.result(failed))
         assertNull(lookup.result(shared))
         assertNull(lookup.result(null))

@@ -3,6 +3,7 @@ package com.openzeekr.app.ble
 import com.openzeekr.app.util.catchingFailure
 import com.openzeekr.app.config.ConfigStore
 import com.openzeekr.app.remote.ParkingTarget
+import com.openzeekr.app.remote.ProximityAction
 import com.openzeekr.app.remote.VehicleSnapshot
 import com.openzeekr.app.util.Logx
 import kotlinx.coroutines.CompletableDeferred
@@ -36,8 +37,8 @@ import kotlin.math.pow
  *  - **Hysteresis**: a walk-away needs sustained far readings. After an automatic lock decision,
  *    a return needs repeated near readings before it can supersede the departure.
  *  - **Cooldown**: after any action, ignore new triggers for [ACTION_COOLDOWN_MS].
- *  - **Adaptive cadence**: 200 ms burst polling while near a threshold or moving (cheap over an
- *    already-open link), 2 s when solidly far/near and steady (low power).
+ *  - **Adaptive cadence**: briefly sample at least every 500 ms for a possible walk-away
+ *    on an active connection. Motion and distance otherwise determine the interval.
  *
  * A sustained link loss follows the separate walk-away fallback after its reconnect grace period.
  *
@@ -78,7 +79,7 @@ class ProximityController(
     private val parkedInside: StateFlow<Boolean> = MutableStateFlow(false),
     private val clearLockAlert: () -> Unit = {},
     private val proximitySnapshot: () -> VehicleSnapshot? = { null },
-    private val refreshForProximity: suspend (String) -> VehicleSnapshot? = { null },
+    private val refreshForProximity: suspend (String, ProximityAction) -> VehicleSnapshot? = { _, _ -> null },
     private val onApproachUnlock: (vin: String, sentAt: Long) -> Unit = { _, _ -> },
     private val onAlreadyUnlocked: (vin: String) -> Unit = {},
 ) {
@@ -591,7 +592,7 @@ class ProximityController(
 
         Logx.d("prox", "rssi=$rssi ema=$smoothed ~${"%.1f".format(dist)}m " +
             "trend=${"%+.1f".format(trend)} zone=$zone armed=$armedUnlocked " +
-            "thr(u/l)=$unlockThresh/$lockThresh motion=${motion.state.value} next=${nextIntervalMs}ms")
+            "thr(u/l)=$unlockThresh/$lockThresh motion=${motion.state.value} base=${nextIntervalMs}ms")
 
         val nearForZone = cfg.proximityExclusionZones.isNotEmpty() && smoothed >= unlockThresh &&
             ble.state.value == DkBleManager.State.SESSION_READY
@@ -639,7 +640,13 @@ class ProximityController(
         val departure = arrival.connectedDeparture(
             tick, ble.session.establishedVin, near = rssi >= unlockThresh && smoothed >= unlockThresh,
             far = far, rawFar = rawFar, cooling = cooling, lockEnabled = cfg.phoneLockEnabled,
-        ) ?: return
+        )
+        if (departure == null) {
+            val next = arrival.quietReadDelayMs(tick, nextIntervalMs)
+            if (next < nextIntervalMs) Logx.d("prox", "possible walk-away, next=${next}ms")
+            nextIntervalMs = next
+            return
+        }
         Logx.d("prox", "walk-away detected (rssi=$smoothed, check vehicle=${departure.needsReport})")
         if (!departure.needsReport) {
             startLockLoop("walk-away-lock", departure.vin, openReturnWindow = true)
@@ -657,7 +664,7 @@ class ProximityController(
         farAsleep = false
         _wakeLockNeeded.value = true
         departureCheck = scope.launch {
-            val response = refreshForProximity(vin)
+            val response = refreshForProximity(vin, ProximityAction.WALK_AWAY)
             if (skipForExclusionZone("walk-away check")) return@launch
             val selected = store.current()
             if (!isActive || parkedInside.value || rpaBusy() || !selected.phoneLockEnabled ||
@@ -675,6 +682,7 @@ class ProximityController(
                     showUnconfirmedLock(vin, now)
                 return@launch
             }
+            arrival.onDeparture()
             sentryArmedThisLock = false
             startLockLoop("walk-away-lock", vin, openReturnWindow = true)
         }
@@ -686,7 +694,7 @@ class ProximityController(
         val owner = store.current()
         val targetVin = owner.vin.takeIf { it.isNotBlank() } ?: return
         approachUnlock.start(scope) {
-            val vehicle = ApproachVehicleCheck(targetVin, proximitySnapshot, { refreshForProximity(it) })
+            val vehicle = ApproachVehicleCheck(targetVin, proximitySnapshot, { refreshForProximity(it, ProximityAction.APPROACH) })
             fun canUnlock(): Boolean {
                 val selected = store.current()
                 if (!isActive || !approachUnlock.wanted || !selected.phoneUnlockEnabled ||

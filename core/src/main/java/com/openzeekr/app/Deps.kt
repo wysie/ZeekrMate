@@ -26,6 +26,7 @@ import com.openzeekr.app.remote.NavRepository
 import com.openzeekr.app.remote.OtaRepository
 import com.openzeekr.app.remote.ParkedProximityZone
 import com.openzeekr.app.remote.ParkingTarget
+import com.openzeekr.app.remote.ProximityAction
 import com.openzeekr.app.remote.RemoteControlRepository
 import com.openzeekr.app.remote.SentryRepository
 import com.openzeekr.app.remote.VehicleReading
@@ -192,14 +193,14 @@ class Deps(context: Context) {
         )
 
     // Bluetooth presence can trigger a vehicle check without presenting the key at Home.
-    internal fun recheckParkingOnEncounter(departure: ParkingTarget? = null, forAction: Boolean = false): Job? {
-        val target = parkingTarget(config.current(), departure != null, forAction) ?: return null
+    internal fun recheckParkingOnEncounter(departure: ParkingTarget? = null, action: ProximityAction? = null): Job? {
+        val target = parkingTarget(config.current(), departure != null, action != null) ?: return null
         if (departure != null && departure != target) return null
         if (departure != null) com.openzeekr.app.util.Logx.d("prox", "Phone outside exclusion with Bluetooth nearby, checking for travel")
-        return encounterZoneRead.start(target, verifyDeparture = departure != null, forAction = forAction) { check ->
+        return encounterZoneRead.start(target, verifyDeparture = departure != null, action = action) { check ->
             val report = control.status(target.vin) as? CallResult.Ok ?: return@start
             val current = config.current()
-            if (!check.accepts(parkingTarget(current, check.departure, check.forAction))) return@start
+            if (!check.accepts(parkingTarget(current, check.departure, check.action != null))) return@start
             vehicleState.recordReport(target.vin, report.value)
             val latest = vehicleState.snapshot.value
             recordParkingReport(current, latest)
@@ -235,8 +236,8 @@ class Deps(context: Context) {
             com.openzeekr.app.util.CarNotifier.cancelAlert(appCtx, com.openzeekr.app.util.CarNotifier.LOCK_ALERT_ID)
         },
         proximitySnapshot = { vehicleState.snapshot.value },
-        refreshForProximity = { vin ->
-            if (config.current().vin == vin) encounterZoneRead.result(recheckParkingOnEncounter(forAction = true))
+        refreshForProximity = { vin, action ->
+            if (config.current().vin == vin) encounterZoneRead.result(recheckParkingOnEncounter(action = action))
             else null
         },
         onApproachUnlock = vehicleState::onApproachUnlock,

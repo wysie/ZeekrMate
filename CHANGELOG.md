@@ -3,6 +3,11 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.37
+
+- **Faster walk-away lock in Phone mode.** With Bluetooth connected, ZeekrMate can start checking the car after about half a second of consistently weak readings, down from five seconds after a drive or an unlock by another key. The time to lock still depends on the car’s response.
+- A quick departure now gets a fresh vehicle check instead of reusing a completed approach check. The five-second cooldown after a lock or unlock, the Bluetooth reconnect grace period and exclusion zones are unchanged.
+
 ## ZeekrMate 0.4.36
 
 - **Digital key diagnostics** now show the phone and car settings for approach unlock and walk-away lock separately. Logs also show which mode was active, whether the Bluetooth key was authenticated and when ZeekrMate skipped unlocking because the car already reported unlocked.
