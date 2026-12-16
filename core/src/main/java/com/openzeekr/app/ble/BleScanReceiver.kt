@@ -68,12 +68,12 @@ class BleScanReceiver : BroadcastReceiver() {
                     DkBleManager.State.CONNECTING, DkBleManager.State.CONNECTED, DkBleManager.State.SESSION_READY -> {
                         // The scan now stays armed during a session, so it can report the car while we're
                         // already linked to it. Nothing to engage - don't wake the CPU or the service.
-                        Logx.d("ble", "presence FIRST_MATCH mac=${mac ?: "?"} rssi=${rssi ?: "?"} — link already ${ble.state.value}")
+                        Logx.d("ble", "presence FIRST_MATCH rssi=$rssi — link already ${ble.state.value}")
                         return
                     }
                     else -> {}
                 }
-                Logx.d("ble", "presence FIRST_MATCH mac=${mac ?: "?"} rssi=${rssi ?: "?"} — waking to connect")
+                Logx.d("ble", "presence FIRST_MATCH rssi=$rssi — waking to connect")
                 // The broadcast's own wakelock ends when onReceive returns, but the connect only starts
                 // once the service's onStartCommand runs and manageWakeLock reacts to CONNECTING. Screen
                 // off, the CPU can suspend in that gap. Bridge it with a short self-expiring wakelock.

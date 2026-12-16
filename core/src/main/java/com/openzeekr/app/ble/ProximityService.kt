@@ -208,6 +208,7 @@ class ProximityService : Service() {
         loops?.cancel(); loops = null
         (application as? DepsHolder)?.deps?.let {
             it.ble.passiveListening = false
+            it.ble.cancelWalkDiscovery()
             it.proximity.stop()
             it.motion.stop()
             runCatching { it.ble.disarmPresenceScan() }
@@ -254,7 +255,7 @@ class ProximityService : Service() {
      */
     private fun autoProximityWanted(deps: Deps): Boolean = deps.config.config.value.isAutoProximityEnabled
 
-    private suspend fun keepConnected(deps: Deps) {
+    internal suspend fun keepConnected(deps: Deps) {
         // A car already in range may not generate a new presence edge when Bluetooth returns.
         var probedVin: String? = null
         val scanMissing = missingPresenceScan(desiredScan, deps.ble.registeredScan)
@@ -357,7 +358,7 @@ class ProximityService : Service() {
     }
 
     /**
-     * Walk-driven presence scan - the ONLY thing that notices the car coming into range:
+     * Walk-driven presence scan on phones with a wake-up movement or step sensor:
      *  1. you start walking -> presence scan LOW_LATENCY (+ aggressive matching): Android keeps it running
      *     screen-off, so the car is found within ~1 s of coming in range, phone in the pocket or not;
      *  2. still walking after [LONG_WALK_AFTER_MS] (5 min) -> BALANCED (183 ms / 730 ms, ~1-2 s detection);
@@ -369,8 +370,10 @@ class ProximityService : Service() {
      * No motion source (approach-unlock off, or no sensor): walking can't be detected, so fall back to the
      * always-armed LOW_POWER background scan. Offload disabled: no presence scan at all (legacy keep-alive).
      */
-    private suspend fun presenceByWalking(deps: Deps) {
+    internal suspend fun presenceByWalking(deps: Deps, elapsedMs: () -> Long = SystemClock::elapsedRealtime) {
         var walking = false
+        var previousMotion = MotionMonitor.Motion.UNKNOWN
+        var lastRecovery: Long? = null
         var longWalkJob: Job? = null
         var endJob: Job? = null
         fun want(mode: DkBleManager.PresenceMode?) {
@@ -392,7 +395,30 @@ class ProximityService : Service() {
         val changes = combine(deps.motion.state, deps.motion.sources, policy, ::Triple)
         changes.distinctUntilChanged().collect { (m, source, demand) ->
             val resumed = previous != null && previous != PresencePolicy.WALK && demand == PresencePolicy.WALK
+            val newWalk = previousMotion == MotionMonitor.Motion.STILL && m == MotionMonitor.Motion.MOVING
+            previousMotion = m
             previous = demand
+            // On these phones a step can wake the proximity loop without firing the separate
+            // significant-motion trigger. Give the walk its own bounded discovery opportunity.
+            // Keep the existing low-power scan registered. Never promote footsteps to presence.
+            val stepOnly = source == MotionMonitor.Source.SIGMOTION ||
+                (!source.wakesPhone && source != MotionMonitor.Source.NONE)
+            if (!stepOnly || demand != PresencePolicy.WALK) {
+                deps.ble.cancelWalkDiscovery()
+            } else if (newWalk && !resumed && deps.ble.state.value.idle && !deps.ble.carInRange) {
+                val now = elapsedMs()
+                if (lastRecovery?.let { now - it < WALK_REARM_MS } != true) {
+                    val owner = deps.config.current()
+                    val started = deps.ble.discoverOnWalk(owner.vin) {
+                        val cfg = deps.config.current()
+                        cfg.canConnectFromPresence(WearLinkArbiter.linkSuspended.value) &&
+                            !deps.parkedInKeyExclusion.value && deps.ble.adapterEnabled.value &&
+                            cfg.vin == owner.vin && cfg.userId == owner.userId &&
+                            cfg.accountUuid == owner.accountUuid && cfg.baseUrl == owner.baseUrl
+                    }
+                    if (started) lastRecovery = now
+                }
+            }
             if (source != MotionMonitor.Source.SIGMOTION || demand != PresencePolicy.WALK) {
                 sigActiveJob?.cancel()
                 sigActiveJob = null
@@ -622,6 +648,8 @@ class ProximityService : Service() {
         private const val CHANNEL_ID = "proximity"
         private const val NOTIF_ID = 42
         private const val RECONNECT_INTERVAL_MS = 8_000L
+        // Coalesce stop/start noise. Only another real walk can begin a scan after this interval.
+        private const val WALK_REARM_MS = 20_000L
         /** Walk-driven presence scan: LOW_LATENCY for this long, then BALANCED. */
         private const val LONG_WALK_AFTER_MS = 5 * 60_000L
         /** Still for this long (after the step detector's own ~5 s) = walk over: presence scan stopped. */

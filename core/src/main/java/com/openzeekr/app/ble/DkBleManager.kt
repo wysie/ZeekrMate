@@ -21,11 +21,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import android.os.ParcelUuid
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import com.openzeekr.app.util.Logx
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -51,7 +53,8 @@ import java.util.UUID
  * Implements [DkTransport]: writes are GATT-fragmented (see [DkFragmenter]) and
  * notifications are reassembled + CRC-checked ([DkReassembler]) into DK frames.
  */
-class DkBleManager(base: Context) : DkTransport {
+class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDispatcher) : DkTransport {
+    constructor(base: Context) : this(base, Dispatchers.IO)
 
     // Attributed context (API 30+) so BLE scan/GATT ops carry the manifest-declared "proximity" tag and
     // AppOps stops logging "attributionTag not declared". Below R it's the plain context (no attribution).
@@ -88,7 +91,7 @@ class DkBleManager(base: Context) : DkTransport {
     private val _demandScanMiss = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val demandScanMiss: SharedFlow<Unit> = _demandScanMiss.asSharedFlow()
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private var inboundHandler: ((Int, ByteArray) -> Unit)? = null
 
     private val adapter: BluetoothAdapter? by lazy {
@@ -280,7 +283,11 @@ class DkBleManager(base: Context) : DkTransport {
     // ---- scan state ----
     @Volatile private var scanCb: ScanCallback? = null
     @Volatile private var scanJob: Job? = null
-    private val seenAdvertisers = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private class Search(trigger: String, val walkAllowed: (() -> Boolean)?) {
+        val stats = DiscoveryStats(trigger)
+        val started = SystemClock.elapsedRealtime()
+    }
+    private var search: Search? = null
     @Volatile private var advBroadcastRnd: ByteArray? = null
 
     // Keep the device (including its random address type), VIN and matching advert together.
@@ -292,10 +299,11 @@ class DkBleManager(base: Context) : DkTransport {
     private var connectingFromCache = false
     private var presenceAddress: String? = null
 
-    private fun candidate(result: ScanResult): Candidate? {
+    private fun candidate(result: ScanResult, stats: DiscoveryStats): Candidate? {
         val vin = credential?.vin ?: return null
-        val record = result.scanRecord ?: return null
-        val random = DkAdvertisement.match(vin, record::getManufacturerSpecificData) ?: return null
+        val random = DkAdvertisement.match(vin, stats) {
+            result.scanRecord?.getManufacturerSpecificData(it)
+        } ?: return null
         return Candidate(result.device, vin, random)
     }
 
@@ -321,14 +329,15 @@ class DkBleManager(base: Context) : DkTransport {
     /**
      * Connect to the car: the cached device for a matching [deviceMac], else a scan. [diagnostic] = the
      * user started this from the app's own screen: the scan then runs UNFILTERED (while the screen is on)
-     * and logs every advertiser, to diagnose a car with unexpected identifiers. Every background caller
-     * leaves it false and gets the hardware-filtered scan, which Android never parks screen-off.
+     * and records aggregate counts. Background callers always use hardware filters.
      */
     @SuppressLint("MissingPermission")
     @Synchronized
     fun connect(deviceMac: String?, diagnostic: Boolean = false) {
         if (!parkedKey.allowLink) return
         if (inHandshakeBackoff()) return
+        // Explicit connections take priority over an opportunistic search.
+        cancelWalkDiscovery()
         // Idempotent: a second connect() while we're already scanning/connecting/connected
         // would start a *new* scan on the shared scanner — which resets state to SCANNING and
         // nulls advBroadcastRnd out from under the live session. That's what made proximity +
@@ -340,7 +349,7 @@ class DkBleManager(base: Context) : DkTransport {
             }
             else -> {}
         }
-        Logx.d("ble", "connect(${deviceMac ?: "scan-by-service"}) credential=${if (credential != null) "present" else "none"}")
+        Logx.d("ble", "connect: credential=${if (credential != null) "present" else "none"}")
         if (credential?.vin?.length != 17) {
             fail("Set up a digital key for this car before connecting.")
             return
@@ -359,7 +368,7 @@ class DkBleManager(base: Context) : DkTransport {
             // goes through the scan. (From PR #25, clydebarrow.)
             val cachedMatch = deviceMac != null && cached?.device?.address.equals(deviceMac, ignoreCase = true)
             if (cachedMatch && reconnectLast()) return
-            if (deviceMac != null) Logx.d("ble", "connect($deviceMac): not a usable cached device - scanning instead")
+            if (deviceMac != null) Logx.d("ble", "connect: cached device unavailable, scanning")
             startScan(a, diagnostic)
         } catch (e: SecurityException) {
             fail("missing Bluetooth permission (grant BLUETOOTH_SCAN/CONNECT): ${e.message}")
@@ -428,7 +437,7 @@ class DkBleManager(base: Context) : DkTransport {
                 // A stuck/in-progress active scan holds the SCANNING state; cancel it so the connect
                 // below isn't dropped with "already SCANNING". We already know the car is in range from
                 // the offloaded match, so we don't need this scan to re-capture the advert.
-                stopScanInternal(runCatching { adapter?.bluetoothLeScanner }.getOrNull())
+                stopScanInternal(runCatching { adapter?.bluetoothLeScanner }.getOrNull(), "presence")
                 _state.value = State.IDLE   // reconnectLast/connect require a resting state
                 Logx.d("ble", "presence FIRST_MATCH -> preempting active scan, using verified advertisement")
             }
@@ -445,8 +454,9 @@ class DkBleManager(base: Context) : DkTransport {
     /** Validate before updating range, waking the service or interrupting a foreground scan. */
     @Synchronized
     internal fun primeFromPresence(results: List<ScanResult>): ScanResult? {
+        val stats = DiscoveryStats("presence")
         for (result in results.sortedByDescending { it.rssi }) {
-            val match = candidate(result) ?: continue
+            val match = candidate(result, stats) ?: continue
             val address = match.device.address ?: continue
             presenceAddress = address
             // Keep the active link's cache intact. A later callback can report a new address.
@@ -457,64 +467,67 @@ class DkBleManager(base: Context) : DkTransport {
             carInRange = true
             return result
         }
+        Logx.d("ble", stats.summary())
         return null
     }
 
-    @SuppressLint("MissingPermission")
-    private fun startScan(a: BluetoothAdapter, diagnostic: Boolean) {
-        val scanner = a.bluetoothLeScanner ?: run { fail("no LE scanner"); return }
-        _state.value = State.SCANNING
-        seenAdvertisers.clear()
-        advBroadcastRnd = null
-        // IMMEDIATE (unbatched) delivery, always. Batched delivery (setReportDelay>0) does NOT flush
-        // to a dozing app process when the screen is off - even holding a wakelock - so a batched
-        // re-scan matched nothing screen-off (confirmed 2026-09-15: offloaded FIRST_MATCH fired, but
-        // the follow-up batched connect timed out at 20s every time). Samsung's Wear OS stack likewise
-        // claims batching support but never flushes it.
-        val settings = ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
-            .build()
-        lateinit var cb: ScanCallback
+    /** Search once alongside the offloaded listener. Only that listener receives MATCH_LOST,
+     * so a match from this search must never latch carInRange. */
+    @Synchronized
+    internal fun discoverOnWalk(vin: String, allowed: () -> Boolean): Boolean {
+        if (_state.value != State.IDLE && _state.value != State.ERROR) return false
+        if (carInRange || vin.length != 17 || !hasKeyFor(vin) || !bluetoothAvailable ||
+            !parkedKey.automatic() || parkedKey.inZone() || !allowed() || inHandshakeBackoff()) return false
+        val a = adapter ?: return false
+        startScan(a, diagnostic = false, walkAllowed = allowed)
+        return true
+    }
 
-        // Handle one advertisement; returns true once it matched the car and started connecting.
+    @Synchronized
+    internal fun cancelWalkDiscovery() {
+        if (search?.walkAllowed == null) return
+        stopScanInternal(runCatching { adapter?.bluetoothLeScanner }.getOrNull(), "cancelled")
+        _state.value = State.IDLE
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startScan(a: BluetoothAdapter, diagnostic: Boolean, walkAllowed: (() -> Boolean)? = null) {
+        val walking = walkAllowed != null
+        fun scanFailed(reason: String) {
+            if (walking) {
+                Logx.w("ble", "walk scan: $reason")
+                _state.value = State.IDLE
+            } else fail(reason)
+        }
+        val scanner = runCatching { a.bluetoothLeScanner }.getOrNull()
+            ?: return scanFailed("Bluetooth scanner unavailable")
+        // Immediate callbacks also work when a phone in a pocket stops flushing batches.
+        val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
+        val screenOn = (appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive != false
+        val filters = when {
+            walking -> walkScanFilters()
+            diagnostic && screenOn -> null
+            else -> carScanFilters()
+        }
+        val active = Search(when {
+            walking -> "walk"
+            diagnostic -> "diagnostic"
+            else -> "connect"
+        }, walkAllowed)
+        lateinit var cb: ScanCallback
         fun handleAdvert(result: ScanResult): Boolean = synchronized(this) {
-            // Once we've matched and left the scanning state, ignore every further advert. The
-            // scanner can deliver the car in several callbacks before stopScan takes
-            // effect; without this guard we'd call connectGatt twice → two GATT clients to the
-            // same device → status 133 (the connection never establishes). See onScanResult.
             if (scanCb !== cb || _state.value != State.SCANNING) return true
-            val dev = result.device
-            val addr = dev.address ?: return false
-            val rec = result.scanRecord
-            if (diagnostic && seenAdvertisers.add(addr)) {
-                val name = rec?.deviceName ?: runCatching { dev.name }.getOrNull()
-                val uuids = rec?.serviceUuids
-                // Diagnostic metadata never decides which device gets a connection.
-                val svcData = rec?.serviceData?.keys?.joinToString { it.uuid.toString() } ?: "none"
-                val mfrIds = rec?.manufacturerSpecificData?.let { m ->
-                    if (m.size() == 0) "none" else (0 until m.size()).joinToString { "%04x".format(m.keyAt(it)) }
-                } ?: "none"
-                Logx.d("ble", "adv $addr rssi=${result.rssi} name=${name ?: "?"} " +
-                    "uuids=${uuids?.joinToString { it.uuid.toString() } ?: "none"} svcData=[$svcData] mfr=[$mfrIds] " +
-                    "size=${rec?.bytes?.size ?: 0}")
+            val match = candidate(result, active.stats) ?: return false
+            // Policy can change between starting the scan and Android delivering the match.
+            if (walkAllowed != null && (!parkedKey.automatic() || parkedKey.inZone() || !walkAllowed())) {
+                cancelWalkDiscovery()
+                return true
             }
-            val match = candidate(result) ?: return false
-            Logx.d("ble", "vehicle advertisement matched - connecting")
-            stopScanInternal(scanner)
+            stopScanInternal(scanner, "matched")
+            lastError = null
             connectDevice(match, fromCache = false)
             true
         }
-
-        // FILTERED by default. AOSP refuses to run an UNFILTERED scan while the screen is off: it logs
-        // "Cannot start unfiltered scan in screen-off. This scan will be resumed later" and parks the client
-        // until the screen turns ON - issue #21 to the letter (the car only unlocked once the user woke the
-        // phone). Keying this off the screen state at START wasn't enough: a background probe that began
-        // with the screen on (phone in hand) and was then pocketed got parked mid-scan (tester log
-        // 2026-10-11). So only a [diagnostic] connect the user started from the app's own screen scans
-        // unfiltered (+ the advertiser log for a car with unexpected identifiers), and only while the
-        // screen is on.
-        val screenOn = (appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive != false
-        val filters = if (diagnostic && screenOn) null else carScanFilters()
 
         cb = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) { handleAdvert(result) }
@@ -523,48 +536,60 @@ class DkBleManager(base: Context) : DkTransport {
             }
             override fun onScanFailed(errorCode: Int) = synchronized(this@DkBleManager) {
                 if (scanCb !== this) return
-                stopScanInternal(scanner)
-                fail("scan failed: $errorCode")
+                stopScanInternal(scanner, "failed-$errorCode")
+                scanFailed("Bluetooth scan failed ($errorCode)")
             }
         }
+        advBroadcastRnd = null
+        search = active
         scanCb = cb
-        Logx.d("ble", "scanning (${if (filters == null) "diagnostic" else "filtered"}, vehicle check required)")
+        _state.value = State.SCANNING
+        Logx.d("ble", "scan=${active.stats.trigger} started, vehicle check required")
         try {
             scanner.startScan(filters, settings, cb)
         } catch (e: RuntimeException) {
-            stopScanInternal(scanner)
-            fail("Unable to start Bluetooth scan: ${e.message}")
+            stopScanInternal(scanner, "failed")
+            scanFailed("Unable to start Bluetooth scan (${e.javaClass.simpleName})")
             return
         }
+        if (scanCb !== cb) return
         scanJob = scope.launch {
-            delay(SCAN_TIMEOUT_MS)
+            delay(if (walking) WALK_DISCOVERY_MS else SCAN_TIMEOUT_MS)
             synchronized(this@DkBleManager) {
                 if (scanCb !== cb || _state.value != State.SCANNING) return@launch
-                stopScanInternal(scanner)
-                // The car only broadcasts its digital key in bursts, when it's awake - so a quiet,
-                // settled car has nothing to connect to (connecting by a cached MAC can't help either:
-                // the DK handshake needs a fresh broadcastRnd from a live advert). When a passive feature
-                // is active we hand off to the presence scan (an active WALKING window via ProximityService)
-                // so we connect the moment the car advertises; otherwise there's no background listener, so
-                // we just report "not in range" and don't promise to keep watching.
-                if (passiveListening) {
+                stopScanInternal(scanner, "timeout")
+                if (walking) {
+                    // Ordinary footsteps away from the vehicle must not trigger another scan or an alert.
+                    _state.value = State.IDLE
+                } else if (passiveListening) {
                     _demandScanMiss.tryEmit(Unit)
-                    fail("Car not in range. We'll keep watching and connect as soon as it's near - or wake " +
-                        "it (touch a door handle or press the key fob) to connect right away.")
+                    fail("Couldn’t detect your car. We’ll keep listening. Touch a door handle to wake the car.")
                 } else {
-                    fail("Car not in range. Wake it (touch a door handle or press the key fob) to connect.")
+                    fail("Couldn’t detect your car. Touch a door handle to wake it and try again.")
                 }
             }
         }
     }
 
     @SuppressLint("MissingPermission")
-    private fun stopScanInternal(scanner: android.bluetooth.le.BluetoothLeScanner?) {
+    private fun stopScanInternal(scanner: android.bluetooth.le.BluetoothLeScanner?, outcome: String = "stopped") {
         scanJob?.cancel(); scanJob = null
         val old = scanCb
         scanCb = null
+        search?.let {
+            val ms = SystemClock.elapsedRealtime() - it.started
+            Logx.d("ble", "${it.stats.summary()} outcome=$outcome elapsedMs=$ms")
+        }
+        search = null
         if (old != null) runCatching { scanner?.stopScan(old) }
     }
+
+    // Two alternative discovery hints for the short recovery scan only. The UUID is shared
+    // with other brands. Every result must still pass candidate() before opening a link.
+    private fun walkScanFilters() = listOf(
+        ScanFilter.Builder().setManufacturerData(DkAdvertisement.COMPANY_ID, byteArrayOf()).build(),
+        ScanFilter.Builder().setServiceUuid(ParcelUuid(UUID.fromString("0000fdfd-0000-1000-8000-00805f9b34fb"))).build(),
+    )
 
     /** Screen-off scans must be filtered. A shared service UUID cannot identify the car. */
     private fun carScanFilters(): List<ScanFilter> {
@@ -598,10 +623,8 @@ class DkBleManager(base: Context) : DkTransport {
     /**
      * The car is in range per the offloaded presence scan: set on its FIRST_MATCH, cleared on its
      * MATCH_LOST (and whenever the scan is (re)armed or dropped - a new registration knows nothing until
-     * its own FIRST_MATCH). This is the window the walk/idle reconnect logic is allowed to run in (motion
-     * probe, aggressive reconnect, CPU held while moving). After MATCH_LOST nothing reconnects or scans:
-     * we just wait for the next FIRST_MATCH. Purely advert-driven - a live session doesn't set it, and a
-     * MATCH_LOST during a session (car may stop advertising while connected) never touches the link.
+     * its own FIRST_MATCH). MATCH_LOST stops in-range retries and leaves an existing link alone.
+     * A new walk can still trigger a bounded search. Neither that search nor a session sets this flag.
      */
     private val _presence = MutableStateFlow(false)
     internal val presence: StateFlow<Boolean> = _presence
@@ -1231,6 +1254,7 @@ class DkBleManager(base: Context) : DkTransport {
          *  build an equal PendingIntent, so the request code + intent action are fixed). */
         private const val PRESENCE_REQUEST_CODE = 0x2ee5  // "ZEE(kr)"
         private const val SCAN_TIMEOUT_MS = 20_000L
+        internal const val WALK_DISCOVERY_MS = 15_000L
         /** Bound the wait for a Bluetooth connection and its service discovery callbacks. */
         private const val CONNECT_TIMEOUT_MS = 12_000L
         /** Past this age the cached device/rnd is treated as stale (the car's RPA, and with it the

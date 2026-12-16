@@ -2,6 +2,22 @@ package com.openzeekr.app.ble
 
 import java.security.GeneralSecurityException
 
+/** One search, counted under the radio lock. Never retain device identifiers or packet bytes. */
+internal class DiscoveryStats(val trigger: String) {
+    var missing = 0
+    var incomplete = 0
+    var otherVehicle = 0
+    var invalidTag = 0
+    var checkFailed = 0
+    var matched = 0
+
+    fun summary(): String {
+        val total = missing + incomplete + otherVehicle + invalidTag + checkFailed + matched
+        return "scan=$trigger results=$total missing=$missing incomplete=$incomplete " +
+            "otherVehicle=$otherVehicle invalidTag=$invalidTag checkFailed=$checkFailed matched=$matched"
+    }
+}
+
 /**
  * A scan filter is only a wake-up hint. Check the complete Zeekr manufacturer packet against
  * the provisioned VIN before treating a device as present or handing it to Android for connection.
@@ -28,11 +44,21 @@ internal object DkAdvertisement {
         return data to mask
     }
 
-    fun match(vin: String, manufacturerData: (Int) -> ByteArray?): ByteArray? {
+    fun match(vin: String, stats: DiscoveryStats, manufacturerData: (Int) -> ByteArray?): ByteArray? {
         val data = manufacturerData(COMPANY_ID)
-        if (vin.length != 17 || data == null || data.size != DATA_LENGTH) return null
+        if (data == null) {
+            stats.missing++
+            return null
+        }
+        if (vin.length != 17 || data.size != DATA_LENGTH) {
+            stats.incomplete++
+            return null
+        }
         if (data[VIN_SUFFIX_OFFSET] != vin[15].code.toByte() ||
-            data[VIN_SUFFIX_OFFSET + 1] != vin[16].code.toByte()) return null
+            data[VIN_SUFFIX_OFFSET + 1] != vin[16].code.toByte()) {
+            stats.otherVehicle++
+            return null
+        }
 
         // The last two characters alone collide frequently. Check the rotating four-byte
         // identifier using the full VIN, as in the Zeekr 1.6.x digital-key scanner.
@@ -41,9 +67,14 @@ internal object DkAdvertisement {
         val encrypted = try {
             DkCrypto.aesCbcEncryptPkcs7(key, DkCrypto.CBC_IV, vin.toByteArray(Charsets.US_ASCII))
         } catch (_: GeneralSecurityException) {
+            stats.checkFailed++
             return null
         }
-        for (i in 0 until 4) if (data[TAG_OFFSET + i] != encrypted[3 + i]) return null
+        for (i in 0 until 4) if (data[TAG_OFFSET + i] != encrypted[3 + i]) {
+            stats.invalidTag++
+            return null
+        }
+        stats.matched++
         return random
     }
 }

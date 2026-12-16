@@ -3,6 +3,12 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.34
+
+- **Bluetooth digital key** can now start a faster search when your phone detects steps but misses the usual motion signal. This gives the phone another chance to find your car for approach unlock and walk-away lock.
+- Each search lasts up to 15 seconds. Searches triggered by steps start at least 20 seconds apart and stop as soon as your car is identified.
+- Diagnostic logs now show how many signals were received and why some were ignored. Your passive entry mode, distance settings and exclusion zones stay the same.
+
 ## ZeekrMate 0.4.33
 
 - **Approach unlock** is more reliable around other cars. ZeekrMate checks that the Bluetooth signal matches your digital key’s vehicle before connecting, even when another car has a stronger signal.

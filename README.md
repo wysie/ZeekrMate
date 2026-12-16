@@ -247,6 +247,13 @@ pair of motion and stationary sensors, ZeekrMate can use significant motion to
 wake up and step detection to track the walk. Five seconds without another
 movement signal ends the walking state. This timer is separate from door locking.
 
+On phones using significant motion or a passive movement sensor, steps can arrive
+without a wake-up signal. If the key is idle and the car hasn’t been detected,
+starting a walk can trigger a faster search for up to 15 seconds. These searches
+start at least 20 seconds apart. A timeout leaves the low-power listener running
+and doesn’t schedule another search. The phone still checks the vehicle identity
+and authenticates the key before automatic controls can run.
+
 When the car is parked in an exclusion zone or the watch has borrowed the key
 connection, the phone keeps only low-power Bluetooth discovery. Walking during
 that pause won’t start a high-power scan. When Bluetooth is off or there’s no key,

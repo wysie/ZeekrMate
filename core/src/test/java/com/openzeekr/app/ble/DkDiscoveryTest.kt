@@ -81,9 +81,22 @@ class DkDiscoveryTest {
 
     @After fun release() = radio.disconnect()
 
+    @Test fun discoverySummaryIncludesOnlyCountsAndTrigger() {
+        val stats = DiscoveryStats("walk")
+        val data = TestCar.bytes(TestCar.PAYLOAD)
+        val wrongSuffix = data.clone().apply { this[4] = 0 }
+        for (packet in listOf(null, data.copyOf(8), wrongSuffix, TestCar.bytes(TestCar.OTHER), data)) {
+            DkAdvertisement.match(TestCar.VIN, stats) { packet }
+        }
+        assertEquals(
+            "scan=walk results=5 missing=1 incomplete=1 otherVehicle=1 invalidTag=1 checkFailed=0 matched=1",
+            stats.summary(),
+        )
+    }
+
     @Test fun fullVinAndIntactBroadcastRequiredEvenWhenSuffixMatches() {
         val data = TestCar.bytes(TestCar.PAYLOAD)
-        fun match(payload: ByteArray?, vin: String = TestCar.VIN) = DkAdvertisement.match(vin) { payload }
+        fun match(payload: ByteArray?, vin: String = TestCar.VIN) = DkAdvertisement.match(vin, DiscoveryStats("test")) { payload }
         assertArrayEquals(TestCar.bytes("0123456789abcdef"), match(data))
         assertArrayEquals(TestCar.bytes("1032547698badcfe"), match(TestCar.bytes(TestCar.ROTATED)))
         assertNull(match(data, TestCar.OTHER_VIN))
