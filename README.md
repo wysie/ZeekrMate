@@ -190,8 +190,9 @@ closes the failed connection so it can try again.
 Choose who handles passive entry under **Security → Digital key → Passive entry**.
 
 - **Phone** uses Bluetooth signal strength and your distance settings. Approach
-  unlock and walk-away lock can be enabled independently. Keep the car’s own
-  switches off to avoid duplicate actions.
+  unlock and walk-away lock can be enabled independently. Leaving walk-away
+  lock on keeps the Bluetooth key active even when phone approach unlock is
+  off. Keep the car’s own switches off to avoid duplicate actions.
 - **Car (experimental)** keeps the Bluetooth key connected and lets the car decide
   when to lock and unlock. ZeekrMate sends no automatic lock or unlock commands,
   including cloud retries. The car decides its own distances.
@@ -203,8 +204,13 @@ off in Manual. Switching modes preserves phone distances and calibration.
 
 ### Testing car control
 
-Near the car, tap **Car**. **Connect** establishes the key session and **Refresh**
-checks the reported settings. Neither changes the switches. To change a value
+Near the car, tap **Car** and **Connect** if needed. The read-only **Bluetooth
+report** shows the last settings received from the connected key and the time
+they arrived. A feature reads **On** when both **Switch** and **Automatic** are on.
+The report clears when the key disconnects.
+
+**Refresh** checks Zeekr’s cloud settings for this key. The Bluetooth panel
+updates independently as the car sends reports. To change a value
 that Zeekr hasn’t reported, use **Set…**. Editing a switch puts ZeekrMate in
 Manual before sending the change. If the result is unconfirmed, use **Refresh**.
 

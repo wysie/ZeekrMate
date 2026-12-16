@@ -3,6 +3,12 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.38
+
+- **See what the car reports over Bluetooth.** With your key connected, open **Security → Digital key → Car**. The new **Bluetooth report** shows when the car last reported its approach unlock and walk-away lock settings. Each shows On when both Switch and Automatic are on.
+- **Investigating an unexpected unlock?** Enable **BLE logging** under **Settings → Logs and diagnostics** before your walk. The log now records those four settings. They can help explain what was enabled, though they cannot identify the cause of an unlock on their own.
+- The new report is read-only. Opening it leaves your mode, lock and unlock behaviour, and exclusion zones unchanged.
+
 ## ZeekrMate 0.4.37
 
 - **Faster walk-away lock in Phone mode.** With Bluetooth connected, ZeekrMate can start checking the car after about half a second of consistently weak readings, down from five seconds after a drive or an unlock by another key. The time to lock still depends on the car’s response.

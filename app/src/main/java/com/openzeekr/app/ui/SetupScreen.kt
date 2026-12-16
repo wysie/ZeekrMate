@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.openzeekr.app.R
+import com.openzeekr.app.ble.BluetoothEntryReport
 import com.openzeekr.app.ble.DkBleManager
 import com.openzeekr.app.ble.CalibrationTestController
 import com.openzeekr.app.ble.PassiveKeyTarget
@@ -73,6 +74,7 @@ import com.openzeekr.app.ble.DkProvisioning
 import com.openzeekr.app.config.ConfigStore
 import com.openzeekr.app.config.PassiveEntryMode
 import com.openzeekr.app.ui.theme.Brand
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -200,6 +202,7 @@ fun SetupScreen(
             mode = mode, target = provisioning.passiveKeyTarget(), enabled = !calibState.busy && !busy,
             connected = sessionReady, connecting = connecting, onConnect = ::connect,
             currentTarget = provisioning::passiveKeyTarget,
+            bluetoothReports = provisioning::bluetoothEntryReports,
             read = provisioning::passiveState, send = calib::sendPassiveSetting,
             onPhoneControl = { on ->
                 config.update { it.withPhoneControl(on) }
@@ -497,6 +500,7 @@ internal fun PassiveEntryControls(
     onPhoneControl: (Boolean) -> Unit,
     onStartEdit: () -> Unit,
     onActivate: (PassiveKeyTarget, PassiveSettings) -> Boolean,
+    bluetoothReports: (PassiveKeyTarget) -> StateFlow<BluetoothEntryReport?>? = { null },
 ) {
     var setup by remember(target) { mutableStateOf(false) }
     var confirmPhone by remember(target) { mutableStateOf(false) }
@@ -539,6 +543,13 @@ internal fun PassiveEntryControls(
         StudioSheet({ setup = false }, stringResource(R.string.setup_mode_experiment),
             stringResource(if (mode == PassiveEntryMode.MANUAL) R.string.setup_mode_manual_setup
                 else R.string.setup_mode_edit_warning)) {
+            if (target != null) {
+                val reports = if (connected) bluetoothReports(target) else null
+                key(target, reports) {
+                    BluetoothEntryPanel(reports?.collectAsState()?.value, reports != null)
+                }
+                StudioGroupLabel(stringResource(R.string.setup_key_cloud))
+            }
             CarSidePassiveEntry(
                 target, enabled, connected, connecting, onConnect, currentTarget, read,
                 send = { key, setting, desired ->
@@ -554,6 +565,40 @@ internal fun PassiveEntryControls(
                 setup = false
             }
         }
+    }
+}
+
+@Composable
+private fun BluetoothEntryPanel(report: BluetoothEntryReport?, connected: Boolean) {
+    StudioCard(spacing = 8.dp) {
+        val time = report?.let {
+            android.text.format.DateFormat.format("HH:mm:ss", it.receivedAtMs)
+        }
+        StudioCardTitle(stringResource(R.string.setup_ble_report),
+            hint = if (time != null) stringResource(R.string.setup_ble_received, time)
+            else stringResource(if (connected) R.string.setup_ble_waiting else R.string.setup_ble_disconnected))
+        if (report != null) {
+            BluetoothEntryRow(stringResource(R.string.setup_ble_approach), report.approachSwitch,
+                report.automaticUnlock, report.approachActive)
+            BluetoothEntryRow(stringResource(R.string.setup_ble_walkaway), report.walkAwaySwitch,
+                report.automaticLock, report.walkAwayActive)
+        }
+    }
+}
+
+@Composable
+private fun BluetoothEntryRow(label: String, switch: Boolean, automatic: Boolean, active: Boolean) {
+    val on = stringResource(R.string.vehicle_state_on)
+    val off = stringResource(R.string.sec_off)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(label, color = Brand.text, fontWeight = FontWeight.Medium)
+            Text(stringResource(R.string.setup_ble_flags, if (switch) on else off, if (automatic) on else off),
+                fontSize = 13.sp, color = Brand.muted)
+        }
+        Text(if (active) on else off, color = if (active) Brand.accent else Brand.muted,
+            fontWeight = FontWeight.SemiBold)
     }
 }
 

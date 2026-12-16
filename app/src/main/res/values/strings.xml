@@ -692,6 +692,14 @@
     <string name="setup_mode_car_hint" tools:ignore="MissingTranslation">Experimental · Your phone keeps the key connected. The car decides when to lock and unlock. Exclusion zones only pause this phone’s background key.</string>
     <string name="setup_mode_manual_hint" tools:ignore="MissingTranslation">Use the lock and unlock buttons. ZeekrMate won’t reconnect in the background. The car’s own settings stay unchanged.</string>
     <string name="setup_mode_experiment" tools:ignore="MissingTranslation">Car control · Experimental</string>
+    <string name="setup_ble_report" tools:ignore="MissingTranslation">Bluetooth report</string>
+    <string name="setup_ble_received" tools:ignore="MissingTranslation">Read only · Last received %1$s</string>
+    <string name="setup_ble_disconnected" tools:ignore="MissingTranslation">Connect this car’s digital key to see what the car reports.</string>
+    <string name="setup_ble_waiting" tools:ignore="MissingTranslation">Key connected. No Bluetooth report yet. This panel updates automatically.</string>
+    <string name="setup_ble_approach" tools:ignore="MissingTranslation">Approach unlock</string>
+    <string name="setup_ble_walkaway" tools:ignore="MissingTranslation">Walk-away lock</string>
+    <string name="setup_ble_flags" tools:ignore="MissingTranslation">Switch %1$s · Automatic %2$s</string>
+    <string name="setup_key_cloud" tools:ignore="MissingTranslation">Key settings · Confirmed through Zeekr’s cloud</string>
     <string name="setup_mode_edit_warning" tools:ignore="MissingTranslation">Changing either switch puts ZeekrMate in Manual. To use car control, connect your key and confirm both switches are on.</string>
     <string name="setup_mode_manual_setup" tools:ignore="MissingTranslation">Manual is active. Connect your key and turn on both switches to use car control.</string>
     <string name="setup_mode_activate" tools:ignore="MissingTranslation">Use car control</string>

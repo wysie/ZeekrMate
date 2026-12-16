@@ -65,6 +65,7 @@ class RealDkSession(
     @Volatile private var establishedCloudKeyId: String? = null
 
     private class SessionKeys(private val key: ByteArray, private val iv: ByteArray) {
+        val entryProbe = BluetoothEntryProbe()
         fun encrypt(body: ByteArray) = DkCrypto.gcmEncrypt(key, iv, body)
         fun decrypt(body: ByteArray) = DkCrypto.gcmDecrypt(key, iv, body)
     }
@@ -117,6 +118,7 @@ class RealDkSession(
         val cred = credentialProvider()
             ?: throw IllegalStateException("no DK credential provisioned (enrol + key-info first)")
         DkPayload.resetSeq()
+        keys?.entryProbe?.close()
         keys = null
 
         // 0) PAIRING EPOCH — 0x0101 CONNECT_CONFIRM -> 0x0102 DK_STATUS (AES-128-CBC
@@ -270,6 +272,7 @@ class RealDkSession(
         traffic = SessionActivity()
         isEstablished = true
         establishedAtMs = System.currentTimeMillis(); lastVerifiedMs = establishedAtMs
+        verifiedKeys.entryProbe.authenticated()
         // Start the positioning beacon CONTINUOUSLY at session-up and leave it running - stock's capture
         // (2026-09-25) shows one advertising burst near session-up, timeout 0, for the whole session (NOT
         // per-position). Stopped in reset()/close().
@@ -433,6 +436,7 @@ class RealDkSession(
         establishedVin = null
         traffic?.close()
         traffic = null
+        keys?.entryProbe?.close()
         isEstablished = false; keys = null; cmacKeyCache = null
         establishedAtMs = 0L; lastVerifiedMs = 0L; lastAuth182Ms = 0L; lastAuth121Ms = 0L
         // Stop the positioning beacon - the session is gone, so the advert must go with it.
@@ -472,14 +476,17 @@ class RealDkSession(
 
     // ---------------- custom command (walk-away lock / approach unlock) ----------------
 
+    internal fun authenticatedFor(target: PassiveKeyTarget): Boolean =
+        isEstablished && cryptoReady && target.vin == establishedVin && target.cloudKeyId == establishedCloudKeyId
+
+    internal fun entryReportsFor(target: PassiveKeyTarget) =
+        keys?.entryProbe?.reports?.takeIf { authenticatedFor(target) }
+
     /**
      * Send a 0x0151 CUST_REQ custom command (the only wire form for walk-away-lock / approach-unlock).
      * Body = nSeq(2) | ts(4) | type(1) | data(1), GCM, GATT channel 2. Fire-and-forget (car answers
      * 0x0152 but the enable is idempotent). Requires a live session.
      */
-    internal fun authenticatedFor(target: PassiveKeyTarget): Boolean =
-        isEstablished && cryptoReady && target.vin == establishedVin && target.cloudKeyId == establishedCloudKeyId
-
     internal suspend fun sendCustomCommand(target: PassiveKeyTarget, setting: PassiveSetting, enable: Boolean): Boolean {
         if (!authenticatedFor(target)) return false
         val type = setting.commandType
@@ -659,6 +666,11 @@ class RealDkSession(
             if (encrypted) checkNotNull(sessionKeys).decrypt(rawBody) else rawBody
         } catch (e: Exception) {
             Logx.w("dk", "decrypt ${hex(cmdId)} failed: ${e.message} (${rawBody.size} bytes)"); return
+        }
+        // The activity tracker can change while the first status is being decoded.
+        // The probe is scoped to the verified keys and never sends a request.
+        if (cmdId == DkProtocol.CMD_V2A_VSTATUS_SYNC && encrypted && sessionKeys === keys) {
+            sessionKeys?.entryProbe?.receive(body, System.currentTimeMillis())
         }
         if (sessionKeys !== keys || session !== traffic) return
         if (encrypted && body.size >= 6) session?.received()

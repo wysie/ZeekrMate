@@ -8,6 +8,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import com.openzeekr.app.ble.BluetoothEntryReport
 import com.openzeekr.app.ble.PassiveKeyTarget
 import com.openzeekr.app.ble.PassiveSetting
 import com.openzeekr.app.ble.PassiveSettings
@@ -15,6 +16,7 @@ import com.openzeekr.app.config.PassiveEntryMode
 import com.openzeekr.app.ui.theme.OpenZeekrTheme
 import com.openzeekr.app.ui.theme.ThemeKeys
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -28,6 +30,7 @@ class PassiveEntryControlsTest {
     private var reads = 0
     private var activations = 0
     private val connected = mutableStateOf(true)
+    private val reports = MutableStateFlow<BluetoothEntryReport?>(null)
 
     private fun show(theme: String = ThemeKeys.DARK, read: suspend (Int) -> PassiveSettings) {
         compose.setContent {
@@ -35,6 +38,7 @@ class PassiveEntryControlsTest {
                 Column {
                     PassiveEntryControls(mode.value, key.value, true, connected.value, false,
                         onConnect = { connected.value = true }, currentTarget = { key.value },
+                        bluetoothReports = { reports },
                         read = { read(++reads) },
                         send = { _, setting, on ->
                             assertEquals(PassiveEntryMode.MANUAL, mode.value)
@@ -53,6 +57,31 @@ class PassiveEntryControlsTest {
                         })
                 }
             }
+        }
+    }
+
+    @Test fun bluetoothReportsUpdateWithoutWritingOrEnablingCarControl() {
+        val lookup = CompletableDeferred<PassiveSettings>()
+        show { lookup.await() }
+        compose.onNodeWithText("Car").performClick()
+        compose.onNodeWithText("No Bluetooth report", substring = true).assertExists()
+        compose.runOnIdle { reports.value = BluetoothEntryReport(100, true, false, false, true) }
+        compose.onNodeWithText("Switch On · Automatic Off").assertExists()
+        compose.onNodeWithText("Switch Off · Automatic On").assertExists()
+        compose.runOnIdle {
+            lookup.complete(PassiveSettings())
+            reports.value = BluetoothEntryReport(200, true, true, true, true)
+        }
+        compose.onNodeWithText("Switch On · Automatic Off").assertDoesNotExist()
+        compose.onNodeWithText("Use car control").performScrollTo().assertIsNotEnabled()
+        compose.runOnIdle { connected.value = false }
+        compose.onNodeWithText("Last received", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Connect this car", substring = true).assertExists()
+        compose.runOnIdle {
+            assertEquals(1, reads)
+            assertEquals(0, writes)
+            assertEquals(0, activations)
+            assertEquals(PassiveEntryMode.PHONE, mode.value)
         }
     }
 
