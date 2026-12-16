@@ -3,6 +3,12 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.36
+
+- **Digital key diagnostics** now show the phone and car settings for approach unlock and walk-away lock separately. Logs also show which mode was active, whether the Bluetooth key was authenticated and when ZeekrMate skipped unlocking because the car already reported unlocked.
+- To investigate an unexpected unlock, turn on **BLE logging** in **Settings → Logs and diagnostics** before your walk. The phone checks the key settings on relevant events and reuses readings for up to one minute. Missing values appear as unknown.
+- This update leaves lock and unlock behaviour, distance settings and exclusion zones unchanged.
+
 ## ZeekrMate 0.4.35
 
 - **Bluetooth digital key** fixes a vehicle identification error in 0.4.33 and 0.4.34. The phone or watch could detect your car but reject its signal before connecting. On the phone, this could prevent approach unlock and walk-away lock.

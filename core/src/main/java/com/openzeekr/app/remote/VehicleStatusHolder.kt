@@ -80,6 +80,7 @@ class VehicleStatusHolder(
     private val control: RemoteControlRepository,
     private val scope: CoroutineScope,
     private val store: ConfigStore,
+    private val onLockTransition: (vin: String, locked: Boolean) -> Unit = { _, _ -> },
     private val onLocked: (vin: String, reportedAt: Long) -> Unit = { _, _ -> },
 ) {
     private val selectedVin = store.config.map { if (it.accessToken.isBlank()) "" else it.vin }.distinctUntilChanged()
@@ -229,7 +230,7 @@ class VehicleStatusHolder(
         val reportedAt = report.updateTime
         if (prevLock == "0" && report.additionalVehicleStatus?.drivingSafetyStatus?.centralLockingStatus == "1" &&
             reportedAt != null && reportedAt in 1..now) onLocked(vin, reportedAt)
-        logStateTransitions(report)
+        logStateTransitions(vin, report)
         _snapshot.value = VehicleSnapshot(vin, report, now)
     }
 
@@ -301,12 +302,13 @@ class VehicleStatusHolder(
     private fun isSelected(vin: String) = vin.isNotBlank() && store.current().vin == vin
 
     /** Log lock and trunk changes, without any vehicle identifiers. */
-    private fun logStateTransitions(s: VehicleStatusBean) {
+    private fun logStateTransitions(vin: String, s: VehicleStatusBean) {
         val safety = s.additionalVehicleStatus?.drivingSafetyStatus
         safety?.centralLockingStatus?.takeIf { it == "0" || it == "1" }?.let { lock ->
             if (prevLock != null && lock != prevLock) {
                 val word = if (lock == "1") "LOCKED" else "UNLOCKED"
                 Logx.d("lock", "central lock -> $word (was ${if (prevLock == "1") "locked" else "unlocked"})")
+                onLockTransition(vin, lock == "1")
             }
             prevLock = lock
         }

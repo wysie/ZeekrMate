@@ -411,20 +411,31 @@ class DkProvisioning(
 
     fun passiveKeyTarget() = ble.passiveKeyTarget(store.current())
 
+    private fun authenticatedFor(target: PassiveKeyTarget) =
+        ble.state.value == DkBleManager.State.SESSION_READY &&
+            (ble.session as? RealDkSession)?.authenticatedFor(target) == true
+
     /** Called only from the explicit handoff after a fresh read of both vehicle flags. */
     fun activateCarControl(target: PassiveKeyTarget, report: PassiveSettings): Boolean {
         var activated = false
         store.update { cfg ->
-            val authenticated = ble.passiveKeyTarget(cfg)?.takeIf {
-                ble.state.value == DkBleManager.State.SESSION_READY &&
-                    (ble.session as? RealDkSession)?.authenticatedFor(it) == true
-            }
+            val authenticated = ble.passiveKeyTarget(cfg)?.takeIf(::authenticatedFor)
             cfg.confirmCarControl(target, authenticated, report).also { activated = it !== cfg }
         }
         return activated
     }
 
-    suspend fun passiveState(target: PassiveKeyTarget): PassiveSettings = withContext(Dispatchers.IO) {
+    internal val passiveDiagnostics = PassiveEntryDiagnostics(
+        config = store::current,
+        selected = ble::passiveKeyTarget,
+        authenticated = ::authenticatedFor,
+        read = ::readPassiveState,
+    )
+
+    suspend fun passiveState(target: PassiveKeyTarget): PassiveSettings =
+        readPassiveState(target).also { passiveDiagnostics.onSettingsRead(target, it) }
+
+    private suspend fun readPassiveState(target: PassiveKeyTarget): PassiveSettings = withContext(Dispatchers.IO) {
         catchingFailure {
             if (passiveKeyTarget() != target || identity.deviceId != target.deviceId) return@catchingFailure PassiveSettings()
             val signature = identity.signDkMessage(target.userId, target.vin)

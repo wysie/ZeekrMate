@@ -80,6 +80,7 @@ class ProximityController(
     private val proximitySnapshot: () -> VehicleSnapshot? = { null },
     private val refreshForProximity: suspend (String) -> VehicleSnapshot? = { null },
     private val onApproachUnlock: (vin: String, sentAt: Long) -> Unit = { _, _ -> },
+    private val onAlreadyUnlocked: (vin: String) -> Unit = {},
 ) {
 
     enum class ParkingZoneCheck { APPROACH, DECISION, BEFORE_CLOUD_READ, NEAR_SAMPLE, NEAR_ENTRY }
@@ -696,6 +697,8 @@ class ProximityController(
                 val status = vehicle.state()
                 if (arrival.permitsUnlock(targetVin, status)) return true
                 Logx.d("prox", "approach-unlock skipped ($status); waiting for departure")
+                // The first report may already be unlocked, with no observed state transition.
+                if (status == ApproachVehicleCheck.State.UNLOCKED) onAlreadyUnlocked(targetVin)
                 return false
             }
 

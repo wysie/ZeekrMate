@@ -14,3 +14,9 @@ pbpaste | python3 scripts/decrypt_log.py
 The tool writes the verified plaintext to your terminal. To use an archived key or another machine, pass `--key /path/to/private_key.pem`. Exports created through 0.3.1.26 require the original OpenZeekr log private key. If the log is still visible after updating, export it again to use the ZeekrMate key.
 
 For a future rotation, create a new private PEM outside the checkout, archive the current key securely and replace the public PEM before building. Retain the private key for each generation of exports you need to read.
+
+## Checking an unexpected unlock
+
+Enable **BLE logging** before the walk, then search the decrypted export for `D/carprox`. These entries show the active mode, whether the selected Bluetooth key was authenticated, and separate phone and car settings for approach unlock and walk-away lock. `APPROACH_ALREADY_UNLOCKED` means the phone skipped its unlock because the car already reported unlocked.
+
+While BLE logging is on, ZeekrMate checks the selected key’s settings when a session becomes ready, the reported lock state changes, or an approach finds the car unlocked. Automatic checks reuse a result for up to a minute. `ageMs` measures time since the lookup completed. `eventAgeMs` measures the delay between the event and its log entry. A manual settings refresh always makes a fresh request. Missing values appear as `unknown`. The settings alone cannot identify which key or action unlocked the car.

@@ -8,6 +8,7 @@ import com.openzeekr.app.ble.DkBleManager
 import com.openzeekr.app.ble.DkIdentity
 import com.openzeekr.app.ble.DkLockController
 import com.openzeekr.app.ble.DkProvisioning
+import com.openzeekr.app.ble.PassiveEntryDiagnostics.Event as PassiveEvent
 import com.openzeekr.app.ble.PhoneStatusProvider
 import com.openzeekr.app.ble.ProximityController
 import com.openzeekr.app.ble.ProximityController.ParkingZoneCheck
@@ -34,6 +35,7 @@ import com.openzeekr.app.remote.walkAwayLockState
 import com.openzeekr.app.net.ReleaseInfo
 import com.openzeekr.app.net.UpdateResult
 import com.openzeekr.app.net.UpdateChecker
+import com.openzeekr.app.util.Logx
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
@@ -124,9 +126,13 @@ class Deps(context: Context) {
     /** Car-side schedules: off-peak charging windows + departure/booking-travel preconditioning. */
     val schedule = com.openzeekr.app.remote.ScheduleRepository(config, apiClient)
     /** Last vehicle report, refreshed on demand and observed by the UI and widget. */
-    val vehicleState: VehicleStatusHolder = VehicleStatusHolder(control, appScope, config) { vin, reportedAt ->
-        onVehicleLocked(vin, reportedAt)
-    }
+    val vehicleState: VehicleStatusHolder = VehicleStatusHolder(
+        control, appScope, config,
+        onLockTransition = { vin, locked ->
+            logPassiveEntry(if (locked) PassiveEvent.LOCKED else PassiveEvent.UNLOCKED, vin)
+        },
+        onLocked = { vin, reportedAt -> onVehicleLocked(vin, reportedAt) },
+    )
     /** Per-VIN supported functions — drives which controls the UI shows. */
     val capabilities = CapabilityHolder(control, appScope) { config.current().vin }
 
@@ -141,6 +147,12 @@ class Deps(context: Context) {
         id.credential()?.let { ble.setCredential(it) }
     }
     val provisioning = DkProvisioning(config, dkIdentity, ble)
+
+    private fun logPassiveEntry(event: PassiveEvent, vin: String) {
+        if (!Logx.isBleEnabled) return
+        appScope.launch { provisioning.passiveDiagnostics.record(event, vin) }
+    }
+
     val lock = DkLockController(ble.session) { ble.refreshSession() }
     val phoneStatus = PhoneStatusProvider(appCtx)
     val rpa = RpaController(ble.session, appScope, phoneStatus::stateByte, rssi = ble::pollRemoteRssi)
@@ -228,6 +240,7 @@ class Deps(context: Context) {
             else null
         },
         onApproachUnlock = vehicleState::onApproachUnlock,
+        onAlreadyUnlocked = { vin -> logPassiveEntry(PassiveEvent.APPROACH_ALREADY_UNLOCKED, vin) },
         cloudLockState = { vin, since ->
             val report = (control.status(vin) as? com.openzeekr.app.remote.CallResult.Ok)?.value
             val now = System.currentTimeMillis()
@@ -271,6 +284,14 @@ class Deps(context: Context) {
     )
     init {
         recordParkingReport(config.current(), vehicleState.snapshot.value)
+        // Also capture an already connected key when the owner enables Bluetooth logging.
+        appScope.launch {
+            combine(ble.state, config.config) { state, cfg ->
+                if (cfg.logBle && state == DkBleManager.State.SESSION_READY) ble.session.establishedVin else null
+            }.distinctUntilChanged().collect { vin ->
+                if (vin != null) logPassiveEntry(PassiveEvent.SESSION_READY, vin)
+            }
+        }
         ble.parkedKey.inZone = { parkedInKeyExclusion.value }
         ble.parkedKey.automatic = { config.current().isAutoProximityEnabled }
         ble.parkedKey.positioning = {
