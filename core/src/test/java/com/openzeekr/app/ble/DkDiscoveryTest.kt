@@ -26,13 +26,14 @@ import org.mockito.ArgumentCaptor
 import org.mockito.Mockito.*
 import java.util.UUID
 
-// Synthetic manufacturer payloads. The tags were calculated independently with OpenSSL.
+// Synthetic manufacturer payloads. Fixed OpenSSL vectors follow the scanner's
+// CipherEngine input order, including its 16-byte truncation of the second argument.
 internal object TestCar {
     const val VIN = "ZTEST123456789063"
     const val OTHER_VIN = "ZTEST123456780063"
-    const val PAYLOAD = "000100003633ccb16b850123456789abcdef"
-    const val OTHER = "000100003633233625370123456789abcdef"
-    const val ROTATED = "00010000363366f3f7561032547698badcfe"
+    const val PAYLOAD = "0001000036333efaf6270123456789abcdef"
+    const val OTHER = "0001000036339d5913370123456789abcdef"
+    const val ROTATED = "0001000036338700f4121032547698badcfe"
 
     fun bytes(hex: String) = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
@@ -92,6 +93,19 @@ class DkDiscoveryTest {
             "scan=walk results=5 missing=1 incomplete=1 otherVehicle=1 invalidTag=1 checkFailed=0 matched=1",
             stats.summary(),
         )
+    }
+
+    @Test fun rejectReversedInputsFromOldFixtureAndAcceptTheScannerVector() {
+        val stats = DiscoveryStats("walk")
+        // 0.4.33 and 0.4.34 had the two cipher arguments reversed in both code and fixtures.
+        val reversed = TestCar.bytes("000100003633ccb16b850123456789abcdef")
+        assertNull(DkAdvertisement.match(TestCar.VIN, stats) { reversed })
+        assertArrayEquals(
+            TestCar.bytes("0123456789abcdef"),
+            DkAdvertisement.match(TestCar.VIN, stats) { TestCar.bytes(TestCar.PAYLOAD) },
+        )
+        assertEquals(1, stats.invalidTag)
+        assertEquals(1, stats.matched)
     }
 
     @Test fun fullVinAndIntactBroadcastRequiredEvenWhenSuffixMatches() {

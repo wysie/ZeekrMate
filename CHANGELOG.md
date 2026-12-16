@@ -3,6 +3,11 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.35
+
+- **Bluetooth digital key** fixes a vehicle identification error in 0.4.33 and 0.4.34. The phone or watch could detect your car but reject its signal before connecting. On the phone, this could prevent approach unlock and walk-away lock.
+- Your passive entry mode, lock timing, distance settings and exclusion zones stay the same. After updating, check that the doors lock when you walk away.
+
 ## ZeekrMate 0.4.34
 
 - **Bluetooth digital key** can now start a faster search when your phone detects steps but misses the usual motion signal. This gives the phone another chance to find your car for approach unlock and walk-away lock.

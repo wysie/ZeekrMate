@@ -60,12 +60,17 @@ internal object DkAdvertisement {
             return null
         }
 
-        // The last two characters alone collide frequently. Check the rotating four-byte
-        // identifier using the full VIN, as in the Zeekr 1.6.x digital-key scanner.
+        // Zeekr's scanner calls CipherEngine.symmEncrypt(data, key, iv, mode).
+        // Its CBC wrapper takes the first 16 bytes of the VIN as the key. DkCrypto
+        // takes the key first. The final VIN character is checked in the suffix above.
         val random = data.copyOfRange(RANDOM_OFFSET, DATA_LENGTH)
-        val key = random + ByteArray(random.size) { random[it].toInt().inv().toByte() }
+        val block = random + ByteArray(random.size) { random[it].toInt().inv().toByte() }
         val encrypted = try {
-            DkCrypto.aesCbcEncryptPkcs7(key, DkCrypto.CBC_IV, vin.toByteArray(Charsets.US_ASCII))
+            DkCrypto.aesCbcEncryptPkcs7(
+                key16 = vin.toByteArray(Charsets.US_ASCII).copyOf(16),
+                iv16 = DkCrypto.CBC_IV,
+                plaintext = block,
+            )
         } catch (_: GeneralSecurityException) {
             stats.checkFailed++
             return null
