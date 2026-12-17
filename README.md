@@ -209,15 +209,25 @@ report** shows the last settings received from the connected key and the time
 they arrived. A feature reads **On** when both **Switch** and **Automatic** are on.
 The report clears when the key disconnects.
 
-**Refresh** checks Zeekr’s cloud settings for this key. The Bluetooth panel
-updates independently as the car sends reports. To change a value
-that Zeekr hasn’t reported, use **Set…**. Editing a switch puts ZeekrMate in
-Manual before sending the change. If the result is unconfirmed, use **Refresh**.
+**Refresh cloud** checks Zeekr’s cloud settings for this key. If the cloud has
+no reading for a switch, **Key settings** shows the connected car’s Bluetooth
+switch value when available. After an edit, that row waits for a new reading.
+The Bluetooth report updates automatically as the car sends its settings.
 
-Once both switches show **On**, tap **Use car control**. ZeekrMate checks again
-for both settings on the same connected key before switching modes. Switching
-vehicles or replacing the key requires a new confirmation. To return to Phone,
-open **Check car settings** and turn off both car switches first.
+Use **Set…** to choose a value when the cloud has no reading. Editing a switch
+puts ZeekrMate in **Manual** before sending the change. Choose **Phone** again
+to resume the phone’s automatic actions.
+
+When one Bluetooth report less than a minute old shows both features **On**,
+tap **Use car control**. Missing cloud values are fine. If the two sources
+disagree about a switch, check the settings and tap **Refresh cloud**. Without
+a recent Bluetooth report, ZeekrMate needs both cloud switches **On** and
+checks them again when you tap.
+
+ZeekrMate verifies the same key is still connected before switching modes.
+The button leaves both switches unchanged. Switching vehicles or replacing
+the key requires a new confirmation. To return to Phone, open **Check car
+settings** and turn off both car switches first.
 
 At Home and other exclusion zones, ZeekrMate pauses this phone’s background
 key in either automatic mode. The car’s own rules and other keys can still

@@ -489,6 +489,7 @@ class RealDkSession(
      */
     internal suspend fun sendCustomCommand(target: PassiveKeyTarget, setting: PassiveSetting, enable: Boolean): Boolean {
         if (!authenticatedFor(target)) return false
+        keys?.entryProbe?.invalidateForEdit()
         val type = setting.commandType
         val tail = byteArrayOf(type, if (enable) DkProtocol.CUST_ENABLE else DkProtocol.CUST_DISABLE)
         val ok = send(DkProtocol.CMD_A2V_CUST_REQ, tail)

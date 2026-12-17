@@ -4,8 +4,8 @@ import com.openzeekr.app.util.Logx
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** Diagnostic snapshot only. Keep this type separate from [PassiveSettings], which can
- * confirm a write or enable Car mode. A report doesn't identify the cause of a door event. */
+/** One complete status from the connected car. The two automatic flags are separate
+ * from the key switches. A report doesn't identify the cause of a door event. */
 data class BluetoothEntryReport(
     val receivedAtMs: Long,
     val approachSwitch: Boolean,
@@ -16,7 +16,14 @@ data class BluetoothEntryReport(
     val approachActive get() = approachSwitch && automaticUnlock
     val walkAwayActive get() = walkAwaySwitch && automaticLock
 
+    fun validForMs(nowMs: Long): Long {
+        val age = nowMs - receivedAtMs
+        return if (age in 0L until VALIDITY_MS) VALIDITY_MS - age else 0L
+    }
+
     internal companion object {
+        // Match the one-minute window for the digital key settings check.
+        private const val VALIDITY_MS = 60_000L
         // Zeekr 1.6.0 and 1.6.8 VehicleStatusPayload / VehicleEngine. The six-byte
         // sequence + time header precedes at least 14 bytes with MSB-first bit numbering.
         private const val HEADER = 6
@@ -63,6 +70,12 @@ internal class BluetoothEntryProbe {
         ready = true
         early?.let(::publish)
         early = null
+    }
+
+    /** Reopening the sheet must not revive a report from before a switch change. */
+    @Synchronized fun invalidateForEdit() {
+        early = null
+        latest.value = null
     }
 
     @Synchronized fun close() {

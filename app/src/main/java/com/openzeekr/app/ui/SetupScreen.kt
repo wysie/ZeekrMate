@@ -47,6 +47,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -63,6 +64,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.openzeekr.app.R
 import com.openzeekr.app.ble.BluetoothEntryReport
+import com.openzeekr.app.ble.CarControlCheck
+import com.openzeekr.app.ble.CarControlStatus
+import com.openzeekr.app.ble.carControlStatus
 import com.openzeekr.app.ble.DkBleManager
 import com.openzeekr.app.ble.CalibrationTestController
 import com.openzeekr.app.ble.PassiveKeyTarget
@@ -74,6 +78,7 @@ import com.openzeekr.app.ble.DkProvisioning
 import com.openzeekr.app.config.ConfigStore
 import com.openzeekr.app.config.PassiveEntryMode
 import com.openzeekr.app.ui.theme.Brand
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -213,8 +218,8 @@ fun SetupScreen(
                 if (manualKey == null) manualKey = ble.useManualKey()
                 config.update { it.withPhoneControl(false) }
             },
-            onActivate = { key, report ->
-                provisioning.activateCarControl(key, report).also { if (it) releaseManualKey() }
+            onActivate = { key, check ->
+                provisioning.activateCarControl(key, check).also { if (it) releaseManualKey() }
             },
         )
     }
@@ -499,8 +504,8 @@ internal fun PassiveEntryControls(
     send: suspend (PassiveKeyTarget, PassiveSetting, Boolean) -> Boolean,
     onPhoneControl: (Boolean) -> Unit,
     onStartEdit: () -> Unit,
-    onActivate: (PassiveKeyTarget, PassiveSettings) -> Boolean,
-    bluetoothReports: (PassiveKeyTarget) -> StateFlow<BluetoothEntryReport?>? = { null },
+    onActivate: (PassiveKeyTarget, CarControlCheck) -> Boolean,
+    bluetoothReports: (PassiveKeyTarget) -> StateFlow<BluetoothEntryReport?>?,
 ) {
     var setup by remember(target) { mutableStateOf(false) }
     var confirmPhone by remember(target) { mutableStateOf(false) }
@@ -543,22 +548,22 @@ internal fun PassiveEntryControls(
         StudioSheet({ setup = false }, stringResource(R.string.setup_mode_experiment),
             stringResource(if (mode == PassiveEntryMode.MANUAL) R.string.setup_mode_manual_setup
                 else R.string.setup_mode_edit_warning)) {
+            val reports = if (target != null && connected) bluetoothReports(target) else null
+            val report = key(target, reports) { reports?.collectAsState()?.value }
             if (target != null) {
-                val reports = if (connected) bluetoothReports(target) else null
-                key(target, reports) {
-                    BluetoothEntryPanel(reports?.collectAsState()?.value, reports != null)
-                }
-                StudioGroupLabel(stringResource(R.string.setup_key_cloud))
+                BluetoothEntryPanel(report, reports != null)
+                StudioGroupLabel(stringResource(R.string.setup_key_settings))
             }
             CarSidePassiveEntry(
-                target, enabled, connected, connecting, onConnect, currentTarget, read,
+                target, enabled, reports != null, connecting, onConnect, currentTarget, read,
                 send = { key, setting, desired ->
                     // Pause before the write, including when a lost receipt leaves the outcome unknown.
                     if (mode != PassiveEntryMode.MANUAL) onStartEdit()
                     send(key, setting, desired)
                 },
-                activate = if (mode == PassiveEntryMode.CAR) null else { key, report ->
-                    onActivate(key, report).also { if (it) setup = false }
+                bluetoothReport = report,
+                activate = if (mode == PassiveEntryMode.CAR) null else { key, cloud ->
+                    reports != null && onActivate(key, CarControlCheck(reports, cloud)).also { if (it) setup = false }
                 },
             )
             StudioButton(stringResource(R.string.setup_mode_close), Modifier.fillMaxWidth(), StudioButtonStyle.Outline) {
@@ -602,6 +607,12 @@ private fun BluetoothEntryRow(label: String, switch: Boolean, automatic: Boolean
     }
 }
 
+// The editable switch and the combined passive-entry status can differ.
+private fun BluetoothEntryReport.switchFor(setting: PassiveSetting) = when (setting) {
+    PassiveSetting.APPROACH -> approachSwitch
+    PassiveSetting.WALK_AWAY -> walkAwaySwitch
+}
+
 @Composable
 internal fun CarSidePassiveEntry(
     target: PassiveKeyTarget?,
@@ -612,12 +623,19 @@ internal fun CarSidePassiveEntry(
     currentTarget: () -> PassiveKeyTarget?,
     read: suspend (PassiveKeyTarget) -> PassiveSettings,
     send: suspend (PassiveKeyTarget, PassiveSetting, Boolean) -> Boolean,
-    activate: ((PassiveKeyTarget, PassiveSettings) -> Boolean)? = null,
+    activate: ((PassiveKeyTarget, PassiveSettings?) -> Boolean)? = null,
+    bluetoothReport: BluetoothEntryReport? = null,
 ) {
     key(target) {
         var reading by remember { mutableStateOf(PassiveSettings()) }
+        // Each row can show its own source, but activation needs a complete report.
+        val editedAt = remember { mutableStateMapOf<PassiveSetting, Long>() }
+        fun bluetoothSwitch(setting: PassiveSetting) = bluetoothReport
+            ?.takeIf { connected && it.receivedAtMs > (editedAt[setting] ?: Long.MIN_VALUE) }
+            ?.switchFor(setting)
         var refreshing by remember { mutableStateOf(target != null) }
         var pending by remember { mutableStateOf<Pair<PassiveSetting, Boolean>?>(null) }
+        var awaitingReading by remember { mutableStateOf<Pair<PassiveSetting, Boolean>?>(null) }
         var message by remember { mutableStateOf<Int?>(null) }
         val scope = rememberCoroutineScope()
         suspend fun refresh(confirm: Boolean = false) {
@@ -642,6 +660,17 @@ internal fun CarSidePassiveEntry(
         LaunchedEffect(target) { refresh() }
 
         val idle = enabled && !refreshing && pending == null
+        val latest = bluetoothReport?.takeIf { report ->
+            connected && editedAt.values.all { report.receivedAtMs > it }
+        }
+        // Expire the button once while this sheet is open. Never poll the car.
+        var checkedAt by remember(latest) { mutableStateOf(System.currentTimeMillis()) }
+        LaunchedEffect(latest) {
+            if (latest == null) return@LaunchedEffect
+            delay(latest.validForMs(System.currentTimeMillis()))
+            checkedAt = System.currentTimeMillis()
+        }
+        val readiness = reading.carControlStatus(latest, checkedAt)
         val controls: @Composable () -> Unit = {
             if (target == null) {
                 Text(stringResource(R.string.setup_carside_key_needed), color = Brand.muted)
@@ -649,24 +678,27 @@ internal fun CarSidePassiveEntry(
                 for (setting in PassiveSetting.entries) {
                     val canChange = idle && connected
                     CarSideSettingRow(
-                        setting, reading[setting], canChange, refreshing,
+                        setting, reading[setting], bluetoothSwitch(setting), canChange, refreshing,
                         pending?.takeIf { it.first == setting }?.second,
                     ) { desired ->
                         if (!canChange || refreshing || pending != null || target != currentTarget()) return@CarSideSettingRow
                         pending = setting to desired
+                        awaitingReading = null
                         message = null
                         scope.launch {
                             try {
+                                val startedAt = System.currentTimeMillis()
                                 val change = changePassiveSetting(setting, desired,
                                     stillSelected = { target == currentTarget() },
                                     send = { send(target, setting, desired) },
                                     read = { read(target) })
                                 if (target != currentTarget()) return@launch
+                                if (change.result != PassiveChangeResult.SEND_FAILED) editedAt[setting] = startedAt
                                 reading = change.updated(reading, setting)
-                                message = when (change.result) {
-                                    PassiveChangeResult.CONFIRMED -> null
-                                    PassiveChangeResult.UNCONFIRMED -> R.string.setup_carside_no_confirmation
-                                    PassiveChangeResult.SEND_FAILED -> R.string.setup_carside_send_failed
+                                when (change.result) {
+                                    PassiveChangeResult.CONFIRMED -> Unit
+                                    PassiveChangeResult.UNCONFIRMED -> awaitingReading = setting to desired
+                                    PassiveChangeResult.SEND_FAILED -> message = R.string.setup_carside_send_failed
                                 }
                             } finally {
                                 pending = null
@@ -674,7 +706,30 @@ internal fun CarSidePassiveEntry(
                         }
                     }
                 }
-                message?.let { Text(stringResource(it), color = Brand.muted) }
+                val changeHint = awaitingReading?.let { (setting, desired) ->
+                    val current = reading[setting] ?: bluetoothSwitch(setting)
+                    when (current) {
+                        desired -> {
+                            // A later disconnect must not bring back a resolved warning.
+                            LaunchedEffect(setting, desired) { awaitingReading = null }
+                            null
+                        }
+                        null -> R.string.setup_carside_no_confirmation
+                        else -> R.string.setup_carside_mismatch
+                    }
+                }
+                val activationHint = if (activate == null || !connected || !idle) null else when (readiness) {
+                    CarControlStatus.CONFLICT -> R.string.setup_mode_conflict
+                    CarControlStatus.EXPIRED -> R.string.setup_mode_expired
+                    CarControlStatus.UNKNOWN -> R.string.setup_mode_unknown
+                    CarControlStatus.OFF -> R.string.setup_mode_not_ready
+                    else -> null
+                }
+                val error = message?.takeUnless {
+                    readiness == CarControlStatus.BLUETOOTH &&
+                        (it == R.string.setup_carside_timeout || it == R.string.setup_mode_not_ready)
+                }
+                (error ?: changeHint ?: activationHint)?.let { Text(stringResource(it), color = Brand.muted) }
                 if (!connected && pending == null) {
                     Text(stringResource(R.string.setup_carside_connect), color = Brand.muted, fontSize = 13.sp)
                 }
@@ -686,7 +741,7 @@ internal fun CarSidePassiveEntry(
                         )
                     }
                     StudioButton(
-                        stringResource(if (refreshing) R.string.setup_carside_checking else R.string.ctrl_refresh),
+                        stringResource(if (refreshing) R.string.setup_carside_checking else R.string.setup_carside_refresh),
                         Modifier.weight(1f), StudioButtonStyle.Outline, enabled = idle || refreshing, busy = refreshing,
                     ) { if (!refreshing && pending == null) scope.launch { refresh() } }
                 }
@@ -699,10 +754,18 @@ internal fun CarSidePassiveEntry(
             Text(stringResource(R.string.setup_carside_zone_warning), color = Brand.muted, fontSize = 12.sp)
         }
         if (activate != null && target != null) {
+            val ready = readiness == CarControlStatus.BLUETOOTH || readiness == CarControlStatus.CLOUD
             StudioButton(stringResource(R.string.setup_mode_activate), Modifier.fillMaxWidth(),
-                enabled = idle && connected && reading.bothEnabled) {
-                if (!refreshing && pending == null && target == currentTarget()) {
-                    scope.launch { refresh(confirm = true) }
+                enabled = idle && connected && ready) {
+                if (idle && connected && pending == null && !refreshing && target == currentTarget()) {
+                    when (readiness) {
+                        CarControlStatus.BLUETOOTH -> {
+                            // The session will be checked again before the mode can change.
+                            if (!activate(target, null)) message = R.string.setup_mode_key_changed
+                        }
+                        CarControlStatus.CLOUD -> scope.launch { refresh(confirm = true) }
+                        else -> Unit
+                    }
                 }
             }
         }
@@ -711,25 +774,27 @@ internal fun CarSidePassiveEntry(
 
 @Composable
 private fun CarSideSettingRow(
-    setting: PassiveSetting, value: Boolean?, enabled: Boolean, refreshing: Boolean,
+    setting: PassiveSetting, value: Boolean?, bluetoothSwitch: Boolean?, enabled: Boolean, refreshing: Boolean,
     requested: Boolean?, onChange: (Boolean) -> Unit,
 ) {
     val label = stringResource(if (setting == PassiveSetting.APPROACH) R.string.setup_carside_approach_title
         else R.string.setup_carside_walkaway_title)
     val status = when {
-        requested == true -> R.string.setup_carside_turning_on
-        requested == false -> R.string.setup_carside_turning_off
-        value == true -> R.string.vehicle_state_on
-        value == false -> R.string.sec_off
-        refreshing -> R.string.setup_carside_checking
-        else -> R.string.setup_carside_unconfirmed
+        requested == true -> stringResource(R.string.setup_carside_turning_on)
+        requested == false -> stringResource(R.string.setup_carside_turning_off)
+        value != null -> stringResource(R.string.setup_carside_cloud_value,
+            stringResource(if (value) R.string.vehicle_state_on else R.string.sec_off))
+        bluetoothSwitch != null -> stringResource(R.string.setup_carside_bluetooth_value,
+            stringResource(if (bluetoothSwitch) R.string.vehicle_state_on else R.string.sec_off))
+        refreshing -> stringResource(R.string.setup_carside_checking)
+        else -> stringResource(R.string.setup_carside_unconfirmed)
     }
     val toggle = if (value == null || requested != null) Modifier else Modifier.toggleable(
         value, enabled = enabled, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onChange)
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).then(toggle), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(label, fontWeight = FontWeight.SemiBold)
-            Text(stringResource(status), color = Brand.muted, fontSize = 13.sp)
+            Text(status, color = Brand.muted, fontSize = 13.sp)
         }
         if (requested != null) {
             CircularProgressIndicator(Modifier.size(22.dp), color = Brand.accent, strokeWidth = 2.dp)

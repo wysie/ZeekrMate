@@ -30,6 +30,7 @@ class PassiveEntryControlsTest {
     private var reads = 0
     private var activations = 0
     private val connected = mutableStateOf(true)
+    private val matchingKey = mutableStateOf(true)
     private val reports = MutableStateFlow<BluetoothEntryReport?>(null)
 
     private fun show(theme: String = ThemeKeys.DARK, read: suspend (Int) -> PassiveSettings) {
@@ -38,7 +39,7 @@ class PassiveEntryControlsTest {
                 Column {
                     PassiveEntryControls(mode.value, key.value, true, connected.value, false,
                         onConnect = { connected.value = true }, currentTarget = { key.value },
-                        bluetoothReports = { reports },
+                        bluetoothReports = { reports.takeIf { matchingKey.value } },
                         read = { read(++reads) },
                         send = { _, setting, on ->
                             assertEquals(PassiveEntryMode.MANUAL, mode.value)
@@ -49,14 +50,79 @@ class PassiveEntryControlsTest {
                         },
                         onPhoneControl = { mode.value = if (it) PassiveEntryMode.PHONE else PassiveEntryMode.MANUAL },
                         onStartEdit = { mode.value = PassiveEntryMode.MANUAL },
-                        onActivate = { target, report ->
-                            activations++
+                        onActivate = { target, check ->
                             assertEquals(key.value, target)
-                            assertTrue(report.bothEnabled)
-                            connected.value.also { if (it) mode.value = PassiveEntryMode.CAR }
+                            val verified = connected.value &&
+                                check.confirmedSettings(reports, System.currentTimeMillis())?.bothEnabled == true
+                            if (verified) {
+                                activations++
+                                mode.value = PassiveEntryMode.CAR
+                            }
+                            verified
                         })
                 }
             }
+        }
+    }
+
+    private fun bothOn() = BluetoothEntryReport(System.currentTimeMillis(), true, true, true, true)
+
+    @Test fun anotherKeysConnectionCannotEnableCarControlEvenWithCloudOn() {
+        matchingKey.value = false
+        reports.value = bothOn()
+        show { PassiveSettings(true, true) }
+        compose.onNodeWithText("Car").performClick()
+        compose.onNodeWithText("Use car control").performScrollTo().assertIsNotEnabled()
+        compose.runOnIdle { matchingKey.value = true }
+        compose.onNodeWithText("Use car control").assertIsEnabled()
+        compose.runOnIdle { assertEquals(0, activations) }
+    }
+
+    @Test fun manualCanHandOffWithBluetoothAndNoCloudValuesWithoutWritingOrRereading() {
+        mode.value = PassiveEntryMode.MANUAL
+        reports.value = bothOn()
+        show { PassiveSettings() }
+        compose.onNodeWithText("Car").performClick()
+        compose.onNodeWithText("Use car control").performScrollTo().assertIsEnabled()
+        compose.runOnIdle { assertEquals(PassiveEntryMode.MANUAL, mode.value) }
+        compose.onNodeWithText("Use car control").performClick()
+        compose.runOnIdle {
+            assertEquals(PassiveEntryMode.CAR, mode.value)
+            assertEquals(1, activations)
+            assertEquals(1, reads)
+            assertEquals(0, writes)
+        }
+    }
+
+    @Test fun classicNeedsBothAutomaticFlagsAndLosesEligibilityOnDisconnect() {
+        mode.value = PassiveEntryMode.MANUAL
+        reports.value = bothOn().copy(automaticLock = false)
+        show(ThemeKeys.CLASSIC) { PassiveSettings(approach = true) }
+        compose.onNodeWithText("Car").performClick()
+        val useCar = compose.onNodeWithText("Use car control")
+        useCar.performScrollTo().assertIsNotEnabled()
+        compose.runOnIdle { reports.value = bothOn() }
+        useCar.assertIsEnabled()
+        compose.runOnIdle { connected.value = false }
+        useCar.assertIsNotEnabled()
+        compose.runOnIdle {
+            assertEquals(PassiveEntryMode.MANUAL, mode.value)
+            assertEquals(0, activations)
+            assertEquals(0, writes)
+        }
+    }
+
+    @Test fun explicitCloudOffBlocksBluetoothUntilConflictClears() {
+        reports.value = bothOn()
+        show { if (it == 1) PassiveSettings(approach = false) else PassiveSettings() }
+        compose.onNodeWithText("Car").performClick()
+        compose.onNodeWithText("Use car control").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Bluetooth and the cloud disagree", substring = true).assertExists()
+        compose.onNodeWithText("Refresh cloud").performScrollTo().performClick()
+        compose.onNodeWithText("Use car control").performScrollTo().assertIsEnabled()
+        compose.runOnIdle {
+            assertEquals(PassiveEntryMode.PHONE, mode.value)
+            assertEquals(0, writes)
         }
     }
 
@@ -74,6 +140,7 @@ class PassiveEntryControlsTest {
         }
         compose.onNodeWithText("Switch On · Automatic Off").assertDoesNotExist()
         compose.onNodeWithText("Use car control").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("The Bluetooth report has expired", substring = true).assertExists()
         compose.runOnIdle { connected.value = false }
         compose.onNodeWithText("Last received", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Connect this car", substring = true).assertExists()
@@ -109,7 +176,7 @@ class PassiveEntryControlsTest {
             assertEquals(0, activations)
             assertEquals(PassiveEntryMode.PHONE, mode.value)
         }
-        compose.onNodeWithText("Refresh").performScrollTo().performClick()
+        compose.onNodeWithText("Refresh cloud").performScrollTo().performClick()
         compose.onNodeWithText("Use car control").performScrollTo().performClick()
         compose.runOnIdle {
             assertEquals(1, activations)

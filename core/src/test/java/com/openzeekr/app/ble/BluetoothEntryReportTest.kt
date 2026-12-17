@@ -1,6 +1,7 @@
 package com.openzeekr.app.ble
 
 import com.openzeekr.app.util.Logx
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -15,6 +16,60 @@ class BluetoothEntryReportTest {
     private fun status(first: Int, second: Int) = ByteArray(22) { 0x55.toByte() }.apply {
         this[18] = first.toByte()
         this[19] = second.toByte()
+    }
+
+    @Test fun handoffRequiresAllFourFlagsInOneFreshReport() {
+        val noCloud = PassiveSettings()
+        for (bits in 0..15) {
+            val report = BluetoothEntryReport(1000, bits and 1 != 0, bits and 2 != 0,
+                bits and 4 != 0, bits and 8 != 0)
+            val reports = MutableStateFlow(report)
+            val check = CarControlCheck(reports)
+            assertEquals(bits == 15, noCloud.carControlStatus(report, 1000) == CarControlStatus.BLUETOOTH)
+            assertEquals(bits == 15, check.confirmedSettings(reports, 60_999)?.bothEnabled == true)
+            assertNull(check.confirmedSettings(reports, 61_000))
+            assertNull(check.confirmedSettings(reports, 999))
+        }
+    }
+
+    @Test fun handoffRechecksTheLiveSessionAndNeverUsesAPreEditOrDisconnectedReading() {
+        val original = BluetoothEntryProbe()
+        val both = status(0xc1, 0x80)
+        original.receive(both, 10)
+        val tap = CarControlCheck(original.reports)
+        assertNull(tap.confirmedSettings(original.reports, 11))
+        original.authenticated()
+        assertTrue(tap.confirmedSettings(original.reports, 12)!!.bothEnabled)
+        original.invalidateForEdit()
+        assertNull(tap.confirmedSettings(original.reports, 13))
+        original.receive(status(0xc0, 0x80), 14)
+        assertNull(tap.confirmedSettings(original.reports, 15))
+        original.receive(both, 16)
+        val replacement = BluetoothEntryProbe()
+        replacement.authenticated()
+        replacement.receive(both, 16)
+        assertNull(tap.confirmedSettings(replacement.reports, 17))
+        assertNull(tap.confirmedSettings(null, 17))
+        original.close()
+        assertNull(tap.confirmedSettings(original.reports, 18))
+    }
+
+    @Test fun cloudVerificationCannotOverrideLiveOffOrConfirmAcrossAReconnect() {
+        val reports = MutableStateFlow<BluetoothEntryReport?>(null)
+        val cloud = PassiveSettings(true, true)
+        val tap = CarControlCheck(reports, cloud)
+        assertEquals(cloud, tap.confirmedSettings(reports, 10))
+        assertNull(tap.confirmedSettings(MutableStateFlow(null), 10))
+        val on = BluetoothEntryReport(20, true, true, true, true)
+        reports.value = on.copy(automaticUnlock = false)
+        assertNull(tap.confirmedSettings(reports, 20))
+        reports.value = on.copy(walkAwaySwitch = false)
+        assertNull(tap.confirmedSettings(reports, 20))
+        reports.value = on
+        assertEquals(CarControlStatus.CONFLICT, PassiveSettings(approach = false).carControlStatus(on, 20))
+        assertEquals(CarControlStatus.BLUETOOTH, PassiveSettings(approach = true).carControlStatus(on, 20))
+        assertEquals(CarControlStatus.EXPIRED, PassiveSettings().carControlStatus(on, 60_020))
+        assertEquals(CarControlStatus.UNKNOWN, PassiveSettings(walkAway = true).carControlStatus(null, 20))
     }
 
     @Test fun independentSwitchesAndAutomaticFlagsIgnoreUnrelatedFields() {

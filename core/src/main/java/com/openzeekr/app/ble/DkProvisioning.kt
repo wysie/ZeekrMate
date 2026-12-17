@@ -420,11 +420,14 @@ class DkProvisioning(
         ble.state.value == DkBleManager.State.SESSION_READY &&
             (ble.session as? RealDkSession)?.authenticatedFor(target) == true
 
-    /** Called only from the explicit handoff after a fresh read of both vehicle flags. */
-    fun activateCarControl(target: PassiveKeyTarget, report: PassiveSettings): Boolean {
+    /** Revalidate the connected key and the latest report inside the configuration update. */
+    fun activateCarControl(target: PassiveKeyTarget, check: CarControlCheck): Boolean {
         var activated = false
         store.update { cfg ->
-            val authenticated = ble.passiveKeyTarget(cfg)?.takeIf(::authenticatedFor)
+            val authenticated = ble.passiveKeyTarget(cfg)?.takeIf(::authenticatedFor) ?: return@update cfg
+            val live = (ble.session as? RealDkSession)?.entryReportsFor(authenticated)
+                ?: return@update cfg
+            val report = check.confirmedSettings(live, System.currentTimeMillis()) ?: return@update cfg
             cfg.confirmCarControl(target, authenticated, report).also { activated = it !== cfg }
         }
         return activated

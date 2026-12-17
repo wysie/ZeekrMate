@@ -3,6 +3,12 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.39
+
+- **Use car control when the cloud has no reading.** Open **Security → Digital key → Car** with your key connected. If a single Bluetooth report less than a minute old shows both approach unlock and walk-away lock **On**, you can tap **Use car control**. ZeekrMate checks the connected key and the latest reading again when you tap.
+- **See where each setting came from.** Key settings now show Bluetooth readings when cloud values are missing. If Bluetooth and the cloud disagree about a switch, activation stays disabled and the app explains what to check.
+- **Your current mode stays selected after updating.** Car control is experimental. Each feature needs both **Switch** and **Automatic** on to read **On** in the Bluetooth report. Opening the screen leaves your switches unchanged.
+
 ## ZeekrMate 0.4.38
 
 - **See what the car reports over Bluetooth.** With your key connected, open **Security → Digital key → Car**. The new **Bluetooth report** shows when the car last reported its approach unlock and walk-away lock settings. Each shows On when both Switch and Automatic are on.

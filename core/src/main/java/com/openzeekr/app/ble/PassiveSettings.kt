@@ -3,6 +3,7 @@ package com.openzeekr.app.ble
 import com.openzeekr.app.config.SecretsConfig
 import kotlinx.serialization.Serializable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** A key-list lookup is scoped to the selected account, service, vehicle and phone key. */
@@ -43,6 +44,43 @@ data class PassiveSettings(val approach: Boolean? = null, val walkAway: Boolean?
     operator fun get(setting: PassiveSetting): Boolean? = when (setting) {
         PassiveSetting.APPROACH -> approach
         PassiveSetting.WALK_AWAY -> walkAway
+    }
+}
+
+enum class CarControlStatus { BLUETOOTH, CLOUD, OFF, CONFLICT, EXPIRED, UNKNOWN }
+
+/** Never assemble an On pair from two partial readings. A live Off on either source
+ * blocks the handoff, including either automatic flag being off. */
+fun PassiveSettings.carControlStatus(report: BluetoothEntryReport?, nowMs: Long): CarControlStatus {
+    val cloudOff = approach == false || walkAway == false
+    if (report != null && report.validForMs(nowMs) > 0) {
+        if (approach != null && approach != report.approachSwitch ||
+            walkAway != null && walkAway != report.walkAwaySwitch) return CarControlStatus.CONFLICT
+        return if (report.approachActive && report.walkAwayActive) CarControlStatus.BLUETOOTH
+            else CarControlStatus.OFF
+    }
+    return when {
+        bothEnabled -> CarControlStatus.CLOUD
+        cloudOff -> CarControlStatus.OFF
+        report != null -> CarControlStatus.EXPIRED
+        else -> CarControlStatus.UNKNOWN
+    }
+}
+
+/** The flow belongs to one authenticated session. For a Bluetooth tap there is no
+ * cloud fallback to a cached display value. Only a new cloud lookup can supply one. */
+class CarControlCheck(
+    private val session: StateFlow<BluetoothEntryReport?>,
+    private val freshCloud: PassiveSettings? = null,
+) {
+    fun confirmedSettings(current: StateFlow<BluetoothEntryReport?>?, nowMs: Long): PassiveSettings? {
+        if (session !== current) return null
+        val report = session.value
+        return when ((freshCloud ?: PassiveSettings()).carControlStatus(report, nowMs)) {
+            CarControlStatus.BLUETOOTH -> report?.let { PassiveSettings(it.approachActive, it.walkAwayActive) }
+            CarControlStatus.CLOUD -> freshCloud
+            else -> null
+        }
     }
 }
 
