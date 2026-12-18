@@ -3,6 +3,12 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.40
+
+- **Find out why approach unlock was skipped.** Enable **BLE logging** in **Settings → Logs and diagnostics** before your walk. If ZeekrMate considers the car in use, the log shows whether speed, engine status or both triggered the decision. It also records the lock state and how old the car’s report was.
+- **Compare Sentry readings with your approach.** Each available Sentry reading has its own timestamp. Export the encrypted log after your walk, then switch logging off.
+- Automatic locking, unlocking and exclusion zones work as before. These diagnostics use existing readings and add no polling.
+
 ## ZeekrMate 0.4.39
 
 - **Use car control when the cloud has no reading.** Open **Security → Digital key → Car** with your key connected. If a single Bluetooth report less than a minute old shows both approach unlock and walk-away lock **On**, you can tap **Use car control**. ZeekrMate checks the connected key and the latest reading again when you tap.

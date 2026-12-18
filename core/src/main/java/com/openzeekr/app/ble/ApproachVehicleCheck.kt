@@ -1,6 +1,7 @@
 package com.openzeekr.app.ble
 
 import com.openzeekr.app.remote.VehicleSnapshot
+import com.openzeekr.app.util.Logx
 
 /** One check per approach, including Bluetooth retries. Only a car report can establish
  * freshness. A successful fetch of an old report does not make it safe to unlock. */
@@ -11,12 +12,13 @@ internal class ApproachVehicleCheck(
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     enum class State { PARKED_LOCKED, UNLOCKED, IN_USE, INCOMPLETE, STALE, UNAVAILABLE }
+    enum class Stage { CACHE, CHECK, BEFORE_SEND }
 
     private var requested = false
 
     suspend fun refreshIfNeeded() {
         if (requested) return
-        when (state()) {
+        when (state(Stage.CACHE)) {
             State.PARKED_LOCKED, State.UNLOCKED, State.IN_USE -> return
             else -> {
                 requested = true
@@ -26,7 +28,16 @@ internal class ApproachVehicleCheck(
     }
 
     /** Call again immediately before writing, after any location or Bluetooth wait. */
-    fun state(): State = assess(vin, snapshot(), now(), departure = false)
+    fun state(stage: Stage = Stage.CHECK): State {
+        val report = snapshot()
+        val time = now()
+        val result = assess(vin, report, time, departure = false)
+        // Record exactly what we assessed. A background update can replace the snapshot at any time.
+        if (Logx.isBleEnabled) {
+            ProximityDiagnostics.approach(vin, report, time, stage, requested, result)
+        }
+        return result
+    }
 
     companion object {
         private const val MAX_REPORT_AGE_MS = 15_000L
@@ -42,16 +53,26 @@ internal class ApproachVehicleCheck(
             return assess(vin, response, now, departure = true)
         }
 
+        internal fun inUseTrigger(speed: Int?, engine: String?): String? {
+            val moving = (speed ?: 0) > 0
+            val powered = !engine.isNullOrBlank() && !engine.trim().equals("engine-off", true)
+            return when {
+                moving && powered -> "speed+engineStatus"
+                moving -> "speed"
+                powered -> "engineStatus"
+                else -> null
+            }
+        }
+
         private fun assess(vin: String, snapshot: VehicleSnapshot?, now: Long, departure: Boolean): State {
             val report = snapshot?.takeIf { it.vin == vin && it.error == null } ?: return State.UNAVAILABLE
             val at = report.status?.updateTime ?: return State.INCOMPLETE
             val maxAge = if (departure) DEPARTURE_REPORT_AGE_MS else MAX_REPORT_AGE_MS
             if (at <= 0L || now - at !in 0L..maxAge) return State.STALE
             val basic = report.status.basicVehicleStatus
-            val engine = basic?.engineStatus?.trim()?.takeIf { it.isNotEmpty() }
-            if ((basic?.speed ?: 0) > 0 || (engine != null && !engine.equals("engine-off", true))) return State.IN_USE
+            if (inUseTrigger(basic?.speed, basic?.engineStatus) != null) return State.IN_USE
             // An unlocked reading alone vetoes an approach, but cannot authorize a lock.
-            val parked = engine != null && basic.speed == 0
+            val parked = !basic?.engineStatus.isNullOrBlank() && basic.speed == 0
             return when {
                 report.locked == false && (parked || !departure) -> State.UNLOCKED
                 report.locked == true && parked -> State.PARKED_LOCKED

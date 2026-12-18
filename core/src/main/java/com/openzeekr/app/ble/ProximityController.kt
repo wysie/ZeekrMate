@@ -695,14 +695,14 @@ class ProximityController(
         val targetVin = owner.vin.takeIf { it.isNotBlank() } ?: return
         approachUnlock.start(scope) {
             val vehicle = ApproachVehicleCheck(targetVin, proximitySnapshot, { refreshForProximity(it, ProximityAction.APPROACH) })
-            fun canUnlock(): Boolean {
+            fun canUnlock(stage: ApproachVehicleCheck.Stage): Boolean {
                 val selected = store.current()
                 if (!isActive || !approachUnlock.wanted || !selected.phoneUnlockEnabled ||
                     selected.vin != targetVin || selected.userId != owner.userId || selected.accountUuid != owner.accountUuid ||
                     selected.baseUrl != owner.baseUrl || selected.accessToken.isBlank() ||
                     ble.state.value != DkBleManager.State.SESSION_READY || ble.session.establishedVin != targetVin ||
                     parkedInside.value || rpaBusy()) return false
-                val status = vehicle.state()
+                val status = vehicle.state(stage)
                 if (arrival.permitsUnlock(targetVin, status)) return true
                 Logx.d("prox", "approach-unlock skipped ($status); waiting for departure")
                 // The first report may already be unlocked, with no observed state transition.
@@ -724,11 +724,11 @@ class ProximityController(
                 vehicle.refreshIfNeeded()
                 // An unlocked or active reading ends the approach even if the car locks
                 // itself while a location check or another signal sample is pending.
-                if (!canUnlock() || skipForExclusionZone("approach-unlock", ParkingZoneCheck.APPROACH)) break
+                if (!canUnlock(ApproachVehicleCheck.Stage.CHECK) || skipForExclusionZone("approach-unlock", ParkingZoneCheck.APPROACH)) break
                 // A marginal sample during the check can recover on the very next reading.
                 // A real departure cancels the attempt even while waiting for the car.
                 if (!approachUnlock.stillNear && !approachUnlock.awaitReturnSignal(UNLOCK_SESSION_WAIT_MS)) break
-                if (!canUnlock()) break
+                if (!canUnlock(ApproachVehicleCheck.Stage.BEFORE_SEND)) break
                 // The owner is back. An old open-door retry must never race this unlock.
                 lockFollowUp.cancel()
                 val sentAt = System.currentTimeMillis()

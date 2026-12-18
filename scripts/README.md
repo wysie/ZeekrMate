@@ -19,6 +19,10 @@ For a future rotation, create a new private PEM outside the checkout, archive th
 
 Enable **BLE logging** before the walk, then search the decrypted export for `D/carprox`. These entries show the active mode, whether the selected Bluetooth key was authenticated, and separate phone and car settings for approach unlock and walk-away lock. `APPROACH_ALREADY_UNLOCKED` means the phone skipped its unlock because the car already reported unlocked.
 
+For a missed unlock, look for `event=APPROACH_CHECK`. Follow the cached reading (`CACHE`), the decision after any refresh (`CHECK`) and the final check if reached (`BEFORE_SEND`). When the result is `IN_USE`, `trigger` identifies a positive speed, an engine status other than `engine-off`, or both. `reportAgeMs` measures the age of the car’s report and `checkAgeMs` measures the time since the phone checked. A recent check can return an old report.
+
+Compare nearby `event=SENTRY_READING` timestamps with the approach. These entries come from existing security status requests. Sentry is separate from the unlock decision, and an earlier reading cannot confirm its state at the time of the approach. Neither diagnostic adds a vehicle request.
+
 While BLE logging is on, ZeekrMate checks the selected key’s settings when a session becomes ready, the reported lock state changes, or an approach finds the car unlocked. Automatic checks reuse a result for up to a minute. `ageMs` measures time since the lookup completed. `eventAgeMs` measures the delay between the event and its log entry. A manual settings refresh always makes a fresh request. Missing values appear as `unknown`. The settings alone cannot identify which key or action unlocked the car.
 
 **Bluetooth report** in **Digital key → Car** shows the last report received for the connected key. Each feature reads On when both its switch and its automatic setting are on. With BLE logging enabled, look for `D/carprox` entries containing `source=bluetooth`. They record the four flags only. Disconnecting clears the panel. **Refresh cloud** checks the cloud key list. Bluetooth updates arrive independently.

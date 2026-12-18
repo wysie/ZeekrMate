@@ -2,6 +2,7 @@ package com.openzeekr.app.remote
 
 import com.openzeekr.app.util.catchingFailure
 import android.util.Base64
+import com.openzeekr.app.ble.ProximityDiagnostics
 import com.openzeekr.app.config.ConfigStore
 import com.openzeekr.app.net.ApiClient
 import com.openzeekr.app.net.model.BaseResponse
@@ -344,11 +345,12 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
      *  read off boxId 3's `status` — the toggles bind to that instead of the raw array. */
     suspend fun controlState(vin: String = store.current().vin): CallResult<Map<String, String>> = withContext(Dispatchers.IO) {
         guarded {
-            require(vin.isNotBlank() && store.current().vin == vin) { "Selected vehicle changed" }
+            val selected = store.current()
+            require(vin.isNotBlank() && selected.vin == vin) { "Selected vehicle changed" }
             val response = client.api.remoteControlState(VehicleRequest(vin))
             response.requireVehicleAcceptance("Vehicle security status is unavailable.")
             val data = response.data ?: error("Vehicle security status is unavailable.")
-            buildMap {
+            buildMap<String, String> {
                 for ((k, v) in data) {
                     if (v is kotlinx.serialization.json.JsonNull) continue
                     (v as? kotlinx.serialization.json.JsonPrimitive)?.let { put(k, it.content) }
@@ -359,6 +361,10 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
                     ?.firstOrNull { box -> (box["boxId"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "3" }
                     ?.let { box -> (box["status"] as? kotlinx.serialization.json.JsonPrimitive)?.content }
                     ?.let { put("gloveboxLocked", it) }
+            }.also { fields ->
+                if (selected.logBle && com.openzeekr.app.util.Logx.isBleEnabled) {
+                    ProximityDiagnostics.sentry(selected, store.current(), fields)
+                }
             }
         }
     }
