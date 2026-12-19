@@ -10,8 +10,9 @@ internal object ProximityDiagnostics {
     private val statusToken = Regex("[A-Za-z0-9_./-]{1,32}")
 
     fun approach(vin: String, report: VehicleSnapshot?, now: Long, stage: ApproachVehicleCheck.Stage,
-                 refreshRequested: Boolean, state: ApproachVehicleCheck.State) {
-        val prefix = "event=APPROACH_CHECK stage=$stage state=$state refreshRequested=$refreshRequested"
+                 state: ApproachVehicleCheck.State, lock: BluetoothLockReading?) {
+        val prefix = "event=APPROACH_CHECK stage=$stage state=$state source=bluetooth"
+        val ble = "bleLocked=${lock?.locked ?: "unknown"} bleReportAgeMs=${lock?.let { now - it.reportedAtMs } ?: "unknown"}"
         val unavailable = when {
             report == null -> "missing"
             report.vin != vin -> "different_vehicle"
@@ -20,7 +21,7 @@ internal object ProximityDiagnostics {
             else -> null
         }
         if (unavailable != null) {
-            Logx.d("carprox", "$prefix report=$unavailable")
+            Logx.d("carprox", "$prefix report=$unavailable $ble")
             return
         }
         val status = report?.status ?: return
@@ -44,6 +45,7 @@ internal object ProximityDiagnostics {
             append(" keyStatus=${field(basic?.keyStatus)} parkBrake=${field(safety?.electricParkBrakeStatus)}")
             append(" driverDoor=${field(safety?.doorOpenStatusDriver)}")
             append(" preClimateActive=${additional?.climateStatus?.preClimateActive ?: "unknown"}")
+            append(" $ble")
         })
     }
 

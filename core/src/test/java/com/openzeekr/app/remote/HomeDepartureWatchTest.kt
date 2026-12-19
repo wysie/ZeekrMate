@@ -166,7 +166,8 @@ class HomeDepartureWatchTest {
             if (trip) arrival.onTripFromHome("009", 36_000L)
             assertFalse(zone.recordReport(moving, "009", 36_100L, nearby) { _, _ -> true })
             arrival.onAuthenticatedLink("009", 37_000L)
-            assertEquals(!nearby, arrival.sample(37_000L, true, false, true, false))
+            assertFalse(arrival.sample(37_000L, true, false, true, false))
+            assertEquals(!nearby, arrival.sample(38_000L, true, false, true, false))
         }
     }
 

@@ -4,6 +4,16 @@ import com.openzeekr.app.util.Logx
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/** Central locking and all four door locks agree in the same vehicle status. */
+data class BluetoothLockReading(val locked: Boolean, val reportedAtMs: Long) {
+    fun freshAt(nowMs: Long) = reportedAtMs > 0 && nowMs - reportedAtMs in 0L..MAX_AGE_MS
+
+    companion object {
+        // The 009 pushes changes. The first status can precede a walk to the door by 40+ seconds.
+        const val MAX_AGE_MS = 60_000L
+    }
+}
+
 /** One complete status from the connected car. The two automatic flags are separate
  * from the key switches. A report doesn't identify the cause of a door event. */
 data class BluetoothEntryReport(
@@ -12,6 +22,10 @@ data class BluetoothEntryReport(
     val automaticUnlock: Boolean,
     val walkAwaySwitch: Boolean,
     val automaticLock: Boolean,
+    val lock: BluetoothLockReading? = null,
+    // Reference identity ties distant and near samples to ONE uninterrupted locked
+    // period on this connection, even when unlock + relock occur in the same second.
+    internal val firstLockedReading: BluetoothLockReading? = lock?.takeIf { it.locked },
 ) {
     val approachActive get() = approachSwitch && automaticUnlock
     val walkAwayActive get() = walkAwaySwitch && automaticLock
@@ -30,21 +44,39 @@ data class BluetoothEntryReport(
 
         fun read(body: ByteArray, receivedAtMs: Long): BluetoothEntryReport? {
             if (body.size < HEADER + 14) return null
-            val switches = body[HEADER + 12].toInt()
-            val automatic = body[HEADER + 13].toInt()
+            val (_, seconds, status) = DkPayload.unwrap(body)
+            val switches = status[12].toInt()
+            val automatic = status[13].toInt()
+            val at = (seconds.toLong() and 0xffff_ffffL) * 1000L
             return BluetoothEntryReport(
                 receivedAtMs,
                 approachSwitch = switches and 0x80 != 0,
                 automaticUnlock = switches and 0x01 != 0,
                 walkAwaySwitch = switches and 0x40 != 0,
                 automaticLock = automatic and 0x80 != 0,
+                lock = if (at in 1L..receivedAtMs) readLock(status, at) else null,
             )
+        }
+
+        // VehicleEngine.setLockStatus: central is the low two bits of status[11].
+        // On the 009 it changes before the individual actuators finish. Accept only
+        // observed, consistent combinations, never a switch, a command ACK or a
+        // door-closed bit alone. Other codes and split readings stay unknown.
+        private fun readLock(status: ByteArray, at: Long): BluetoothLockReading? {
+            val central = status[11].toInt() and 3
+            val locks = status[1].toInt() and 0xff // four two-bit lock values
+            val doors = status[0].toInt() and 0xff
+            return when {
+                central == 3 && locks == 0xaa && doors == 0xaa -> BluetoothLockReading(true, at)
+                central == 1 && locks == 0x55 -> BluetoothLockReading(false, at)
+                else -> null
+            }
         }
     }
 }
 
 /** One probe per verified Bluetooth connection. Status can arrive during the last
- * handshake step. Retain only the decoded flags and publish them after authentication. */
+ * handshake step. Publish only the decoded readings after authentication. */
 internal class BluetoothEntryProbe {
     private val latest = MutableStateFlow<BluetoothEntryReport?>(null)
     val reports = latest.asStateFlow()
@@ -85,11 +117,15 @@ internal class BluetoothEntryProbe {
     }
 
     private fun publish(report: BluetoothEntryReport) {
-        latest.value = report
+        val previous = latest.value
+        latest.value = if (report.lock?.locked == true && previous?.lock?.locked == true &&
+            previous.lock.freshAt(report.receivedAtMs) && report.lock.reportedAtMs >= previous.lock.reportedAtMs
+        ) report.copy(firstLockedReading = previous.firstLockedReading) else report
         if (!Logx.isBleEnabled) return
         with(report) {
             Logx.d("carprox", "source=bluetooth approachSwitch=$approachSwitch automaticUnlock=$automaticUnlock " +
-                "walkAwaySwitch=$walkAwaySwitch automaticLock=$automaticLock")
+                "walkAwaySwitch=$walkAwaySwitch automaticLock=$automaticLock " +
+                "bleLocked=${lock?.locked ?: "unknown"} bleReportAgeMs=${lock?.let { receivedAtMs - it.reportedAtMs } ?: "unknown"}")
         }
     }
 }

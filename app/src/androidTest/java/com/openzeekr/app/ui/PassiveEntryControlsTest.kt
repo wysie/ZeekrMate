@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.openzeekr.app.ble.BluetoothEntryReport
+import com.openzeekr.app.ble.BluetoothLockReading
 import com.openzeekr.app.ble.PassiveKeyTarget
 import com.openzeekr.app.ble.PassiveSetting
 import com.openzeekr.app.ble.PassiveSettings
@@ -123,6 +124,26 @@ class PassiveEntryControlsTest {
         compose.runOnIdle {
             assertEquals(PassiveEntryMode.PHONE, mode.value)
             assertEquals(0, writes)
+        }
+    }
+
+    @Test fun lockReadingTracksTheConnectedKeyWithoutChangingPassiveEntry() {
+        show { PassiveSettings() }
+        compose.onNodeWithText("Car").performClick()
+        compose.runOnIdle { reports.value = bothOn().copy(lock = BluetoothLockReading(true, System.currentTimeMillis())) }
+        compose.onNodeWithText("Central lock").assertExists()
+        compose.onNodeWithText("Locked").assertExists()
+        compose.runOnIdle { reports.value = bothOn().copy(lock = BluetoothLockReading(false, System.currentTimeMillis())) }
+        compose.onNodeWithText("Unlocked").assertExists()
+        compose.runOnIdle { reports.value = bothOn().copy(lock = BluetoothLockReading(true, System.currentTimeMillis() - 61_000)) }
+        compose.onNodeWithText("Unknown").assertExists()
+        compose.onNodeWithText("Use car control").performScrollTo().assertIsEnabled()
+        compose.runOnIdle { connected.value = false }
+        compose.onNodeWithText("Central lock").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(0, writes)
+            assertEquals(0, activations)
+            assertEquals(PassiveEntryMode.PHONE, mode.value)
         }
     }
 

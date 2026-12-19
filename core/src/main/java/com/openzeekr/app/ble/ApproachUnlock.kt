@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 
-/** Owns one approach command and its retries on the proximity controller's main dispatcher. */
+/** Owns one approach command on the proximity controller's main dispatcher. */
 internal class ApproachUnlock {
     private var job: Job? = null
     val active get() = job?.isActive == true
@@ -26,7 +26,7 @@ internal class ApproachUnlock {
 
     suspend fun awaitReturnSignal(timeoutMs: Long): Boolean {
         if (!wanted) return false
-        // Discard all samples from before the new authenticated session.
+        // Wait for another reading after the signal left the near range.
         range.value = Range.WAITING
         return withTimeoutOrNull(timeoutMs) { range.first { it != Range.WAITING } } == Range.NEAR && wanted
     }

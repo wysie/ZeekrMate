@@ -3,7 +3,6 @@ package com.openzeekr.app.ble
 import com.openzeekr.app.util.catchingFailure
 import com.openzeekr.app.config.ConfigStore
 import com.openzeekr.app.remote.ParkingTarget
-import com.openzeekr.app.remote.ProximityAction
 import com.openzeekr.app.remote.VehicleSnapshot
 import com.openzeekr.app.util.Logx
 import kotlinx.coroutines.CompletableDeferred
@@ -79,7 +78,7 @@ class ProximityController(
     private val parkedInside: StateFlow<Boolean> = MutableStateFlow(false),
     private val clearLockAlert: () -> Unit = {},
     private val proximitySnapshot: () -> VehicleSnapshot? = { null },
-    private val refreshForProximity: suspend (String, ProximityAction) -> VehicleSnapshot? = { _, _ -> null },
+    private val refreshForWalkAway: suspend (String) -> VehicleSnapshot? = { null },
     private val onApproachUnlock: (vin: String, sentAt: Long) -> Unit = { _, _ -> },
     private val onAlreadyUnlocked: (vin: String) -> Unit = {},
 ) {
@@ -125,12 +124,8 @@ class ProximityController(
 
     // Hysteresis latch: true once the car has CONFIRMED our auto-unlock (next auto action is a lock).
     private val armedUnlocked get() = arrival.unlockedByApproach
-    // Confirmed-unlock retry loop: true while actively trying to unlock; the job is the loop itself.
     private val approachUnlock = ApproachUnlock()
-    // True once we've acted on an arrival (fired the unlock) since the last time we were clearly FAR.
-    // Lets a session that comes up ALREADY near the car fire once (the FAR->NEAR crossing is missed when
-    // the phone is near before SESSION_READY, since zone latches to NEAR while we wait for the handshake).
-    // Reset when we go FAR, so a walk-away-then-return re-arms.
+    private val approachPath = ApproachPath()
     private val arrival = ApproachArrival()
     private var departureCheck: Job? = null
     // Confirmed-lock loop (walk-away). Locking matters more than unlocking — never leave the car open —
@@ -207,6 +202,7 @@ class ProximityController(
         firstNearZoneSample = true; lastNearZoneCheckMs = 0L; lastEntryLookupMs = null
         walkAwaySession.reset()
         arrival.reset()
+        approachPath.reset()
         pendingDepartureVin = null; linkLostAtMs = 0L
         sentryArmedThisLock = false
         gattEma = null; rssiNullStreak = 0
@@ -232,6 +228,7 @@ class ProximityController(
 
     internal fun onTripFromHome(vin: String) {
         if (!_state.value.running || parkedInside.value || store.current().vin != vin) return
+        approachPath.reset()
         arrival.onTripFromHome(vin, android.os.SystemClock.elapsedRealtime())
     }
 
@@ -240,6 +237,7 @@ class ProximityController(
         if (!armedUnlocked && (ble.state.value != DkBleManager.State.SESSION_READY || ble.session.establishedVin != vin)) return
         if (manual) departureCheck?.cancel()
         if (!arrival.onVehicleLocked(vin, lockedAt, android.os.SystemClock.elapsedRealtime(), manual)) return
+        approachPath.reset()
         approachUnlock.cancel()
         activityWake?.complete(Unit)
         Logx.d("prox", if (arrival.waitingForDeparture) "vehicle locked; waiting for departure before approach"
@@ -270,7 +268,13 @@ class ProximityController(
                 // Remote parking owns the link: no RSSI polls, verify pings, reconnects or auto
                 // lock/unlock until it's done. Keep the CPU up (the maneuver's 500 ms heartbeat needs it).
                 departureCheck?.cancel()
-                if (!standingDown) { standingDown = true; Logx.d("prox", "remote parking active - proximity standing down") }
+                if (!standingDown) {
+                    approachPath.reset()
+                    arrival.cancelRetry()
+                    approachUnlock.leaveRange()
+                    standingDown = true
+                    Logx.d("prox", "remote parking active - proximity standing down")
+                }
                 _wakeLockNeeded.value = true
                 delay(MONITOR_MID_MS)
                 continue
@@ -352,6 +356,7 @@ class ProximityController(
     private suspend fun idleUntilWalking(linkState: DkBleManager.State) {
         val linkUp = linkState == DkBleManager.State.SESSION_READY || linkState == DkBleManager.State.CONNECTED
         if (!stillIdling) {
+            approachPath.reset()
             stillIdling = true
             Logx.d("prox", "still - idle (no polling, pings or wakelock) until you walk" +
                 if (linkUp) " or the link drops" else "")
@@ -396,6 +401,7 @@ class ProximityController(
     // ---------------- no live session ----------------
 
     private fun onSessionDown(droppedVin: String?) {
+        approachPath.reset()
         val now = System.currentTimeMillis()
         if (droppedVin != null) {
             arrival.onAuthenticatedDrop(droppedVin, android.os.SystemClock.elapsedRealtime(), LINK_LOSS_LOCK_DELAY_MS)
@@ -616,14 +622,16 @@ class ProximityController(
         val rawFar = rssi <= lockThresh
         val far = rawFar && smoothed <= lockThresh
         if (!far || blocked || !cfg.phoneLockEnabled) departureCheck?.cancel()
-        // A departure withdraws retry permission even during reconnect or cooldown.
-        // It must not cancel the receipt of an unlock already sent.
-        approachUnlock.observeSignal(ready = ready, far = smoothed <= lockThresh,
-            near = rssi >= unlockThresh && smoothed >= unlockThresh)
-        if (arrival.sample(tick, near = smoothed >= unlockThresh, far = smoothed <= lockThresh,
-                eligible = cfg.phoneUnlockEnabled && !armedUnlocked && !approachUnlock.active, blocked = blocked || cooling)) {
-            Logx.d("prox", "approach-unlock ARM (rssi=$smoothed ~${"%.1f".format(dist)}m prevZone=$prevZone) - confirmed-unlock loop")
-            startUnlockLoop()
+        val close = rssi >= unlockThresh && smoothed >= unlockThresh
+        approachUnlock.observeSignal(ready = ready, far = smoothed <= lockThresh, near = close)
+        val eligible = cfg.phoneUnlockEnabled && !armedUnlocked && !approachUnlock.active
+        if (ready && eligible && !blocked) {
+            val entry = ble.passiveKeyTarget(cfg)?.let { ble.entryReportsFor(it, cfg)?.value }
+            approachPath.observe(tick, now, entry, far, approachMotion())
+        } else approachPath.reset()
+        if (arrival.sample(tick, near = close, far = far, eligible = eligible, blocked = blocked || cooling)) {
+            Logx.d("prox", "approach-unlock check (rssi=$smoothed ~${"%.1f".format(dist)}m prevZone=$prevZone)")
+            startApproachUnlock(approachPath.take())
             return
         }
         if (arrival.awaitingSample(tick) || approachUnlock.active || departureCheck?.isActive == true) {
@@ -638,7 +646,7 @@ class ProximityController(
         // A weak raw reading starts faster sampling. Both raw and filtered readings must
         // confirm the departure before the authenticated key can lock.
         val departure = arrival.connectedDeparture(
-            tick, ble.session.establishedVin, near = rssi >= unlockThresh && smoothed >= unlockThresh,
+            tick, ble.session.establishedVin, near = close,
             far = far, rawFar = rawFar, cooling = cooling, lockEnabled = cfg.phoneLockEnabled,
         )
         if (departure == null) {
@@ -664,7 +672,7 @@ class ProximityController(
         farAsleep = false
         _wakeLockNeeded.value = true
         departureCheck = scope.launch {
-            val response = refreshForProximity(vin, ProximityAction.WALK_AWAY)
+            val response = refreshForWalkAway(vin)
             if (skipForExclusionZone("walk-away check")) return@launch
             val selected = store.current()
             if (!isActive || parkedInside.value || rpaBusy() || !selected.phoneLockEnabled ||
@@ -688,13 +696,18 @@ class ProximityController(
         }
     }
 
-    /** An approach may refresh the car report once. Recheck the result and the selected
-     * Bluetooth session after any wait, including a reconnect after a failed command. */
-    private fun startUnlockLoop() {
+    private fun approachMotion() = !motion.inVehicle.value &&
+        (!motion.hasSource || motion.state.value == MotionMonitor.Motion.MOVING)
+
+    /** One attempt per observed approach. A reconnect must establish its own
+     * locked, distant-to-near path before it can cause another unlock. */
+    private fun startApproachUnlock(evidence: ApproachPath.Evidence?) {
         val owner = store.current()
         val targetVin = owner.vin.takeIf { it.isNotBlank() } ?: return
+        val key = ble.passiveKeyTarget(owner)
+        val session = ble.session as? RealDkSession ?: return
         approachUnlock.start(scope) {
-            val vehicle = ApproachVehicleCheck(targetVin, proximitySnapshot, { refreshForProximity(it, ProximityAction.APPROACH) })
+            val vehicle = ApproachVehicleCheck(targetVin, evidence)
             fun canUnlock(stage: ApproachVehicleCheck.Stage): Boolean {
                 val selected = store.current()
                 if (!isActive || !approachUnlock.wanted || !selected.phoneUnlockEnabled ||
@@ -702,7 +715,9 @@ class ProximityController(
                     selected.baseUrl != owner.baseUrl || selected.accessToken.isBlank() ||
                     ble.state.value != DkBleManager.State.SESSION_READY || ble.session.establishedVin != targetVin ||
                     parkedInside.value || rpaBusy()) return false
-                val status = vehicle.state(stage)
+                val entry = key?.let { ble.entryReportsFor(it, selected)?.value }
+                val status = vehicle.state(stage, entry, proximitySnapshot(), approachMotion(),
+                    System.currentTimeMillis(), android.os.SystemClock.elapsedRealtime())
                 if (arrival.permitsUnlock(targetVin, status)) return true
                 Logx.d("prox", "approach-unlock skipped ($status); waiting for departure")
                 // The first report may already be unlocked, with no observed state transition.
@@ -710,50 +725,32 @@ class ProximityController(
                 return false
             }
 
-            var attempt = 0
-            while (isActive && approachUnlock.wanted && store.current().vin == targetVin && attempt < MAX_UNLOCK_ATTEMPTS) {
-                attempt++
-                if (ble.state.value != DkBleManager.State.SESSION_READY) {
-                    if (!awaitState(setOf(DkBleManager.State.SESSION_READY), UNLOCK_SESSION_WAIT_MS)) {
-                        if (!approachUnlock.wanted) break
-                        resetLink(); continue
+            if (!canUnlock(ApproachVehicleCheck.Stage.CHECK) ||
+                skipForExclusionZone("approach-unlock", ParkingZoneCheck.APPROACH)) return@start
+            if (!approachUnlock.stillNear && !approachUnlock.awaitReturnSignal(NEAR_SAMPLE_WAIT_MS)) return@start
+
+            var sentAt = 0L
+            val result = catchingFailure {
+                session.unlockOnApproach(targetVin, UNLOCK_ACK_TIMEOUT_MS) {
+                    if (!approachUnlock.stillNear || !canUnlock(ApproachVehicleCheck.Stage.BEFORE_SEND)) false
+                    else {
+                        lockFollowUp.cancel()
+                        sentAt = System.currentTimeMillis()
+                        true
                     }
                 }
-                if (attempt > 1 && !approachUnlock.awaitReturnSignal(UNLOCK_SESSION_WAIT_MS)) break
-                if (!approachUnlock.wanted || parkedInside.value) break
-                vehicle.refreshIfNeeded()
-                // An unlocked or active reading ends the approach even if the car locks
-                // itself while a location check or another signal sample is pending.
-                if (!canUnlock(ApproachVehicleCheck.Stage.CHECK) || skipForExclusionZone("approach-unlock", ParkingZoneCheck.APPROACH)) break
-                // A marginal sample during the check can recover on the very next reading.
-                // A real departure cancels the attempt even while waiting for the car.
-                if (!approachUnlock.stillNear && !approachUnlock.awaitReturnSignal(UNLOCK_SESSION_WAIT_MS)) break
-                if (!canUnlock(ApproachVehicleCheck.Stage.BEFORE_SEND)) break
-                // The owner is back. An old open-door retry must never race this unlock.
-                lockFollowUp.cancel()
-                val sentAt = System.currentTimeMillis()
-                val r = catchingFailure { ble.session.control(DkProtocol.CTRL_UNLOCK, UNLOCK_ACK_TIMEOUT_MS, expectedVin = targetVin) }
-                    .getOrDefault(ControlResult.WRITE_FAILED)
-                currentCoroutineContext().ensureActive()
-                Logx.d("prox", "unlock attempt #$attempt -> $r")
-                _state.value = _state.value.copy(lastAction = "unlock #$attempt · $r")
-                if (r == ControlResult.CONFIRMED) {
-                    arrival.onUnlockConfirmed(targetVin, sentAt)
-                    unconfirmedAlert = null
-                    clearLockAlert()
-                    // Back at/into the car: this locked episode is over. Allow Sentry to arm again on the
-                    // NEXT walk-away.
-                    sentryArmedThisLock = false
-                    onApproachUnlock(targetVin, sentAt)
-                    recordAcceptedKeyAction()
-                    break
-                }
-                if (!approachUnlock.wanted) break
-                resetLink()                    // write-fail / no-response / reject → clear the wedge
-                delay(UNLOCK_RETRY_DELAY_MS)
+            }.getOrDefault(ControlResult.WRITE_FAILED) ?: return@start
+            currentCoroutineContext().ensureActive()
+            Logx.d("prox", "unlock attempt -> $result")
+            _state.value = _state.value.copy(lastAction = "unlock · $result")
+            if (result == ControlResult.CONFIRMED) {
+                arrival.onUnlockConfirmed(targetVin, sentAt)
+                unconfirmedAlert = null
+                clearLockAlert()
+                sentryArmedThisLock = false
+                onApproachUnlock(targetVin, sentAt)
+                recordAcceptedKeyAction()
             }
-            if (!armedUnlocked && attempt >= MAX_UNLOCK_ATTEMPTS)
-                Logx.w("prox", "unlock: gave up after $attempt attempts")
         }
     }
 
@@ -772,7 +769,7 @@ class ProximityController(
             Logx.d("prox", "$reason: auto-lock-on-walk-away disabled - not locking")
             return
         }
-        // A pending unlock loop is now moot (we've decided you're leaving) - stop it fighting us.
+        // A pending unlock is now moot (we've decided you're leaving) - stop it fighting us.
         approachUnlock.cancel()
         val departure = lockFollowUp.forDeparture(monitorJob ?: return)
         val connected = if (openReturnWindow) lockFollowUp.beginConnectedLock(vin) else null
@@ -799,7 +796,7 @@ class ProximityController(
                 Logx.d("prox", "$reason: BLE lock attempt #$attempt -> $r")
                 if (r == ControlResult.CONFIRMED) { confirmed = true; break }
                 resetLink()   // write-fail / no-response / reject → clear the wedge and retry
-                delay(UNLOCK_RETRY_DELAY_MS)
+                delay(LOCK_RETRY_DELAY_MS)
             }
             if (!confirmed) {
                 if (skipForExclusionZone("$reason cloud fallback")) return@launch
@@ -1110,7 +1107,7 @@ class ProximityController(
         runCatching { if (wl?.isHeld == true) wl.release() }
     }
 
-    /** Tear the link down and re-establish it (reuse the KNOWN device, no rescan), for the unlock loop. */
+    /** Tear the link down and re-establish it (reuse the KNOWN device, no rescan), for walk-away lock retries. */
     private suspend fun resetLink() {
         currentCoroutineContext().ensureActive()
         if (parkedInside.value) return
@@ -1133,7 +1130,7 @@ class ProximityController(
     /** Tear a wedged link down and re-establish it. We KNOW exactly which car we just dropped, so we
      *  reconnect straight to that device ([DkBleManager.reconnectLast], no scan); only if there's no
      *  cached device do we fall back to a scan. Skipped while an action is in flight so it can't fight
-     *  an unlock's own reset retry, and guarded so only one reconnect runs at a time. */
+     *  a lock retry, and guarded so only one reconnect runs at a time. */
     private var reconnectJob: Job? = null
     private fun forceReconnect() {
         if (actionInFlight || reconnectJob?.isActive == true || rpaBusy() || parkedInside.value) return
@@ -1214,19 +1211,16 @@ class ProximityController(
         // Out-of-range cloud lock backstop: hold the CPU up to ~20s (drop-settle delay + status GET +
         // lock command) so the check completes even as the phone tries to sleep after a walk-away drop.
         private const val CLOUD_NET_WAKELOCK_MS = 20_000L
-        // Approach-unlock BT-reset retry: time to let a teardown settle to IDLE, and to wait for
-        // the fresh session to come up before the second (final) unlock attempt.
+        // Reconnect between walk-away lock attempts.
         private const val RESET_SETTLE_MS = 1_500L
         private const val RESET_RECONNECT_MS = 15_000L
-        // Confirmed-unlock retry loop.
         // Unlocked activity-watch: an inbound frame within this window = "active" (track full-speed);
         // silence longer than it = "settled" (idle, event-wait). And the safety re-check period while
         // idle — one RSSI read that catches a rare drift-away with no car pushes.
         private const val ARMED_ACTIVE_MS = 4_000L
-        private const val MAX_UNLOCK_ATTEMPTS = 5          // bound so a walked-away/absent car can't spin
-        private const val UNLOCK_SESSION_WAIT_MS = 8_000L  // wait for SESSION_READY before an attempt
+        private const val NEAR_SAMPLE_WAIT_MS = 8_000L  // allow a marginal near signal to recover
         private const val UNLOCK_ACK_TIMEOUT_MS = 1_500L   // wait for the car's 0x0111 receipt
-        private const val UNLOCK_RETRY_DELAY_MS = 400L     // pause between attempts after a reset
+        private const val LOCK_RETRY_DELAY_MS = 400L     // pause between attempts after a reset
         // Confirmed-lock loop (walk-away). After MAX_LOCK_ATTEMPTS unconfirmed BLE tries, fall back to
         // cloud. Shorter session-wait than unlock: if BLE won't come up we want cloud sooner (car open).
         private const val MAX_LOCK_ATTEMPTS = 5

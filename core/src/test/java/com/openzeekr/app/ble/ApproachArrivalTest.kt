@@ -215,13 +215,15 @@ class ApproachArrivalTest {
     @Test fun immediateReturnNeedsAFreshNearSampleAfterLockCompletes() {
         val arrival = ApproachArrival()
         fun sample(t: Long, near: Boolean, blocked: Boolean) = arrival.sample(t, near, !near, true, blocked)
+        assertFalse(sample(0, true, false))
         assertTrue(sample(1000, true, false))
         assertFalse(sample(2000, false, true))
         assertFalse(sample(3000, true, true))
         assertTrue(arrival.awaitingSample(7000))
         assertFalse(sample(7100, true, true)) // lock still in flight after cooldown
-        assertTrue(sample(7400, true, false))
-        assertFalse(sample(8100, true, false))
+        assertFalse(sample(7400, true, false))
+        assertTrue(sample(8100, true, false))
+        assertFalse(sample(8200, true, false))
         assertFalse(arrival.awaitingSample(8100))
     }
 
@@ -231,8 +233,9 @@ class ApproachArrivalTest {
         assertFalse(arrival.sample(2000, near = false, far = false, eligible = true, blocked = false))
         assertTrue(arrival.awaitingSample(2000))
         assertFalse(arrival.awaitingSample(16000))
-        assertTrue(arrival.sample(16001, near = true, far = false, eligible = true, blocked = false))
-        assertFalse(arrival.sample(16002, near = true, far = false, eligible = true, blocked = false))
+        assertFalse(arrival.sample(16001, near = true, far = false, eligible = true, blocked = false))
+        assertTrue(arrival.sample(17001, near = true, far = false, eligible = true, blocked = false))
+        assertFalse(arrival.sample(17002, near = true, far = false, eligible = true, blocked = false))
     }
 
     @Test fun departureOrDisabledUnlockDropsTheRetryAndWaitingIsBounded() {

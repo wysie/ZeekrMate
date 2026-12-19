@@ -205,9 +205,11 @@ off in Manual. Switching modes preserves phone distances and calibration.
 ### Testing car control
 
 Near the car, tap **Car** and **Connect** if needed. The read-only **Bluetooth
-report** shows the last settings received from the connected key and the time
-they arrived. A feature reads **On** when both **Switch** and **Automatic** are on.
-The report clears when the key disconnects.
+report** shows the central lock, the key settings and the time the report arrived.
+**Central lock** reads **Unknown** when the door locks disagree, the car sends
+an unrecognised value or the reading is over 60 seconds old. A passive entry
+feature reads **On** when both **Switch** and **Automatic** are on. The report
+clears when the key disconnects.
 
 **Refresh cloud** checks Zeekr’s cloud settings for this key. If the cloud has
 no reading for a switch, **Key settings** shows the connected car’s Bluetooth
@@ -235,16 +237,23 @@ operate. Test outside those zones with a backup key and verify the doors lock.
 
 ### How Phone mode works
 
-**Auto-unlock on approach** uses the phone’s Bluetooth signal and the selected car’s
-status. The car must report that it is locked, stationary and powered off within the
-last 15 seconds. If the report is missing, incomplete or older, the phone checks
-once, sharing any ongoing parking check. A refresh that returns old data still
-counts as unconfirmed.
+**Auto-unlock on approach** uses the authenticated Bluetooth key. The car
+must report the central lock and all four door locks locked, with all four doors
+closed. Bluetooth reports expire after 60 seconds. The phone no longer requests
+a cloud report to prove the car is parked. Recent dashboard readings that show
+movement or power on can still stop the attempt, as can a newer report of an
+open door or an unlock. Exclusion zones keep their separate location checks.
 
-If the car is in use, already unlocked or still unconfirmed, ZeekrMate skips that
-approach. It waits for you to leave and return before trying again. A brief signal
-dip or reconnect won’t trigger another unlock. If the car is asleep or the phone is
-offline, you can still unlock manually with the Bluetooth key.
+The phone looks for at least one second of distant readings followed by at
+least one second of close readings, within 20 seconds of the last confirmed
+distant reading. It checks motion when available and rechecks the lock just
+before sending. A reconnect, door opening, unlock or inconsistent lock report
+breaks the sequence. The phone makes one unlock attempt per approach.
+
+Bluetooth signal strength cannot establish whether you are inside the car.
+If the key first connects at the door or the car gives no usable lock report,
+use manual Bluetooth unlock. The next approach needs new evidence of movement
+from far away to close by.
 
 **Walk-away lock** can start after about half a second of consistently weak
 Bluetooth readings while the key stays connected. After a drive or an unlock

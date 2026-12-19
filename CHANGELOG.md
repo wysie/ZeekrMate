@@ -3,6 +3,12 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.41
+
+- **Phone mode checks the locks over Bluetooth.** Approach unlock no longer needs a cloud report from the last 15 seconds. Your connected key must report all four doors closed and locked within the last minute.
+- **Fewer unintended unlocks.** The phone looks for a sustained change from a distant signal to a close one. A reconnect, door opening or unlock clears that approach. Bluetooth cannot reliably tell whether you’re inside the car. If the key first connects at the door, you may need to unlock manually.
+- **Check the reading** under **Security → Digital key → Car → Bluetooth report → Central lock**. Updating keeps your selected mode, walk-away lock and exclusion zones unchanged.
+
 ## ZeekrMate 0.4.40
 
 - **Find out why approach unlock was skipped.** Enable **BLE logging** in **Settings → Logs and diagnostics** before your walk. If ZeekrMate considers the car in use, the log shows whether speed, engine status or both triggered the decision. It also records the lock state and how old the car’s report was.

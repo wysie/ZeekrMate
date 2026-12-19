@@ -367,6 +367,17 @@ class RealDkSession(
     }
 
     override suspend fun control(ctrl: Byte, timeoutMs: Long, expectedVin: String?): ControlResult = controlExchange.withLock {
+        sendControl(ctrl, timeoutMs, expectedVin)
+    }
+
+    /** Check after taking the command lock. A manual control, a door event, or
+     * a new Bluetooth session while queued must invalidate a pending approach. */
+    internal suspend fun unlockOnApproach(vin: String, timeoutMs: Long, permitted: () -> Boolean): ControlResult? =
+        controlExchange.withLock {
+            if (!permitted()) null else sendControl(DkProtocol.CTRL_UNLOCK, timeoutMs, vin)
+        }
+
+    private suspend fun sendControl(ctrl: Byte, timeoutMs: Long, expectedVin: String?): ControlResult {
         if (!isEstablished || !cryptoReady) return ControlResult.WRITE_FAILED
         if (expectedVin != null && expectedVin != establishedVin) return ControlResult.WRITE_FAILED
         val recv = CompletableDeferred<ByteArray>()

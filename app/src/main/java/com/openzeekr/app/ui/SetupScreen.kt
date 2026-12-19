@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.openzeekr.app.R
 import com.openzeekr.app.ble.BluetoothEntryReport
+import com.openzeekr.app.ble.BluetoothLockReading
 import com.openzeekr.app.ble.CarControlCheck
 import com.openzeekr.app.ble.CarControlStatus
 import com.openzeekr.app.ble.carControlStatus
@@ -583,6 +584,21 @@ private fun BluetoothEntryPanel(report: BluetoothEntryReport?, connected: Boolea
             hint = if (time != null) stringResource(R.string.setup_ble_received, time)
             else stringResource(if (connected) R.string.setup_ble_waiting else R.string.setup_ble_disconnected))
         if (report != null) {
+            // Switches are settings. A physical lock reading expires much sooner.
+            val lock = report.lock
+            var locked by remember(lock) { mutableStateOf(lock?.takeIf { it.freshAt(System.currentTimeMillis()) }?.locked) }
+            LaunchedEffect(lock) {
+                if (lock == null || locked == null) return@LaunchedEffect
+                delay(lock.reportedAtMs + BluetoothLockReading.MAX_AGE_MS + 1L - System.currentTimeMillis())
+                locked = null
+            }
+            StudioRow(stringResource(R.string.vehicle_stat_central_lock)) {
+                Text(stringResource(when (locked) {
+                    true -> R.string.vehicle_status_locked
+                    false -> R.string.vehicle_status_unlocked
+                    null -> R.string.vehicle_status_unknown
+                }), color = if (locked == null) Brand.muted else Brand.text, fontWeight = FontWeight.SemiBold)
+            }
             BluetoothEntryRow(stringResource(R.string.setup_ble_approach), report.approachSwitch,
                 report.automaticUnlock, report.approachActive)
             BluetoothEntryRow(stringResource(R.string.setup_ble_walkaway), report.walkAwaySwitch,

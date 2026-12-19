@@ -24,13 +24,11 @@ internal class ApproachArrival {
     // Consumed by one status check. The trip guard can outlive that check.
     private var checkOnDepartureVin: String? = null
     private var reconnectUntil: Long? = null
-    private var confirmingReturn = false
     private var acted = false
     private var retryUntil = 0L
 
     fun reset() {
         onDeparture()
-        confirmingReturn = false
         unlockSentAt = 0L
         lastLockAt = 0L
     }
@@ -56,7 +54,7 @@ internal class ApproachArrival {
      * (e.g. the doors lock when driving off) must not turn this into a new approach. */
     fun permitsUnlock(vin: String, state: ApproachVehicleCheck.State): Boolean {
         if (ridingVin != null || waitingForDeparture || unlockedByApproach) return false
-        if (state == ApproachVehicleCheck.State.PARKED_LOCKED) return true
+        if (state == ApproachVehicleCheck.State.BLE_LOCKED) return true
         holdUntilDeparture(vin)
         return false
     }
@@ -82,7 +80,6 @@ internal class ApproachArrival {
         acted = false
         clearRange()
         cancelRetry()
-        confirmingReturn = true
     }
 
     fun onUnlockConfirmed(vin: String, sentAt: Long) {
@@ -194,7 +191,7 @@ internal class ApproachArrival {
         // A sample between thresholds is neither an arrival nor a departure.
         // Preserve the existing sampling deadline until a fresh near or far reading.
         if (!near) return false
-        val stable = !confirmingReturn || returnSignal.sample(now, matches = true)
+        val stable = returnSignal.sample(now, matches = true)
         if (blocked || !stable) {
             if (retryUntil == 0L) retryUntil = now + 15_000L
             return false

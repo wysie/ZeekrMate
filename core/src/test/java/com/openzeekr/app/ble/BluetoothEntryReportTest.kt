@@ -18,6 +18,77 @@ class BluetoothEntryReportTest {
         this[19] = second.toByte()
     }
 
+    private fun vehicle(central: Int, locks: Int, doors: Int = 0xaa, seconds: Int = 1234) =
+        DkPayload.wrap(7, seconds, ByteArray(16).apply {
+            this[0] = doors.toByte()
+            this[1] = locks.toByte()
+            this[11] = (0xac or central).toByte()
+            this[12] = 0xc1.toByte()
+            this[13] = 0x80.toByte()
+        })
+
+    @Test fun observed009TransitionNeedsCentralAndAllFourDoorLocksToAgree() {
+        val probe = BluetoothEntryProbe()
+        probe.receive(vehicle(3, 0xaa), 1_234_200)
+        assertNull(probe.reports.value)
+        probe.authenticated()
+        assertEquals(BluetoothLockReading(true, 1_234_000), probe.reports.value?.lock)
+        // The 009 can change the central state before the door actuators.
+        probe.receive(vehicle(1, 0xaa), 1_234_300)
+        assertNull(probe.reports.value?.lock)
+        probe.receive(vehicle(1, 0x55, doors = 0xa9), 1_234_400)
+        assertEquals(BluetoothLockReading(false, 1_234_000), probe.reports.value?.lock)
+        probe.receive(vehicle(3, 0xa5), 1_234_500)
+        assertNull(probe.reports.value?.lock)
+        probe.receive(vehicle(3, 0xaa), 1_234_600)
+        assertEquals(true, probe.reports.value?.lock?.locked)
+        probe.close()
+        assertNull(probe.reports.value)
+    }
+
+    @Test fun anInterveningHandleUnlockOrMixedReportInvalidatesTheApproachEvenBetweenSamples() {
+        for (interrupted in listOf(vehicle(1, 0x55), vehicle(3, 0xa5), vehicle(3, 0xaa, 0xa9), byteArrayOf())) {
+            val probe = BluetoothEntryProbe()
+            probe.authenticated()
+            fun locked() = checkNotNull(probe.reports.value)
+            probe.receive(vehicle(3, 0xaa), 1_234_000)
+            val path = ApproachPath()
+            path.observe(0, 1_234_000, locked(), far = true, moving = true)
+            path.observe(1100, 1_235_100, locked(), far = true, moving = true)
+            val approach = checkNotNull(path.take())
+            probe.receive(vehicle(3, 0xaa, seconds = 1235), 1_235_200)
+            assertTrue(approach.matches(locked(), 1200))
+            probe.receive(interrupted, 1_235_300)
+            probe.receive(vehicle(3, 0xaa, seconds = 1235), 1_235_400)
+            assertFalse(approach.matches(locked(), 1400))
+        }
+    }
+
+    @Test fun partialLocksAndUnrecognisedCodesNeverCountAsLocked() {
+        for (central in 0..3) for (locks in 0..255) {
+            val report = checkNotNull(BluetoothEntryReport.read(vehicle(central, locks), 1_235_000))
+            val expected = when {
+                central == 3 && locks == 0xaa -> true
+                central == 1 && locks == 0x55 -> false
+                else -> null
+            }
+            assertEquals(expected, report.lock?.locked)
+            assertTrue(report.approachActive && report.walkAwayActive)
+        }
+        for (doors in 0..255) if (doors != 0xaa) {
+            assertNull(BluetoothEntryReport.read(vehicle(3, 0xaa, doors), 1_235_000)?.lock)
+        }
+    }
+
+    @Test fun lockAgeUsesCarTimeEvenWhenTheSettingsJustArrived() {
+        val old = checkNotNull(BluetoothEntryReport.read(vehicle(3, 0xaa), 1_295_000))
+        assertTrue(old.validForMs(1_295_000) > 0)
+        assertFalse(checkNotNull(old.lock).freshAt(1_295_000))
+        for (time in listOf(0, 1236, -1)) {
+            assertNull(BluetoothEntryReport.read(vehicle(3, 0xaa, seconds = time), 1_235_000)?.lock)
+        }
+    }
+
     @Test fun handoffRequiresAllFourFlagsInOneFreshReport() {
         val noCloud = PassiveSettings()
         for (bits in 0..15) {
@@ -132,7 +203,7 @@ class BluetoothEntryReportTest {
         assertFalse(Logx.dump().contains("source=bluetooth"))
     }
 
-    @Test fun onlyBleLoggingCanRecordTheFourFlags() {
+    @Test fun onlyBleLoggingCanRecordTheFlagsAndLockSummary() {
         Logx.setHttp(true)
         Logx.setBle(false)
         val probe = BluetoothEntryProbe()
@@ -145,6 +216,9 @@ class BluetoothEntryReportTest {
         Logx.setBle(true)
         probe.receive(body, 120)
         val entry = Logx.dump().trim().substringAfter("D/carprox  ")
-        assertEquals("source=bluetooth approachSwitch=true automaticUnlock=false walkAwaySwitch=true automaticLock=true", entry)
+        assertEquals("source=bluetooth approachSwitch=true automaticUnlock=false walkAwaySwitch=true automaticLock=true " +
+            "bleLocked=unknown bleReportAgeMs=unknown", entry)
+        probe.receive(vehicle(3, 0xaa), 1_234_560)
+        assertTrue(Logx.dump().trim().endsWith("bleLocked=true bleReportAgeMs=560"))
     }
 }

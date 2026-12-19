@@ -411,10 +411,8 @@ class DkProvisioning(
 
     fun passiveKeyTarget() = ble.passiveKeyTarget(store.current())
 
-    fun bluetoothEntryReports(target: PassiveKeyTarget): StateFlow<BluetoothEntryReport?>? {
-        if (ble.state.value != DkBleManager.State.SESSION_READY || target != passiveKeyTarget()) return null
-        return (ble.session as? RealDkSession)?.entryReportsFor(target)
-    }
+    fun bluetoothEntryReports(target: PassiveKeyTarget): StateFlow<BluetoothEntryReport?>? =
+        ble.entryReportsFor(target, store.current())
 
     private fun authenticatedFor(target: PassiveKeyTarget) =
         ble.state.value == DkBleManager.State.SESSION_READY &&

@@ -10,7 +10,6 @@ import com.openzeekr.app.net.model.DrivingSafetyStatusVo
 import com.openzeekr.app.net.model.VehicleStatusBean
 import com.openzeekr.app.remote.VehicleSnapshot
 import com.openzeekr.app.util.Logx
-import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -35,6 +34,14 @@ class ProximityDiagnosticsTest {
             updateTime = now - age,
         ), checkedAt = now - 30)
 
+    private val entry = BluetoothEntryReport(now, false, false, false, false, BluetoothLockReading(true, now - 41_262))
+    private fun decide(cached: VehicleSnapshot?, stage: Stage = Stage.CHECK): State {
+        val path = ApproachPath()
+        path.observe(0, now - 2000, entry, far = true, moving = true)
+        path.observe(1000, now - 1000, entry, far = true, moving = true)
+        return ApproachVehicleCheck(cfg.vin, path.take()).state(stage, entry, cached, true, now, 2000)
+    }
+
     @Test fun identifiesWhichInputBlockedTheApproach() {
         for ((speed, engine, expected) in listOf(
             Triple(0, "engine-on", "engineStatus"),
@@ -43,10 +50,9 @@ class ProximityDiagnosticsTest {
             Triple(null, "standby", "engineStatus"),
         )) {
             Logx.clear()
-            val check = ApproachVehicleCheck(cfg.vin, { report(speed, engine) }, {}, { now })
-            assertEquals(State.IN_USE, check.state())
+            assertEquals(State.IN_USE, decide(report(speed, engine)))
             val entry = Logx.dump()
-            assertTrue(entry.contains("state=IN_USE refreshRequested=false trigger=$expected speed=${speed ?: "unknown"} "))
+            assertTrue(entry.contains("state=IN_USE source=bluetooth trigger=$expected speed=${speed ?: "unknown"} "))
             assertTrue(entry.contains("speedUnit=km/h engineStatus=${engine.trim()} locked=true"))
             assertTrue(entry.contains("reportAgeMs=900 checkAgeMs=30"))
             assertTrue(entry.contains("carMode=normal usageMode=inactive keyStatus=absent"))
@@ -55,35 +61,26 @@ class ProximityDiagnosticsTest {
         }
     }
 
-    @Test fun logsTheSameSnapshotAsEachDecisionWithoutExtraReads() = runTest {
-        var reads = 0
-        var refreshes = 0
-        var current = report(3, "engine-on", age = 20_000)
-        val check = ApproachVehicleCheck(cfg.vin, { reads++; current },
-            { refreshes++; current = report(0, "engine-off") }, { now })
-        check.refreshIfNeeded()
-        assertEquals(State.PARKED_LOCKED, check.state())
-        current = report(1, "engine-off")
-        assertEquals(State.IN_USE, check.state(Stage.BEFORE_SEND))
-        check.refreshIfNeeded()
-        assertEquals(3, reads)
-        assertEquals(1, refreshes)
+    @Test fun bluetoothAndCloudTimesAreKeptSeparateAcrossBothChecks() {
+        assertEquals(State.BLE_LOCKED, decide(report(0, "engine-off", age = 26_422)))
+        assertEquals(State.IN_USE, decide(report(1, "engine-off"), Stage.BEFORE_SEND))
         val lines = Logx.dump().lines()
-        assertEquals(3, lines.size)
-        assertTrue(lines[0].contains("stage=CACHE state=STALE refreshRequested=false speed=3"))
-        assertTrue(lines[1].contains("stage=CHECK state=PARKED_LOCKED refreshRequested=true speed=0"))
-        assertTrue(lines[2].contains("stage=BEFORE_SEND state=IN_USE refreshRequested=true trigger=speed speed=1"))
+        assertEquals(2, lines.size)
+        assertTrue(lines[0].contains("stage=CHECK state=BLE_LOCKED source=bluetooth"))
+        assertTrue(lines[0].contains("reportAgeMs=26422 checkAgeMs=30"))
+        assertTrue(lines[0].contains("bleLocked=true bleReportAgeMs=41262"))
+        assertTrue(lines[1].contains("stage=BEFORE_SEND state=IN_USE source=bluetooth trigger=speed speed=1"))
+        assertFalse(Logx.dump().contains("private-"))
     }
 
     @Test fun missingOrUntrustedDataDoesNotLeakOrBecomeZero() {
         var current: VehicleSnapshot? = report(null, " ")
-        val check = ApproachVehicleCheck(cfg.vin, { current }, {}, { now })
-        assertEquals(State.INCOMPLETE, check.state())
+        assertEquals(State.BLE_LOCKED, decide(current))
         assertTrue(Logx.dump().contains("speed=unknown speedUnit=km/h engineStatus=unknown"))
         for (value in listOf(cfg.vin, "on\nprivate-data")) {
             Logx.clear()
             current = report(0, value)
-            assertEquals(State.IN_USE, check.state())
+            assertEquals(State.IN_USE, decide(current))
             assertTrue(Logx.dump().contains("engineStatus=redacted"))
             assertFalse(Logx.dump().contains("private-"))
         }
@@ -94,7 +91,7 @@ class ProximityDiagnosticsTest {
         )) {
             Logx.clear()
             current = snapshot
-            assertEquals(State.UNAVAILABLE, check.state())
+            assertEquals(State.BLE_LOCKED, decide(current))
             assertTrue(Logx.dump().contains("report=$reason"))
             assertFalse(Logx.dump().contains("private-"))
             assertFalse(Logx.dump().contains("speed="))
@@ -110,8 +107,7 @@ class ProximityDiagnosticsTest {
         ProximityDiagnostics.sentry(cfg, cfg, on)
         ProximityDiagnostics.sentry(cfg, cfg, mapOf("vstdModeState" to "0"))
         ProximityDiagnostics.sentry(cfg, cfg, emptyMap())
-        val check = ApproachVehicleCheck(cfg.vin, { report(0, "engine-off") }, {}, { now })
-        assertEquals(State.PARKED_LOCKED, check.state())
+        assertEquals(State.BLE_LOCKED, decide(report(0, "engine-off")))
         val lines = Logx.dump().lines()
         assertTrue(lines[0].endsWith("event=SENTRY_READING sentry=true"))
         assertTrue(lines[1].endsWith("event=SENTRY_READING sentry=false"))
@@ -123,8 +119,7 @@ class ProximityDiagnosticsTest {
     @Test fun httpLoggingAloneDoesNotLogProximityOrSentry() {
         Logx.setHttp(true)
         Logx.setBle(false)
-        val check = ApproachVehicleCheck(cfg.vin, { report(0, "engine-on") }, {}, { now })
-        assertEquals(State.IN_USE, check.state())
+        assertEquals(State.IN_USE, decide(report(0, "engine-on")))
         ProximityDiagnostics.sentry(cfg, cfg, mapOf("vstdModeState" to "1"))
         assertEquals("", Logx.dump())
     }

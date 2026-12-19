@@ -25,6 +25,7 @@ import android.os.ParcelUuid
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
+import com.openzeekr.app.config.SecretsConfig
 import com.openzeekr.app.util.Logx
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -212,14 +213,20 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         carInRange = false
     }
 
-    /** True once a provisioned key is loaded, i.e. a DK session can be established. */
-    fun passiveKeyTarget(config: com.openzeekr.app.config.SecretsConfig): PassiveKeyTarget? {
+    fun passiveKeyTarget(config: SecretsConfig): PassiveKeyTarget? {
         val key = credential ?: return null
         if (config.userId.isBlank() || config.accessToken.isBlank() || config.vin.isBlank() ||
             key.vin != config.vin || key.deviceId.isBlank() || key.cloudDkId.isBlank()) return null
         return PassiveKeyTarget(config.userId, config.accountUuid, config.baseUrl, key.vin, key.deviceId, key.cloudDkId)
     }
 
+    /** Recheck the account, vehicle and connected key on every read, including retries. */
+    internal fun entryReportsFor(target: PassiveKeyTarget, config: SecretsConfig): StateFlow<BluetoothEntryReport?>? {
+        if (state.value != State.SESSION_READY || target != passiveKeyTarget(config)) return null
+        return (session as? RealDkSession)?.entryReportsFor(target)
+    }
+
+    /** True once a provisioned key is loaded, i.e. a DK session can be established. */
     val hasCredential: Boolean get() = credential != null
     internal fun hasKeyFor(vin: String) = vin.isNotBlank() && credential?.vin == vin
 
