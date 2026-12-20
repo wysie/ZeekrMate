@@ -4,6 +4,7 @@ import com.openzeekr.app.util.catchingFailure
 import android.util.Base64
 import com.openzeekr.app.ble.ProximityDiagnostics
 import com.openzeekr.app.config.ConfigStore
+import com.openzeekr.app.config.SecretsConfig
 import com.openzeekr.app.net.ApiClient
 import com.openzeekr.app.net.model.BaseResponse
 import com.openzeekr.app.net.model.Inbox
@@ -194,7 +195,7 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
                 // yet the cloud still 200s - so the app used to report a false "done". Block only when the
                 // car is POSITIVELY unlocked; an unknown/unavailable lock state fails open (we don't want a
                 // transient status hiccup to block a command that would have worked).
-                if (cmd.requiresLocked && isCarLocked(target) == false) {
+                if (cmd.requiresLocked && isCarLocked(target, cfg) == false) {
                     error("The car must be locked for this to work. Lock it first, then try again.")
                 }
                 val response = if (cmd.serviceId == "RCS") {
@@ -238,13 +239,19 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
      *  false=unlocked ("0"), null=unknown (status unavailable, empty, or any other value). The caller
      *  blocks only on a definite `false`, so a status failure fails open. Assumes [send] already
      *  heartbeated (online), so this read is fresh. */
-    private suspend fun isCarLocked(vehicle: VehicleRequest?): Boolean? =
-        catchingFailure {
+    private suspend fun isCarLocked(vehicle: VehicleRequest?, selected: SecretsConfig): Boolean? {
+        val status = catchingFailure {
             client.api.vehicleStatus(vehicle = vehicle).also {
                 it.requireVehicleAcceptance("Vehicle status is unavailable.")
             }.data?.let { VehicleStatus.parse(it) }
-                ?.additionalVehicleStatus?.drivingSafetyStatus?.centralLockingStatus
-        }.getOrNull()?.let { when (it) { "1" -> true; "0" -> false; else -> null } }
+        }.getOrNull()
+        ProximityDiagnostics.vehicle(selected, store.current(), ProximityDiagnostics.Read.LOCK_CHECK, status)
+        return when (status?.additionalVehicleStatus?.drivingSafetyStatus?.centralLockingStatus) {
+            "1" -> true
+            "0" -> false
+            else -> null
+        }
+    }
 
     /** Per-VIN supported functions (drives button visibility). Fail-open on error. */
     suspend fun capabilities(vin: String): CallResult<com.openzeekr.app.net.model.VehicleCapabilities> = withContext(Dispatchers.IO) {
@@ -319,8 +326,9 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
      * X-VIN header; the query params (latest=false, target=new) mirror the stock app.
      */
     suspend fun status(vin: String = store.current().vin): CallResult<VehicleStatusBean> = withContext(Dispatchers.IO) {
+        val selected = store.current()
         guarded {
-            require(vin.isNotBlank() && store.current().vin == vin) { "Selected vehicle changed" }
+            require(vin.isNotBlank() && selected.vin == vin) { "Selected vehicle changed" }
             catchingFailure { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
             val resp = client.api.vehicleStatus(vehicle = VehicleRequest(vin))
             resp.requireVehicleAcceptance("Vehicle status is unavailable.")
@@ -328,13 +336,18 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
             // PII-safe: log only the key STRUCTURE (names, never values like VIN/GPS/SOC) so an
             // unexpected shape can be diagnosed. The schema is static across polls, so log it only
             // when it first appears or actually changes - re-dumping the whole tree every poll spams.
-            val keyTree = VehicleStatus.keyTree(obj)
-            if (keyTree != lastStatusKeyTree) {
-                lastStatusKeyTree = keyTree
-                com.openzeekr.app.util.Logx.d("status", "keys=$keyTree")
+            if (com.openzeekr.app.util.Logx.isHttpEnabled) {
+                val keyTree = VehicleStatus.keyTree(obj)
+                if (keyTree != lastStatusKeyTree) {
+                    lastStatusKeyTree = keyTree
+                    com.openzeekr.app.util.Logx.d("status", "keys=$keyTree")
+                }
             }
             // `data` is a raw JsonObject; map it tolerantly (never throws on shape).
             VehicleStatus.parse(obj)
+        }.also { result ->
+            if (selected.vin == vin) ProximityDiagnostics.vehicle(selected, store.current(),
+                ProximityDiagnostics.Read.STATUS, (result as? CallResult.Ok)?.value)
         }
     }
 

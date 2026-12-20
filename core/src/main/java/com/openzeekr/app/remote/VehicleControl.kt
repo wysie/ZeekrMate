@@ -61,15 +61,16 @@ class VehicleControl(
         // BLE path: only when a byte is mapped AND the key session is up. extraParams (temperature,
         // SOC, …) have no BLE representation, so a command carrying them always goes cloud.
         if (b != null && extraParams.isEmpty() && bleConnectedTo(vin)) {
+            Logx.d("ctl", "event=COMMAND_ROUTE action=${cmd.name} transport=bluetooth")
             val r = runCatching { ble.control(b, BLE_ACK_TIMEOUT_MS, expectedVin = vin) }
                 .getOrDefault(ControlResult.WRITE_FAILED)
             currentCoroutineContext().ensureActive()
             Logx.d("ctl", "${cmd.name}: BLE control 0x%02x -> $r".format(b))
             if (r == ControlResult.CONFIRMED)
                 return CallResult.Ok(RemoteControlResponse(serviceId = cmd.serviceId, status = "ok (key)"))
-            Logx.d("ctl", "${cmd.name}: BLE $r — falling back to cloud")
         }
         if (vin != selectedVin()) return CallResult.Err("Selected vehicle changed")
+        Logx.d("ctl", "event=COMMAND_ROUTE action=${cmd.name} transport=cloud")
         return sendCloud(cmd, extraParams, VehicleRequest(vin))
     }
 

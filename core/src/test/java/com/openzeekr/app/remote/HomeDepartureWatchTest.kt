@@ -78,7 +78,7 @@ class HomeDepartureWatchTest {
         assertFalse(home.inside.value)
         assertNull(session.observe(DkBleManager.State.IDLE, null))
         assertNull(session.observe(DkBleManager.State.SESSION_READY, "009"))
-        assertEquals("009", session.observe(DkBleManager.State.IDLE, null))
+        assertEquals("009", session.observe(DkBleManager.State.IDLE, null)?.vin)
     }
 
     @Test fun stayingAtHomeOrLackingAPhoneFixNeverStartsARead() = runBlocking {

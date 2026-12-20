@@ -380,6 +380,7 @@ class RealDkSession(
     private suspend fun sendControl(ctrl: Byte, timeoutMs: Long, expectedVin: String?): ControlResult {
         if (!isEstablished || !cryptoReady) return ControlResult.WRITE_FAILED
         if (expectedVin != null && expectedVin != establishedVin) return ControlResult.WRITE_FAILED
+        if (ctrl == DkProtocol.CTRL_UNLOCK) keys?.entryProbe?.walkAway?.record(null)
         val recv = CompletableDeferred<ByteArray>()
         val result = CompletableDeferred<ByteArray>()
         pending[DkProtocol.CMD_V2A_CMD_RECEIVED] = recv   // 0x0111
@@ -389,6 +390,10 @@ class RealDkSession(
                 Logx.w("dk", "control 0x%02x: write failed".format(ctrl)); return ControlResult.WRITE_FAILED
             }
             val sentSeq = lastSentNSeq
+            if (Logx.isBleEnabled && (ctrl == DkProtocol.CTRL_LOCK || ctrl == DkProtocol.CTRL_UNLOCK)) {
+                val action = if (ctrl == DkProtocol.CTRL_LOCK) "LOCK" else "UNLOCK"
+                Logx.d("ctl", "event=COMMAND_WRITTEN action=$action transport=bluetooth")
+            }
             // The car acks receipt with 0x0111; no 0x0111 => it never got the frame (wedged link).
             val recvBody = withTimeoutOrNull(timeoutMs) { recv.await() }
             if (recvBody == null) {
@@ -492,6 +497,9 @@ class RealDkSession(
 
     internal fun entryReportsFor(target: PassiveKeyTarget) =
         keys?.entryProbe?.reports?.takeIf { authenticatedFor(target) }
+
+    internal fun walkAwayReadingsFor(target: PassiveKeyTarget) =
+        keys?.entryProbe?.walkAway?.takeIf { authenticatedFor(target) }
 
     /**
      * Send a 0x0151 CUST_REQ custom command (the only wire form for walk-away-lock / approach-unlock).

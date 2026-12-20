@@ -152,6 +152,7 @@ internal suspend fun refreshShortcutSentry(ctx: Context, deps: Deps, selection: 
 
 internal suspend fun runShortcutCommand(
     ctx: Context, deps: Deps, selection: WidgetSelection, command: Command, targetTemp: Double = readTargetTemp(ctx, selection),
+    source: ActionSource = ActionSource.SHORTCUT,
 ): CallResult<Int> {
     if (command == Command.SENTINEL_ON || command == Command.SENTINEL_OFF) {
         val expected = command == Command.SENTINEL_OFF
@@ -163,10 +164,12 @@ internal suspend fun runShortcutCommand(
     val params = if (command == Command.AC_ON) {
         listOf(ServiceParameter("AC.temp", String.format(Locale.US, "%.1f", targetTemp)))
     } else emptyList()
-    return runVehicleAction(ctx, deps, selection, command, params)
+    return runVehicleAction(ctx, deps, selection, command, params, source = source)
 }
 
-internal suspend fun setShortcutFridge(ctx: Context, deps: Deps, selection: WidgetSelection, on: Boolean): CallResult<Int> {
+internal suspend fun setShortcutFridge(
+    ctx: Context, deps: Deps, selection: WidgetSelection, on: Boolean, source: ActionSource = ActionSource.SHORTCUT,
+): CallResult<Int> {
     val vin = selection.vin
     fun selected() = WidgetSelection.from(deps.config.current()) == selection
     fun unavailable() = CallResult.Err(ctx.getString(R.string.shortcut_fridge_unavailable))
@@ -190,6 +193,7 @@ internal suspend fun setShortcutFridge(ctx: Context, deps: Deps, selection: Widg
     val current = if (protocol == FridgeProtocol.ZAE) readFridgeOn(ctx, selection.key) else status?.on
     if (current == null) return unavailable()
     if (current != on) {
+        traceFridgeRequest(source, on)
         val result = deps.control.sendFridge(protocol, on, status?.targetTemperature ?: readFridgeTemp(ctx, selection.key),
             status?.thermostat ?: (protocol == FridgeProtocol.ZAE),
             if (protocol == FridgeProtocol.ZAJ) status?.durationMinutes ?: DEFAULT_FRIDGE_DURATION_MINUTES else null,

@@ -12,6 +12,7 @@ import com.openzeekr.app.net.model.ServiceParameter
 import com.openzeekr.app.remote.CallResult
 import com.openzeekr.app.remote.VehicleReading
 import com.openzeekr.app.remote.Command
+import com.openzeekr.app.util.Logx
 import com.openzeekr.app.widget.WidgetSelection
 import com.openzeekr.app.widget.WidgetVehicle
 import com.openzeekr.app.net.VehicleRequest
@@ -39,9 +40,18 @@ private val actionsWithoutStatus = setOf(
     Command.FRIDGE_ON, Command.FRIDGE_OFF,
 )
 
+internal enum class ActionSource { APP, SHORTCUT, WIDGET, WATCH }
+
+// Fridge controls use their own protocol and bypass runVehicleAction.
+internal fun traceFridgeRequest(source: ActionSource, on: Boolean) {
+    val action = if (on) "FRIDGE_ON" else "FRIDGE_OFF"
+    Logx.d("ctl", "event=COMMAND_REQUEST source=$source action=$action transport=cloud")
+}
+
 internal suspend fun runVehicleAction(
     ctx: Context, deps: Deps, selection: WidgetSelection, command: Command,
     params: List<ServiceParameter> = emptyList(), cloudOnly: Boolean = false,
+    source: ActionSource = ActionSource.APP,
 ): CallResult<Int> {
     fun selected() = WidgetSelection.from(deps.config.current()) == selection
     if (!selected()) return CallResult.Err(ctx.getString(R.string.result_vehicle_changed))
@@ -65,9 +75,18 @@ internal suspend fun runVehicleAction(
     val previous = deps.vehicleState.snapshot.value?.takeIf { it.vin == selection.vin }
     val previousReportAt = previous?.status?.updateTime
     val shade = command == Command.SUNSHADE_OPEN || command == Command.SUNSHADE_CLOSE
+    // Trace intent separately from transport acceptance and subsequent vehicle feedback.
+    // Never include parameters (e.g. the security PIN), user text or server errors.
+    fun trace(event: String) {
+        if (!Logx.isBleEnabled) return
+        val route = if (cloudOnly) " transport=cloud" else ""
+        Logx.d("ctl", "event=$event source=$source action=${command.name}$route")
+    }
+    trace("COMMAND_REQUEST")
     val sentAt = System.currentTimeMillis()
     val sent = if (cloudOnly) deps.control.send(command, params, VehicleRequest(selection.vin))
         else deps.vehicleControl.send(command, params, selection.vin)
+    trace(if (sent is CallResult.Err) "COMMAND_FAILED" else "COMMAND_ACCEPTED")
     if (sent is CallResult.Err) return sent
     if (!selected()) return CallResult.Err(ctx.getString(R.string.result_vehicle_changed))
     val executed = (sent as CallResult.Ok).value.status?.trim()?.lowercase() in setOf("completed", "executed")
@@ -120,6 +139,7 @@ internal suspend fun runVehicleAction(
         } ?: false
     }
     if (!selected()) return CallResult.Err(ctx.getString(R.string.result_vehicle_changed))
+    trace(if (confirmed) "COMMAND_CONFIRMED" else "COMMAND_UNCONFIRMED")
     if (confirmed && command == Command.LOCK) deps.onVehicleLocked(selection.vin, sentAt, manual = true)
     if (reading != VehicleReading.STATUS) deps.vehicleState.foregroundRefresh.request(reading)
     return CallResult.Ok(if (confirmed) commandResultText(command, params) else R.string.result_unconfirmed)

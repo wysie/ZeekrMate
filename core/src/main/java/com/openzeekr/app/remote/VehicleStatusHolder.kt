@@ -223,6 +223,10 @@ class VehicleStatusHolder(
         val previous = _snapshot.value?.takeIf { it.vin == vin }?.status
         val now = System.currentTimeMillis()
         val report = newestVehicleReport(previous, incoming, now)
+        if (report !== incoming && Logx.isBleEnabled) {
+            Logx.d("lock", "event=REPORT_IGNORED source=cloud reason=older " +
+                "incomingAt=${incoming.updateTime} retainedAt=${report.updateTime}")
+        }
         if (previous == null) {
             prevLock = null
             prevTrunk = null
@@ -307,7 +311,9 @@ class VehicleStatusHolder(
         safety?.centralLockingStatus?.takeIf { it == "0" || it == "1" }?.let { lock ->
             if (prevLock != null && lock != prevLock) {
                 val word = if (lock == "1") "LOCKED" else "UNLOCKED"
-                Logx.d("lock", "central lock -> $word (was ${if (prevLock == "1") "locked" else "unlocked"})")
+                val age = s.updateTime?.takeIf { it > 0 }?.let { System.currentTimeMillis() - it }
+                Logx.d("lock", "central lock -> $word (was ${if (prevLock == "1") "locked" else "unlocked"}) " +
+                    "source=cloud reportAgeMs=${age ?: "unknown"}")
                 onLockTransition(vin, lock == "1")
             }
             prevLock = lock

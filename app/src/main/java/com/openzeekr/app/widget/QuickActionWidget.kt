@@ -68,6 +68,7 @@ import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.openzeekr.app.ui.QuickControl
 import com.openzeekr.app.ui.ControlTone
+import com.openzeekr.app.ui.ActionSource
 import com.openzeekr.app.ui.VehicleShortcut
 import com.openzeekr.app.ui.vehicleControls
 import com.openzeekr.app.ui.selectedControls
@@ -486,8 +487,8 @@ class CommandActionCallback : ActionCallback {
             )
             val deadline = SystemClock.elapsedRealtime() + timeout
             val result = withTimeoutOrNull(timeout) {
-                if (cmd != null) runShortcutCommand(context, deps, selection, cmd)
-                else setShortcutFridge(context, deps, selection, requireNotNull(fridgeOn))
+                if (cmd != null) runShortcutCommand(context, deps, selection, cmd, source = ActionSource.WIDGET)
+                else setShortcutFridge(context, deps, selection, requireNotNull(fridgeOn), source = ActionSource.WIDGET)
             } ?: CallResult.Ok(R.string.result_unconfirmed)
             if (WidgetSelection.from(deps.config.current()) != selection) return
             val message = when (result) {

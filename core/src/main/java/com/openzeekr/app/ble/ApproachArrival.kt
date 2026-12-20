@@ -100,6 +100,17 @@ internal class ApproachArrival {
         return true
     }
 
+    /** A separate unlock can follow a lock without the phone ever leaving the cabin.
+     * Restore one parked-car check on departure. Keep approach inhibited and never
+     * treat the report as a successful unlock command from this phone. */
+    fun observeUnlockAfterLock(vin: String, reading: BluetoothLockReading?, now: Long): Boolean {
+        if (waitingForDepartureVin != vin || reading == null || reading.locked ||
+            !reading.freshAt(now) || reading.reportedAtMs <= lastLockAt) return false
+        waitingForDepartureVin = null
+        holdUntilDeparture(vin)
+        return true
+    }
+
     fun clearRange() {
         nearbySignal.reset()
         departureSignal.reset()

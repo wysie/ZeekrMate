@@ -9,6 +9,44 @@ class ApproachArrivalTest {
         connectedDeparture(at, vin, near = raw >= -65 && filtered >= -65,
             far = raw <= -75 && filtered <= -75, rawFar = raw <= -75, cooling = cooling, lockEnabled = enabled)
 
+    @Test fun separateUnlockAfterLockAllowsOneEarlyDepartureCheckButNoInCarUnlock() {
+        val a = ApproachArrival()
+        a.onUnlockConfirmed("009", 1_000)
+        assertTrue(a.onVehicleLocked("009", 40_000, 200_000, manual = false))
+        // Car locked at 15:09. Bluetooth later reports unlocked at 15:47:23.
+        val reading = BluetoothLockReading(false, 2_303_000)
+        assertTrue(a.observeUnlockAfterLock("009", reading, 2_311_883))
+        assertFalse(a.observeUnlockAfterLock("009", reading, 2_312_887))
+        assertFalse(a.unlockedByApproach)
+        assertFalse(a.permitsUnlock("009", ApproachVehicleCheck.State.BLE_LOCKED))
+        // Only a single close sample before the phone moved away.
+        val samples = listOf(
+            Triple(31_883L, -56, -54), Triple(32_887L, -74, -66), Triple(33_087L, -75, -71),
+            Triple(33_289L, -76, -74), Triple(33_490L, -77, -75), Triple(33_691L, -77, -76),
+            Triple(33_892L, -74, -75), Triple(34_093L, -76, -75), Triple(34_294L, -77, -76),
+            Triple(34_495L, -78, -77), Triple(34_697L, -80, -78), Triple(34_898L, -78, -78),
+        )
+        val departures = samples.mapNotNull { (at, raw, filtered) ->
+            a.read(2_280_000 + at, raw, filtered)?.let { at to it }
+        }
+        assertEquals(listOf(34_697L to ApproachArrival.Departure("009", true)), departures)
+        assertFalse(a.sample(2_315_000, true, false, true, false))
+        assertFalse(a.sample(2_316_100, true, false, true, false))
+    }
+
+    @Test fun staleOrAmbiguousUnlockCannotUndoAConfirmedLock() {
+        val a = ApproachArrival()
+        assertTrue(a.onVehicleLocked("009", 10_000, 10_000, manual = true))
+        for (reading in listOf(null, BluetoothLockReading(true, 69_000), BluetoothLockReading(false, 10_000),
+            BluetoothLockReading(false, 10_500), BluetoothLockReading(false, 72_000))) {
+            assertFalse(a.observeUnlockAfterLock("009", reading, 71_000))
+        }
+        assertFalse(a.observeUnlockAfterLock("7X", BluetoothLockReading(false, 70_000), 71_000))
+        assertTrue(a.waitingForDeparture)
+        assertNull(a.read(71_000, -85))
+        assertNull(a.read(71_600, -85))
+    }
+
     @Test fun alreadyUnlocked009StartsOneVehicleCheckOnTheFirstSustainedDeparture() {
         val a = ApproachArrival()
         assertFalse(a.permitsUnlock("009", ApproachVehicleCheck.State.UNLOCKED))

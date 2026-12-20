@@ -15,9 +15,17 @@ The tool writes the verified plaintext to your terminal. To use an archived key 
 
 For a future rotation, create a new private PEM outside the checkout, archive the current key securely and replace the public PEM before building. Retain the private key for each generation of exports you need to read.
 
-## Checking an unexpected unlock
+## Checking an unexpected lock or unlock
 
 Enable **BLE logging** before the walk, then search the decrypted export for `D/carprox`. These entries show the active mode, whether the selected Bluetooth key was authenticated, and separate phone and car settings for approach unlock and walk-away lock. `APPROACH_ALREADY_UNLOCKED` means the phone skipped its unlock because the car already reported unlocked.
+
+Use the timestamps to compare three kinds of evidence.
+
+- `D/ctl` records `COMMAND_REQUEST` with an action and its source. Manual controls, shortcuts, the widget, watch requests handled by the phone and volume keys have distinct labels. Automatic actions use `APPROACH`, `WALK_AWAY`, `RELOCK` or `AUTO_SENTRY`. Check `transport` or the following `COMMAND_ROUTE` entries for Bluetooth and cloud attempts. For locks and unlocks, `COMMAND_WRITTEN` means the Bluetooth write succeeded. Check the subsequent key receipt and vehicle readings to see how the car responded. For phone controls, look for `COMMAND_ACCEPTED` or `COMMAND_FAILED`, then `COMMAND_CONFIRMED` or `COMMAND_UNCONFIRMED` when confirmation is available.
+- `KEY_READING` shows `previousBleLocked` and `bleLocked` for consecutive reports on the same authenticated Bluetooth connection. The first report has no previous reading. A change can also happen without a ZeekrMate command.
+- `VEHICLE_READING` records existing cloud status reads and lock checks, including those outside an approach. Use `reportAgeMs` to place the reading on the timeline. `REPORT_IGNORED` means the phone kept a newer report. HTTP logging alone also records these cloud readings under `D/status`.
+
+To check Camp Mode, refresh the vehicle before and after switching it on while parked. Compare `campVstdModeStatus` and the vehicle report times with any Bluetooth lock change. The app records the vehicle’s code without guessing its meaning. A missing reading appears as `unknown`, and a failed request shows `report=unavailable`. The door lock, open and handle groups list driver, front passenger, driver-side rear and passenger-side rear, in that order. These readings use existing requests. A coincident mode change alone cannot establish what triggered a lock.
 
 For a missed unlock, look for `event=APPROACH_CHECK`. The phone checks the connected key at `CHECK` and again at `BEFORE_SEND` if the approach qualifies. `BLE_LOCKED` means the lock and approach checks passed. Only the subsequent command receipt can confirm that the car acknowledged an unlock.
 

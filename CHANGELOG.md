@@ -3,6 +3,12 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.43
+
+- **Walk-away locking in Phone mode.** If the car locks while you’re nearby and then reports a fresh unlock over Bluetooth, ZeekrMate checks again when you walk away. Approach unlock stays paused until you leave.
+- **Fewer repeat locks.** If the phone reconnects only at a distance and Bluetooth consistently reports the car locked, a delayed cloud update alone won’t trigger another lock while that reading is fresh. A newer unlock still takes priority.
+- **More detail in Bluetooth logs.** With BLE logging enabled, you can see what triggered a command, which connection it used and how the car responded. Logs also include Camp Mode when the car reports it, without extra polling.
+
 ## ZeekrMate 0.4.42
 
 - **One list of saved locations.** Open **Saved locations** from **Security** or **Digital key**. Add a place using your current location or a map pin. Tap the pencil to rename it, move the pin, adjust the radius or remove it.

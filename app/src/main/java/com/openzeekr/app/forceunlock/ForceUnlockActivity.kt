@@ -238,6 +238,7 @@ class ForceUnlockActivity : ComponentActivity() {
                     deps.ble.connect(null)
                     withTimeoutOrNull(CONNECT_WAIT_MS) { deps.ble.state.first { it == DkBleManager.State.SESSION_READY } }
                 }
+                Logx.d("ctl", "event=COMMAND_REQUEST source=VOLUME_KEYS action=${if (unlock) "UNLOCK" else "LOCK"} transport=bluetooth")
                 val ok = if (unlock) deps.lock.unlock() else deps.lock.lock()
                 Logx.d("forceunlock", "combo ${if (unlock) "unlock" else "lock"} -> $ok")
             } catch (cancelled: kotlinx.coroutines.CancellationException) {

@@ -7,9 +7,12 @@ import com.openzeekr.app.net.model.AdditionalStatusVo
 import com.openzeekr.app.net.model.BasicVehicleStatusVo
 import com.openzeekr.app.net.model.ClimateStatusVo
 import com.openzeekr.app.net.model.DrivingSafetyStatusVo
+import com.openzeekr.app.net.model.VehicleStatus
 import com.openzeekr.app.net.model.VehicleStatusBean
 import com.openzeekr.app.remote.VehicleSnapshot
 import com.openzeekr.app.util.Logx
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -35,6 +38,88 @@ class ProximityDiagnosticsTest {
         ), checkedAt = now - 30)
 
     private val entry = BluetoothEntryReport(now, false, false, false, false, BluetoothLockReading(true, now - 41_262))
+
+    private fun parse(json: String) = VehicleStatus.parse(Json.parseToJsonElement(json).jsonObject)
+
+    @Test fun cloudReadingIncludesCampAndDoorDetailsEvenWithoutAnApproach() {
+        val status = parse("""{
+            "updateTime":${now - 9000},
+            "basicVehicleStatus":{"campVstdModeStatus":1,"speedValidity":true,"moveCarActive":false,
+                "speed":0,"engineStatus":"engine-off","danceModeStatus":0,"engineBlockedStatus":"0",
+                "position":{"latitude":1.234567,"longitude":103.789123}},
+            "additionalVehicleStatus":{"drivingSafetyStatus":{
+                "petModeStatus":"off","seatBeltStatusDriver":"1","prkgCameraActive":0,"centralLockingStatus":"1",
+                "doorLockStatusDriver":"1","doorLockStatusPassenger":0,"doorLockStatusDriverRear":"1","doorLockStatusPassengerRear":"1",
+                "doorOpenStatusPassenger":1,"doorOpenStatusDriverRear":"0",
+                "doorGripStatusDriver":0,"doorGripStatusPassenger":1,"doorGripStatusDriverRear":2,"doorGripStatusPassengerRear":3,
+                "trunkOpenStatus":0,"trunkLockStatus":1,"engineHoodOpenStatus":"0"},
+                "electricVehicleStatus":{"isPluggedIn":true,"isCharging":false}},
+            "vin":"private-car","unrelated":"private-value"
+        }""")
+        ProximityDiagnostics.vehicle(cfg, cfg, ProximityDiagnostics.Read.STATUS, status, now)
+        val line = Logx.dump().lines().single()
+        for (expected in listOf("event=VEHICLE_READING source=cloud read=STATUS", "locked=true reportAgeMs=9000",
+            "campVstdModeStatus=1 petModeStatus=off", "danceModeStatus=0 speedValidity=true",
+            "moveCarActive=false engineBlockedStatus=0", "driverBelt=1 parkingCamera=0",
+            "doorLocks=1/0/1/1", "doorOpen=unknown/1/0/unknown", "doorGrip=0/1/2/3",
+            "trunkOpen=0 trunkLock=1 hoodOpen=0", "pluggedIn=true charging=false")) {
+            assertTrue(expected, line.contains(expected))
+        }
+        for (secret in listOf("private-", "1.234567", "103.789123", "position")) assertFalse(line.contains(secret))
+        Logx.clear()
+        // Diagnostic fields never veto or authorise a phone-controlled unlock.
+        assertEquals(State.DOOR_OPEN, decide(VehicleSnapshot(cfg.vin, status, now - 2)))
+        assertTrue(Logx.dump().contains("campVstdModeStatus=1 "))
+        assertTrue(Logx.dump().contains("reportAgeMs=9000 checkAgeMs=2"))
+        val additional = requireNotNull(status.additionalVehicleStatus)
+        val closed = status.copy(additionalVehicleStatus = additional.copy(
+            drivingSafetyStatus = requireNotNull(additional.drivingSafetyStatus).copy(doorOpenStatusPassenger = "0")
+        ))
+        assertEquals(State.BLE_LOCKED, decide(VehicleSnapshot(cfg.vin, closed, now - 2)))
+    }
+
+    @Test fun campStatusKeepsZeroMissingAndRejectedReadsDistinct() {
+        for ((value, expected) in listOf("0" to "0", "false" to "false", "\"on\"" to "on",
+            "null" to "unknown", "{}" to "unknown", "\"private-value\"" to "redacted",
+            "\"1\\nprivate-car\"" to "redacted")) {
+            Logx.clear()
+            val status = parse("""{"basicVehicleStatus":{"campVstdModeStatus":$value,"keyStatus":"private-token"}}""")
+            ProximityDiagnostics.vehicle(cfg, cfg, ProximityDiagnostics.Read.LOCK_CHECK, status, now)
+            val line = Logx.dump().lines().single()
+            assertTrue(line.contains("read=LOCK_CHECK"))
+            assertTrue(line.contains("campVstdModeStatus=$expected "))
+            assertTrue(line.contains("locked=unknown reportAgeMs=unknown"))
+            assertFalse(line.contains("private-"))
+        }
+        Logx.clear()
+        ProximityDiagnostics.vehicle(cfg, cfg, ProximityDiagnostics.Read.STATUS, null, now)
+        assertTrue(Logx.dump().endsWith("report=unavailable"))
+        assertFalse(Logx.dump().contains("campVstdModeStatus="))
+    }
+
+    @Test fun vehicleReadingsRespectBothLoggingGatesAndAccountChanges() {
+        val both = cfg.copy(logHttp = true)
+        val status = parse("""{"basicVehicleStatus":{"campVstdModeStatus":"2"}}""")
+        fun read(current: SecretsConfig) =
+            ProximityDiagnostics.vehicle(both, current, ProximityDiagnostics.Read.STATUS, status, now)
+        Logx.setBle(false)
+        read(both)
+        Logx.setHttp(true)
+        read(cfg)
+        Logx.setBle(true)
+        for (changed in listOf(both.copy(vin = "other"), both.copy(accountUuid = "other"),
+            both.copy(baseUrl = "other"), both.copy(userId = "other"), both.copy(accessToken = ""),
+            both.copy(logBle = false, logHttp = false))) read(changed)
+        assertEquals("", Logx.dump())
+        read(both)
+        assertTrue(Logx.dump().lines().single().contains("D/carprox"))
+        Logx.clear()
+        Logx.setBle(false)
+        read(both)
+        assertTrue(Logx.dump().lines().single().contains("D/status"))
+        assertTrue(Logx.dump().contains("campVstdModeStatus=2 "))
+    }
+
     private fun decide(cached: VehicleSnapshot?, stage: Stage = Stage.CHECK): State {
         val path = ApproachPath()
         path.observe(0, now - 2000, entry, far = true, moving = true)

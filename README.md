@@ -275,9 +275,15 @@ by another key, ZeekrMate checks the car once before locking. The report must
 be at most 60 seconds old and show the car unlocked, stationary and powered
 off. If the reading is missing or too old, you’ll get a reminder to check the
 lock. ZeekrMate can skip this extra check after its own confirmed auto-unlock.
+If the car locks while you’re inside and then reports a fresh unlock over
+Bluetooth, the phone checks for a walk-away again. Approach unlock stays
+paused until you leave.
 
 After a lock or unlock, a five-second cooldown helps prevent immediate reversals.
 If Bluetooth disconnects, the phone allows five seconds for it to reconnect.
+If the phone only saw the car at a distance and Bluetooth consistently
+reported it locked, an inconclusive cloud check alone won't trigger another
+lock while that Bluetooth reading is fresh. A newer unlock takes precedence.
 A brief dip in signal alone won’t enable another approach unlock after a drive
 or a manual lock at the door. Both automatic actions pause when the car is
 parked in an exclusion zone. The car’s own passive entry settings are separate.

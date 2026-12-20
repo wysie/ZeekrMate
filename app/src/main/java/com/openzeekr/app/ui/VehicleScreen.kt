@@ -466,13 +466,13 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
     // True from the moment a lock / unlock goes out until its result is back (the Studio slider waits on it).
     var lockBusy by remember(cfg.vin) { mutableStateOf(false) }
     // BLE-first (confirmed) then cloud fallback, via the shared dispatcher.
-    fun door(lockIt: Boolean) {
+    fun door(lockIt: Boolean, source: ActionSource = ActionSource.APP) {
         val vehicle = selection ?: return
         if (lockBusy) return
         lockBusy = true
         scope.launch {
             try {
-                val result = runShortcutCommand(ctx, deps, vehicle, if (lockIt) Command.LOCK else Command.UNLOCK)
+                val result = runShortcutCommand(ctx, deps, vehicle, if (lockIt) Command.LOCK else Command.UNLOCK, source = source)
                 if (WidgetSelection.from(deps.config.current()) == vehicle) {
                     snackbar(when (result) {
                         is CallResult.Ok -> ctx.getString(result.value)
@@ -486,11 +486,11 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
         }
     }
 
-    fun tapDoor() {
+    fun tapDoor(source: ActionSource = ActionSource.APP) {
         if (lockBusy) return
         when (locked) {
-            false -> door(true)
-            true -> if (cfg.slideToUnlock) showLock = true else door(false)
+            false -> door(true, source)
+            true -> if (cfg.slideToUnlock) showLock = true else door(false, source)
             null -> showLock = true
         }
     }
@@ -518,7 +518,7 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
         if (WidgetSelection.from(deps.config.current()) != vehicle || shortcutBusy != null) return
         when {
             control.id == VehicleShortcut.LOCK -> {
-                if (control.active == null || control.active != locked) showLock = true else tapDoor()
+                if (control.active == null || control.active != locked) showLock = true else tapDoor(ActionSource.SHORTCUT)
             }
             control.opensSheet -> openShortcutSheet(control.id)
             control.id == VehicleShortcut.FIND -> onFind()
@@ -834,6 +834,7 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
                 scope.launch {
                     try {
                         if (WidgetSelection.from(deps.config.current()) != selection) return@launch
+                        traceFridgeRequest(ActionSource.APP, on)
                         val result = deps.control.sendFridge(
                             fridgeProtocol, on, temp, thermostat, duration, fridgeTemperatureLimits, fridgeVin,
                         )

@@ -207,9 +207,9 @@
     <string name="settings_last_push" tools:ignore="MissingTranslation">Last push alert · %1$s</string>
     <string name="settings_last_inbox" tools:ignore="MissingTranslation">Last inbox alert · %1$s</string>
     <string name="settings_http_logging">HTTP logging</string>
-    <string name="settings_http_logging_desc">Logs cloud requests + responses (tokens, VIN).</string>
+    <string name="settings_http_logging_desc">Logs cloud requests, responses and vehicle readings. May include tokens and your VIN.</string>
     <string name="settings_ble_logging">BLE logging</string>
-    <string name="settings_ble_logging_desc">Logs digital-key / proximity BLE traffic (key material).</string>
+    <string name="settings_ble_logging_desc">Logs Bluetooth key activity, commands and vehicle readings, including Camp Mode. May include sensitive key data.</string>
     <string name="settings_hero_lab">Hero lab (graphics test)</string>
     <string name="settings_listening_for_vehicle">Listening for the car…</string>
     <string name="settings_vehicle_activity_received">Digital key connected. The car sent an authenticated update.</string>

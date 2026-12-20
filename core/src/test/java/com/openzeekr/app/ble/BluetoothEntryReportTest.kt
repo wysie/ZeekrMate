@@ -46,6 +46,23 @@ class BluetoothEntryReportTest {
         assertNull(probe.reports.value)
     }
 
+    @Test fun disconnectSeesTheLastAuthenticatedChangeEvenWhenThePhoneWasIdle() {
+        val probe = BluetoothEntryProbe()
+        val session = WalkAwaySession()
+        probe.receive(vehicle(3, 0xaa), 1_234_200)
+        assertNull(probe.walkAway.last)
+        probe.authenticated()
+        session.observe(DkBleManager.State.SESSION_READY, "009", probe.walkAway)
+        repeat(2) { assertEquals(true, session.sample("009", far = true)?.locked) }
+        // A door unlocked between the last RSSI poll and the disconnect.
+        probe.receive(vehicle(1, 0x55, seconds = 1236), 1_236_500)
+        probe.close()
+        assertNull(probe.reports.value)
+        val drop = requireNotNull(session.observe(DkBleManager.State.IDLE, null))
+        assertEquals(BluetoothLockReading(false, 1_236_000), drop.last)
+        assertFalse(drop.distantLockedOnly(1_242_000, null))
+    }
+
     @Test fun anInterveningHandleUnlockOrMixedReportInvalidatesTheApproachEvenBetweenSamples() {
         for (interrupted in listOf(vehicle(1, 0x55), vehicle(3, 0xa5), vehicle(3, 0xaa, 0xa9), byteArrayOf())) {
             val probe = BluetoothEntryProbe()
@@ -61,6 +78,7 @@ class BluetoothEntryReportTest {
             probe.receive(interrupted, 1_235_300)
             probe.receive(vehicle(3, 0xaa, seconds = 1235), 1_235_400)
             assertFalse(approach.matches(locked(), 1400))
+            assertFalse(probe.walkAway.lockedThroughout)
         }
     }
 
@@ -216,9 +234,12 @@ class BluetoothEntryReportTest {
         Logx.setBle(true)
         probe.receive(body, 120)
         val entry = Logx.dump().trim().substringAfter("D/carprox  ")
-        assertEquals("source=bluetooth approachSwitch=true automaticUnlock=false walkAwaySwitch=true automaticLock=true " +
-            "bleLocked=unknown bleReportAgeMs=unknown", entry)
+        assertEquals("event=KEY_READING source=bluetooth approachSwitch=true automaticUnlock=false walkAwaySwitch=true automaticLock=true " +
+            "previousBleLocked=unknown bleLocked=unknown bleReportAgeMs=unknown", entry)
         probe.receive(vehicle(3, 0xaa), 1_234_560)
         assertTrue(Logx.dump().trim().endsWith("bleLocked=true bleReportAgeMs=560"))
+        probe.receive(vehicle(1, 0x55, seconds = 1235), 1_235_120)
+        assertTrue(Logx.dump().trim().endsWith("previousBleLocked=true bleLocked=false bleReportAgeMs=120"))
+        assertFalse(Logx.dump().contains("COMMAND_REQUEST"))
     }
 }

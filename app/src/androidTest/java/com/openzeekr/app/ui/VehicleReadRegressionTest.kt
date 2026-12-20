@@ -8,6 +8,7 @@ import com.openzeekr.app.net.ApiClient
 import com.openzeekr.app.net.TspApi
 import com.openzeekr.app.net.model.*
 import com.openzeekr.app.remote.*
+import com.openzeekr.app.util.Logx
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -129,6 +130,40 @@ class VehicleReadRegressionTest {
             assertNull(caps.ensureLoaded())
             assertEquals(1, calls.get())
         } finally { gate.countDown(); scope.cancel() }
+    }
+
+    @Test fun campDiagnosticsFollowExistingReadsAndIgnoreRejectedPayloads() = runBlocking {
+        val previous = Logx.isBleEnabled
+        val reads = AtomicInteger()
+        val repo = RemoteControlRepository(store, client { method ->
+            check(method == "vehicleStatus")
+            val count = reads.incrementAndGet()
+            BaseResponse(success = count != 3, data = buildJsonObject {
+                put("vin", "CAR-A")
+                putJsonObject("basicVehicleStatus") {
+                    put("campVstdModeStatus", count)
+                    putJsonObject("position") { put("latitude", 1.234567) }
+                }
+            })
+        })
+        try {
+            store.update { it.copy(logBle = true, logHttp = false) }
+            Logx.setBle(false)
+            Logx.clear()
+            assertTrue(repo.status() is CallResult.Ok)
+            Logx.setBle(true)
+            assertTrue(repo.status() is CallResult.Ok)
+            assertTrue(repo.status() is CallResult.Err)
+            assertEquals(3, reads.get())
+            val lines = Logx.dump().lines().filter { "event=VEHICLE_READING" in it }
+            assertEquals(2, lines.size)
+            assertTrue(lines.first().contains("campVstdModeStatus=2 "))
+            assertTrue(lines.last().endsWith("read=STATUS report=unavailable"))
+            assertTrue(lines.none { "CAR-A" in it || "1.234567" in it })
+        } finally {
+            Logx.setBle(previous)
+            Logx.clear()
+        }
     }
 
     @Test fun overlappingManualRetriesGetOneNewReading() = runBlocking {

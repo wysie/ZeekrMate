@@ -1,0 +1,151 @@
+package com.openzeekr.app.ble
+
+import android.content.Context
+import android.os.SystemClock
+import com.openzeekr.app.config.ConfigStore
+import com.openzeekr.app.config.SecretsConfig
+import com.openzeekr.app.net.model.AdditionalStatusVo
+import com.openzeekr.app.net.model.BasicVehicleStatusVo
+import com.openzeekr.app.net.model.DrivingSafetyStatusVo
+import com.openzeekr.app.net.model.VehicleStatusBean
+import com.openzeekr.app.remote.VehicleSnapshot
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.*
+import org.junit.Test
+import org.mockito.Mockito.*
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class WalkAwayControllerTest {
+    private val cfg = SecretsConfig(vin = "009", userId = "driver", accessToken = "fixture", proximityEnabled = true)
+    private val link = MutableStateFlow(DkBleManager.State.SESSION_READY)
+    private val readings = WalkAwayReadings()
+    private var rssi = -94
+    private var checks = 0
+    private var cloudReads = 0
+    private var cloudLocks = 0
+    private var bluetoothLocks = 0
+    private var cloud: ProximityController.LockState? = null
+    private var checkDelayMs = 0L
+    private var excluded = false
+
+    private fun exercise(block: TestScope.(ProximityController) -> Unit) = runTest {
+        val key = PassiveKeyTarget(cfg.userId, cfg.accountUuid, cfg.baseUrl, cfg.vin, "phone", "key")
+        val radio = mock(DkBleManager::class.java)
+        val session = mock(RealDkSession::class.java)
+        val motion = mock(MotionMonitor::class.java)
+        val store = mock(ConfigStore::class.java)
+        doReturn(cfg).`when`(store).current()
+        doReturn(session).`when`(radio).session
+        doReturn(link).`when`(radio).state
+        doReturn(MutableStateFlow(true)).`when`(radio).adapterEnabled
+        doReturn(key).`when`(radio).passiveKeyTarget(cfg)
+        doAnswer { rssi }.`when`(radio).pollRemoteRssi()
+        doReturn(cfg.vin).`when`(session).establishedVin
+        doReturn(readings).`when`(session).walkAwayReadingsFor(key)
+        doAnswer { bluetoothLocks++; ControlResult.CONFIRMED }.`when`(session)
+            .control(DkProtocol.CTRL_LOCK, 1_500L, cfg.vin)
+        doReturn(true).`when`(motion).hasSource
+        doReturn(MutableStateFlow(MotionMonitor.Motion.MOVING)).`when`(motion).state
+        doReturn(MutableStateFlow(false)).`when`(motion).inVehicle
+        val parked = VehicleSnapshot(cfg.vin, VehicleStatusBean(updateTime = System.currentTimeMillis(),
+            basicVehicleStatus = BasicVehicleStatusVo(speed = 0, engineStatus = "engine-off"),
+            additionalVehicleStatus = AdditionalStatusVo(drivingSafetyStatus = DrivingSafetyStatusVo(centralLockingStatus = "0"))))
+        val controller = ProximityController(mock(Context::class.java), store, mock(DkLockController::class.java),
+            radio, motion, this, cloudLock = {
+                cloudLocks++
+                cloud = ProximityController.LockState(true, emptyList())
+                true
+            },
+            cloudLockState = { _, _ -> cloudReads++; cloud },
+            parkedZone = { excluded }, proximitySnapshot = { if (checks > 0) parked else null },
+            refreshForWalkAway = { checks++; delay(checkDelayMs); parked })
+        mockStatic(SystemClock::class.java).use { clock ->
+            clock.`when`<Long> { SystemClock.elapsedRealtime() }.thenAnswer { currentTime + 10_000L }
+            controller.start()
+            try { block(controller) } finally { controller.stop() }
+        }
+    }
+
+    @Test fun laterUnlockRestoresTheConnectedCheckAndLocksOnce() = exercise { controller ->
+        val now = System.currentTimeMillis()
+        controller.onVehicleLocked(cfg.vin, now - 90_000, manual = true)
+        readings.record(BluetoothLockReading(false, now - 4_000))
+        cloud = ProximityController.LockState(true, emptyList())
+        rssi = -56
+        runCurrent()
+        rssi = -81
+        advanceTimeBy(4_000)
+        assertEquals(1, checks)
+        assertEquals(1, bluetoothLocks)
+        assertEquals(0, cloudLocks)
+    }
+
+    @Test fun distantLockedReconnectWithInconclusiveCloudDoesNotLockAgain() = exercise {
+        readings.record(BluetoothLockReading(true, System.currentTimeMillis() - 17_000))
+        advanceTimeBy(15_500)
+        link.value = DkBleManager.State.IDLE
+        advanceTimeBy(10_000)
+        assertEquals(1, cloudReads)
+        assertEquals(0, bluetoothLocks)
+        assertEquals(0, cloudLocks)
+    }
+
+    @Test fun lossDuringParkedCheckKeepsTheCloudFallback() = exercise { controller ->
+        controller.onVehicleLocked(cfg.vin, System.currentTimeMillis() - 90_000, manual = true)
+        readings.record(BluetoothLockReading(false, System.currentTimeMillis() - 4_000))
+        checkDelayMs = 3_000
+        rssi = -56
+        runCurrent()
+        rssi = -81
+        advanceTimeBy(2_000)
+        assertEquals(1, checks)
+        link.value = DkBleManager.State.IDLE
+        advanceTimeBy(4_999)
+        assertEquals(0, cloudLocks)
+        advanceTimeBy(3_000)
+        assertEquals(0, bluetoothLocks)
+        assertEquals(1, cloudLocks)
+    }
+
+    @Test fun lastMomentUnlockBeforeDisconnectDoesNotLeaveTheCarMarkedLocked() = exercise { controller ->
+        val now = System.currentTimeMillis()
+        controller.onVehicleLocked(cfg.vin, now - 90_000, manual = true)
+        readings.record(BluetoothLockReading(true, now - 60_000))
+        rssi = -56
+        runCurrent()
+        readings.record(BluetoothLockReading(false, now - 1_000))
+        link.value = DkBleManager.State.IDLE
+        advanceTimeBy(8_000)
+        assertEquals(1, cloudLocks)
+    }
+
+    @Test fun exclusionStillBlocksBothRoutesAfterASeparateUnlock() = exercise { controller ->
+        controller.onVehicleLocked(cfg.vin, System.currentTimeMillis() - 90_000, manual = true)
+        readings.record(BluetoothLockReading(false, System.currentTimeMillis() - 4_000))
+        excluded = true
+        rssi = -56
+        runCurrent()
+        rssi = -81
+        advanceTimeBy(4_000)
+        link.value = DkBleManager.State.IDLE
+        advanceTimeBy(10_000)
+        assertEquals(0, bluetoothLocks)
+        assertEquals(0, cloudLocks)
+    }
+
+    @Test fun freshCloudUnlockWinsOverEarlierBluetoothLock() = exercise {
+        readings.record(BluetoothLockReading(true, System.currentTimeMillis() - 17_000))
+        advanceTimeBy(15_500)
+        link.value = DkBleManager.State.IDLE
+        cloud = ProximityController.LockState(false, emptyList())
+        advanceTimeBy(7_600)
+        assertEquals(1, cloudLocks)
+    }
+}

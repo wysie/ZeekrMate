@@ -75,9 +75,24 @@ data class BluetoothEntryReport(
     }
 }
 
+/** Minimal evidence retained for a disconnect. The live key report is cleared on
+ * close. A split lock reading or an unlock attempt rules out a locked-only visit. */
+internal class WalkAwayReadings {
+    @Volatile var last: BluetoothLockReading? = null
+        private set
+    @Volatile var lockedThroughout = true
+        private set
+
+    fun record(reading: BluetoothLockReading?) {
+        if (reading?.locked != true) lockedThroughout = false
+        last = reading
+    }
+}
+
 /** One probe per verified Bluetooth connection. Status can arrive during the last
  * handshake step. Publish only the decoded readings after authentication. */
 internal class BluetoothEntryProbe {
+    val walkAway = WalkAwayReadings()
     private val latest = MutableStateFlow<BluetoothEntryReport?>(null)
     val reports = latest.asStateFlow()
     private var early: BluetoothEntryReport? = null
@@ -92,6 +107,7 @@ internal class BluetoothEntryProbe {
             return
         }
         if (report == null) {
+            walkAway.record(null)
             latest.value = null
             Logx.d("carprox", "source=bluetooth incomplete status bytes=${body.size}")
         } else publish(report)
@@ -106,6 +122,7 @@ internal class BluetoothEntryProbe {
 
     /** Reopening the sheet must not revive a report from before a switch change. */
     @Synchronized fun invalidateForEdit() {
+        walkAway.record(null)
         early = null
         latest.value = null
     }
@@ -117,14 +134,16 @@ internal class BluetoothEntryProbe {
     }
 
     private fun publish(report: BluetoothEntryReport) {
+        walkAway.record(report.lock)
         val previous = latest.value
         latest.value = if (report.lock?.locked == true && previous?.lock?.locked == true &&
             previous.lock.freshAt(report.receivedAtMs) && report.lock.reportedAtMs >= previous.lock.reportedAtMs
         ) report.copy(firstLockedReading = previous.firstLockedReading) else report
         if (!Logx.isBleEnabled) return
         with(report) {
-            Logx.d("carprox", "source=bluetooth approachSwitch=$approachSwitch automaticUnlock=$automaticUnlock " +
+            Logx.d("carprox", "event=KEY_READING source=bluetooth approachSwitch=$approachSwitch automaticUnlock=$automaticUnlock " +
                 "walkAwaySwitch=$walkAwaySwitch automaticLock=$automaticLock " +
+                "previousBleLocked=${previous?.lock?.locked ?: "unknown"} " +
                 "bleLocked=${lock?.locked ?: "unknown"} bleReportAgeMs=${lock?.let { receivedAtMs - it.reportedAtMs } ?: "unknown"}")
         }
     }

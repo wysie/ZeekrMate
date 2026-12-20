@@ -103,6 +103,7 @@ class SentryAutoArmer(
         }
 
     private suspend fun fire(trigger: String, vin: String, stillSelected: () -> Boolean) {
+        Logx.d("ctl", "event=COMMAND_REQUEST source=AUTO_SENTRY action=SENTINEL_ON transport=cloud")
         when (val r = control.send(Command.SENTINEL_ON, vehicle = com.openzeekr.app.net.VehicleRequest(vin))) {
             is CallResult.Ok -> {
                 Logx.d("sentry", "auto-arm ($trigger): Sentry activation accepted")

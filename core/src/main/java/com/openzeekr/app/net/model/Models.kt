@@ -1453,6 +1453,12 @@ data class BasicVehicleStatusVo(
     val speed: Int? = null,
     val speedUnit: String? = null,
     val position: PositionVo? = null,
+    // Diagnostic status codes. Keep absent and unrecognised readings distinct from Off.
+    val campVstdModeStatus: String? = null,
+    val speedValidity: String? = null,
+    val engineBlockedStatus: String? = null,
+    val moveCarActive: String? = null,
+    val danceModeStatus: String? = null,
 )
 
 @Serializable
@@ -1489,6 +1495,13 @@ data class DrivingSafetyStatusVo(
     val engineHoodOpenStatus: String? = null,
     val trunkOpenStatus: String? = null,
     val trunkLockStatus: String? = null,
+    val petModeStatus: String? = null,
+    val prkgCameraActive: String? = null,
+    val seatBeltStatusDriver: String? = null,
+    val doorGripStatusDriver: String? = null,
+    val doorGripStatusPassenger: String? = null,
+    val doorGripStatusDriverRear: String? = null,
+    val doorGripStatusPassengerRear: String? = null,
 )
 
 /** Climate + windows + sunroof. */
@@ -1785,6 +1798,11 @@ object VehicleStatus {
                     distanceToEmpty = b.str("distanceToEmpty"),
                     speed = b.intOf("speed"),
                     speedUnit = b.str("speedUnit"),
+                    campVstdModeStatus = b.str("campVstdModeStatus"),
+                    speedValidity = b.str("speedValidity"),
+                    engineBlockedStatus = b.str("engineBlockedStatus"),
+                    moveCarActive = b.str("moveCarActive"),
+                    danceModeStatus = b.str("danceModeStatus"),
                     position = b.obj("position")?.let { p ->
                         PositionVo(
                             latitude = p.dblOf("latitude"),
@@ -1848,6 +1866,13 @@ object VehicleStatus {
                             engineHoodOpenStatus = d.str("engineHoodOpenStatus"),
                             trunkOpenStatus = d.str("trunkOpenStatus"),
                             trunkLockStatus = d.str("trunkLockStatus"),
+                            petModeStatus = d.str("petModeStatus"),
+                            prkgCameraActive = d.str("prkgCameraActive"),
+                            seatBeltStatusDriver = d.str("seatBeltStatusDriver"),
+                            doorGripStatusDriver = d.str("doorGripStatusDriver"),
+                            doorGripStatusPassenger = d.str("doorGripStatusPassenger"),
+                            doorGripStatusDriverRear = d.str("doorGripStatusDriverRear"),
+                            doorGripStatusPassengerRear = d.str("doorGripStatusPassengerRear"),
                         )
                     },
                     electricVehicleStatus = a.obj("electricVehicleStatus")?.let { e ->

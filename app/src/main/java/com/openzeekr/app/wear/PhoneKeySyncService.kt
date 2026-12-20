@@ -6,6 +6,7 @@ import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
 import com.openzeekr.app.R
 import com.openzeekr.app.widget.WidgetSelection
+import com.openzeekr.app.ui.ActionSource
 import com.openzeekr.app.ui.runVehicleAction
 import com.openzeekr.app.DepsHolder
 import com.openzeekr.app.ble.DkBleManager
@@ -102,7 +103,7 @@ private class WatchMessages(private val context: android.content.Context) {
             WearControl.FLASH_HORN -> Command.FLASH_HORN to emptyList<ServiceParameter>()
         }
         deps.appScope.launch {
-            val result = runVehicleAction(context, deps, selection, cmd, extra)
+            val result = runVehicleAction(context, deps, selection, cmd, extra, source = ActionSource.WATCH)
             reply(when (result) {
                 is CallResult.Err -> result.message
                 is CallResult.Ok -> context.getString(result.value)
