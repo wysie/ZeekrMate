@@ -1024,7 +1024,24 @@
     <string name="sec_no_location_fix">Couldn\'t get a location fix - check location permission and that location is on.</string>
     <string name="sec_location_perm_needed">Location permission is needed to add an exclusion zone.</string>
     <string name="sec_auto_sentry_title">Auto-enable Sentry when the car locks</string>
-    <string name="sec_auto_sentry_sub">Arms Sentry on walk-away (and manual) lock. Skipped inside your exclusion zones below.</string>
+    <string name="sec_auto_sentry_sub">Arms Sentry on walk-away or manual lock, except where you skip it in Saved locations.</string>
+    <string name="saved_locations" tools:ignore="MissingTranslation">Saved locations</string>
+    <string name="locations_link" tools:ignore="MissingTranslation">Manage where automations pause</string>
+    <string name="locations_hint" tools:ignore="MissingTranslation">Choose what to skip at each location. Turn a location off to use your usual settings there.</string>
+    <string name="locations_empty" tools:ignore="MissingTranslation">Save a place like Home or Work to pause selected automations there.</string>
+    <string name="location_skip_sentry" tools:ignore="MissingTranslation">Skip automatic Sentry</string>
+    <string name="location_pause_key" tools:ignore="MissingTranslation">Pause hands-free locking and unlocking</string>
+    <string name="location_scope" tools:ignore="MissingTranslation">Pausing hands-free access disconnects this phone’s background key while parked here. Manual controls, other keys and the car’s own settings still work.</string>
+    <string name="location_add" tools:ignore="MissingTranslation">Add location</string>
+    <string name="location_edit" tools:ignore="MissingTranslation">Edit location</string>
+    <string name="location_edit_name" tools:ignore="MissingTranslation">Edit %1$s</string>
+    <string name="location_move" tools:ignore="MissingTranslation">Move pin on map</string>
+    <string name="location_use_pin" tools:ignore="MissingTranslation">Use this location</string>
+    <string name="location_duplicate" tools:ignore="MissingTranslation">A location with this name, pin and radius already exists.</string>
+    <string name="location_changed" tools:ignore="MissingTranslation">This location has changed. Open it again to make changes.</string>
+    <string name="location_remove" tools:ignore="MissingTranslation">Remove location</string>
+    <string name="location_remove_name" tools:ignore="MissingTranslation">Remove “%1$s”?</string>
+    <string name="location_remove_hint" tools:ignore="MissingTranslation">This removes the location and its rules from both Security and Digital key.</string>
     <string name="sec_exclusion_zones_sentry">Exclusion zones (no Sentry here)</string>
     <string name="sec_no_zones_sentry">None yet. Add your home or other trusted spots so Sentry isn\'t armed there.</string>
     <string name="sec_unnamed_zone">Unnamed zone</string>

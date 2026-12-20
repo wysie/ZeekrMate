@@ -231,9 +231,23 @@ The button leaves both switches unchanged. Switching vehicles or replacing
 the key requires a new confirmation. To return to Phone, open **Check car
 settings** and turn off both car switches first.
 
-At Home and other exclusion zones, ZeekrMate pauses this phone’s background
-key in either automatic mode. The car’s own rules and other keys can still
-operate. Test outside those zones with a backup key and verify the doors lock.
+### Saved locations
+
+Open **Saved locations** from **Security** or **Digital key**. Add a place
+using your current location or a map pin. Tap the pencil to edit its name,
+move the pin, change the radius or remove it from both screens.
+
+- **Skip automatic Sentry** prevents ZeekrMate from automatically arming
+  Sentry when the phone is inside the circle. It leaves an active Sentry session alone.
+- **Pause hands-free locking and unlocking** pauses this phone’s background
+  key while the car is parked there in either automatic mode. The car’s own
+  rules and other keys can still operate.
+
+Turn off the switch beside the place name to suspend both rules. Turning it
+back on restores the choices you made. Existing places with the same name,
+pin and radius merge automatically. Places with different radii or pins stay
+separate. Test automatic entry outside the relevant zones with a backup key
+and verify that the doors lock.
 
 ### How Phone mode works
 

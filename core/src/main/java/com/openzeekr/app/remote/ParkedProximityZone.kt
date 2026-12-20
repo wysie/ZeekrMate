@@ -38,7 +38,16 @@ internal class ParkedProximityZone(
     private var vehicleMovingAt: Long? = null
 
     fun select(vehicleKey: String, zones: List<GeoZone>) {
-        if (this.vehicleKey == vehicleKey && this.zones == zones) return
+        if (this.vehicleKey == vehicleKey) {
+            if (this.zones == zones) return
+            // A rename leaves the same parking evidence and persisted home key valid.
+            if (this.zones.size == zones.size && zones.indices.all { i ->
+                    this.zones[i].copy(name = zones[i].name) == zones[i]
+                }) {
+                this.zones = zones
+                return
+            }
+        }
         if (this.vehicleKey == vehicleKey && this.zones.isNotEmpty()) saveHome(vehicleKey, this.zones, null)
         if (parking?.inside == true) onHomeCleared(if (this.vehicleKey == vehicleKey) "exclusion zones changed" else "selected vehicle or account changed")
         this.vehicleKey = vehicleKey

@@ -107,8 +107,7 @@ internal class StudioKeyActions(
 )
 
 /**
- * @param zones the exclusion zones of passive entry (list, add, remove and their dialogs), drawn by the shared
- *   section that both looks use.
+ * @param zones link to the saved locations shared with Security.
  * @param modeSelector shared selection and explicit car-control setup.
  */
 @Composable
@@ -139,7 +138,7 @@ internal fun StudioKeyPage(
                 stringResource(R.string.setup_lock_sensitivity_label), s.lockDistance, stringResource(R.string.setup_lock_sensitivity_hint), a.onLockDistance,
             )
         }
-        if (s.mode != PassiveEntryMode.MANUAL) StudioCard { zones() }
+        StudioCard { zones() }
 
         StudioGroupLabel(stringResource(R.string.setup_force_unlock))
         KeyShortcutCard(s, a)

@@ -15,7 +15,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Inventory2
-import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Group
@@ -24,7 +23,6 @@ import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,30 +54,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import android.Manifest
-import android.content.pm.PackageManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Place
-import androidx.compose.material3.Button
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.ContextCompat
 import com.openzeekr.app.widget.QuickActionWidget
 import com.openzeekr.app.widget.WidgetSelection
 import com.openzeekr.app.widget.WidgetVehicle
 import com.openzeekr.app.Deps
 import com.openzeekr.app.R
-import com.openzeekr.app.config.GeoZone
 import com.openzeekr.app.remote.CallResult
 import com.openzeekr.app.remote.VehicleReading
 import com.openzeekr.app.remote.Command
@@ -88,7 +70,10 @@ import com.openzeekr.app.ui.theme.Brand
 import kotlinx.coroutines.launch
 
 @Composable
-fun SecurityScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = Modifier, onOpenLock: () -> Unit, onOpenDigitalKey: () -> Unit) {
+fun SecurityScreen(
+    deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = Modifier,
+    onOpenLock: () -> Unit, onOpenDigitalKey: () -> Unit, onOpenLocations: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val cfg by deps.config.config.collectAsState()
@@ -163,8 +148,15 @@ fun SecurityScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
                 R.string.sec_armed, R.string.sec_off, sending, { refresh++ }) { on ->
                 fire(if (on) Command.SENTINEL_ON else Command.SENTINEL_OFF)
             }
-            SentryAutoArmSection(deps)
+            val onAutoArm: (Boolean) -> Unit = { on -> deps.config.update { it.copy(autoSentryOnLock = on) } }
+            val title = stringResource(R.string.sec_auto_sentry_title)
+            val hint = stringResource(R.string.sec_auto_sentry_sub)
+            if (Brand.isStudio) StudioSwitchRow(title, cfg.autoSentryOnLock, subtitle = hint, onCheckedChange = onAutoArm)
+            else SecRow(Icons.Filled.Shield, title, hint) {
+                Switch(cfg.autoSentryOnLock, onCheckedChange = onAutoArm, colors = brandSwitchColors(Brand.good))
+            }
         }
+        SavedLocationsLink(cfg.savedLocations.size, onOpenLocations)
         if (showGlovebox) {
             SecuritySwitch(Icons.Filled.Inventory2, R.string.sec_glovebox_lock, SecurityControl.GLOVEBOX.reportedState(states),
                 R.string.sec_glovebox_locked_sub, R.string.sec_glovebox_unlocked_sub, sending, { refresh++ }) { lock ->
@@ -248,350 +240,6 @@ internal fun SecurityPinDialog(cmd: Command, onDismiss: () -> Unit, onConfirm: (
     PinDialog(stringResource(title), onDismiss) { pin -> onConfirm(listOf(ServiceParameter(key, pin))) }
 }
 
-/**
- * Auto-arm Sentry when the car locks, with geofenced exclusion zones. The master switch flips
- * [com.openzeekr.app.config.SecretsConfig.autoSentryOnLock]; when on, the car's walk-away (and manual
- * app) lock also enables Sentry (serviceId RSM = 6) unless the phone sits inside one of the user's
- * exclusion circles. "Add current location" captures the current fix and saves it as a named zone.
- */
-@Composable
-private fun SentryAutoArmSection(deps: Deps) {
-    val store = deps.config
-    val cfg by store.config.collectAsState()
-    val scope = rememberCoroutineScope()
-    val ctx = LocalContext.current
-    var msg by remember { mutableStateOf("") }
-    // A freshly-captured location waiting for the user to name it (null = no add in progress).
-    var pending by remember { mutableStateOf<android.location.Location?>(null) }
-    // Map picker (add a zone ANYWHERE): showPicker opens it; pickerStart is the starting centre (best-effort
-    // current location, else a world view - the user pans to the real spot regardless).
-    var showPicker by remember { mutableStateOf(false) }
-    var pickerStart by remember { mutableStateOf<Pair<Double, Double>?>(null) }
-
-    fun captureLocation() {
-        msg = ctx.getString(R.string.sec_getting_location)
-        scope.launch {
-            val loc = deps.sentryAutoArm.currentLocation()
-            if (loc == null) msg = ctx.getString(R.string.sec_no_location_fix)
-            else { msg = ""; pending = loc }
-        }
-    }
-
-    // "Add on map": open the picker immediately (no location needed - add a zone anywhere); seed the start
-    // centre from the current location when we can, so it opens somewhere sensible.
-    fun openMapPicker() {
-        scope.launch {
-            // Inline the permission check (the hasLocationPerm() helper is declared later in this scope).
-            val granted = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-                ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-            val loc = if (granted) com.openzeekr.app.util.catchingFailure { deps.sentryAutoArm.currentLocation() }.getOrNull() else null
-            pickerStart = loc?.let { it.latitude to it.longitude }
-            showPicker = true
-        }
-    }
-
-    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
-        if (grants.values.any { it }) captureLocation()
-        else msg = ctx.getString(R.string.sec_location_perm_needed)
-    }
-
-    fun hasLocationPerm(): Boolean =
-        ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-            ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-
-    // The actions, worked out once: the Classic section and the Studio card both call these.
-    val onAutoArm: (Boolean) -> Unit = { on -> store.update { it.copy(autoSentryOnLock = on) } }
-    val onRemoveZone: (GeoZone) -> Unit = { zone -> store.removeSentryExclusionZone(zone) }
-    // "Add current location": ask for the location permission first when it is missing.
-    val onAddCurrent: () -> Unit = {
-        if (hasLocationPerm()) captureLocation() else permLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-    }
-    val onAddOnMap: () -> Unit = { openMapPicker() }
-
-    if (Brand.isStudio) {
-        StudioSentryAutoArm(
-            enabled = cfg.autoSentryOnLock, onEnabled = onAutoArm, zones = cfg.sentryExclusionZones, message = msg,
-            onRemove = onRemoveZone, onAddCurrent = onAddCurrent, onAddOnMap = onAddOnMap,
-        )
-    } else Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.sec_auto_sentry_title), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                Text(stringResource(R.string.sec_auto_sentry_sub),
-                    color = Brand.muted, fontSize = 12.sp)
-            }
-            Switch(
-                checked = cfg.autoSentryOnLock,
-                onCheckedChange = onAutoArm,
-                colors = brandSwitchColors(Brand.good),
-            )
-        }
-        if (cfg.autoSentryOnLock) {
-            Text(stringResource(R.string.sec_exclusion_zones_sentry), color = Brand.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            if (cfg.sentryExclusionZones.isEmpty()) {
-                Text(stringResource(R.string.sec_no_zones_sentry),
-                    color = Brand.faint, fontSize = 11.5.sp)
-            } else {
-                cfg.sentryExclusionZones.forEach { zone ->
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Brand.surface2).padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(Icons.Filled.Shield, null, tint = Brand.muted, modifier = Modifier.size(16.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(zoneTitle(zone), fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-                            Text(zoneSummary(zone), color = Brand.muted, fontSize = 11.sp)
-                        }
-                        IconButton(onClick = { onRemoveZone(zone) }) {
-                            Icon(Icons.Filled.Delete, stringResource(R.string.sec_remove_zone), tint = Brand.crit, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-            }
-            OutlinedButton(onClick = onAddCurrent, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
-                Text(stringResource(R.string.sec_add_current_location))
-            }
-            OutlinedButton(onClick = onAddOnMap, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Filled.Place, null, modifier = Modifier.size(18.dp))
-                Text(stringResource(R.string.sec_add_on_map))
-            }
-            if (msg.isNotBlank()) Text(msg, color = Brand.muted, fontSize = 11.5.sp)
-        }
-    }
-
-    pending?.let { loc ->
-        AddZoneDialog(
-            lat = loc.latitude, lng = loc.longitude,
-            onDismiss = { pending = null },
-            onConfirm = { name, radius ->
-                store.addSentryExclusionZone(GeoZone(name = name, lat = loc.latitude, lng = loc.longitude, radiusMeters = radius))
-                pending = null
-                msg = ctx.getString(R.string.sec_saved_zone, name)
-            },
-        )
-    }
-
-    if (showPicker) ZonePickerDialog(
-        initial = pickerStart,
-        onDismiss = { showPicker = false },
-        onSave = { nm, la, lo, r ->
-            store.addSentryExclusionZone(GeoZone(name = nm, lat = la, lng = lo, radiusMeters = r))
-            showPicker = false
-            msg = ctx.getString(R.string.sec_saved_zone, nm)
-        },
-    )
-}
-
-/**
- * Exclusion zones for approach-unlock / walk-away-lock (issue #42). Inside any of these circles the car
- * is left as-is - not auto-unlocked or auto-locked - so it doesn't chirp open/closed while parked at home.
- * Reuses the same capture / map-picker / dialogs as [SentryAutoArmSection], against the SEPARATE
- * [com.openzeekr.app.config.SecretsConfig.proximityExclusionZones] list. Shown under the passive-entry
- * toggles in SetupScreen; no master switch - the zones simply apply whenever approach/walk-away is on.
- */
-@Composable
-fun ProximityExclusionSection(config: com.openzeekr.app.config.ConfigStore, sentryAutoArm: com.openzeekr.app.remote.SentryAutoArmer) {
-    val store = config
-    val cfg by store.config.collectAsState()
-    val scope = rememberCoroutineScope()
-    val ctx = LocalContext.current
-    var msg by remember { mutableStateOf("") }
-    var pending by remember { mutableStateOf<android.location.Location?>(null) }
-    var showPicker by remember { mutableStateOf(false) }
-    var pickerStart by remember { mutableStateOf<Pair<Double, Double>?>(null) }
-
-    fun hasLocationPerm(): Boolean =
-        ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-            ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-
-    fun captureLocation() {
-        msg = ctx.getString(R.string.sec_getting_location)
-        scope.launch {
-            val loc = sentryAutoArm.currentLocation()
-            if (loc == null) msg = ctx.getString(R.string.sec_no_location_fix)
-            else { msg = ""; pending = loc }
-        }
-    }
-
-    fun openMapPicker() {
-        scope.launch {
-            val loc = if (hasLocationPerm()) com.openzeekr.app.util.catchingFailure { sentryAutoArm.currentLocation() }.getOrNull() else null
-            pickerStart = loc?.let { it.latitude to it.longitude }
-            showPicker = true
-        }
-    }
-
-    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
-        if (grants.values.any { it }) captureLocation()
-        else msg = ctx.getString(R.string.sec_location_perm_needed)
-    }
-
-    // The actions, worked out once: the Classic section and the Studio list both call these.
-    val onRemoveZone: (GeoZone) -> Unit = { zone -> store.removeProximityExclusionZone(zone) }
-    // "Add current location": ask for the location permission first when it is missing.
-    val onAddCurrent: () -> Unit = {
-        if (hasLocationPerm()) captureLocation() else permLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-    }
-    val onAddOnMap: () -> Unit = { openMapPicker() }
-
-    if (Brand.isStudio) {
-        // No card of its own: it sits inside the passive-entry card of the Key tab. The note makes the scope
-        // explicit (#42): these zones only gate OpenZeekr's own proximity actions, not the car's passive entry.
-        StudioZoneList(
-            title = stringResource(R.string.sec_exclusion_zones_prox), emptyHint = stringResource(R.string.sec_no_zones_prox),
-            zones = cfg.proximityExclusionZones, message = msg,
-            onRemove = onRemoveZone, onAddCurrent = onAddCurrent, onAddOnMap = onAddOnMap,
-            note = stringResource(R.string.sec_exclusion_zones_prox_note),
-        )
-    } else Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(stringResource(R.string.sec_exclusion_zones_prox), color = Brand.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        // #42: make the scope explicit - these zones only gate OpenZeekr's OWN proximity actions, not the
-        // car's built-in passive entry (which the car runs itself, ignoring these zones).
-        Text(stringResource(R.string.sec_exclusion_zones_prox_note), color = Brand.faint, fontSize = 11.sp)
-        if (cfg.proximityExclusionZones.isEmpty()) {
-            Text(stringResource(R.string.sec_no_zones_prox),
-                color = Brand.faint, fontSize = 11.5.sp)
-        } else {
-            cfg.proximityExclusionZones.forEach { zone ->
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Brand.surface2).padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(Icons.Filled.Place, null, tint = Brand.muted, modifier = Modifier.size(16.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(zoneTitle(zone), fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-                        Text(zoneSummary(zone), color = Brand.muted, fontSize = 11.sp)
-                    }
-                    IconButton(onClick = { onRemoveZone(zone) }) {
-                        Icon(Icons.Filled.Delete, stringResource(R.string.sec_remove_zone), tint = Brand.crit, modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-        }
-        OutlinedButton(onClick = onAddCurrent, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
-            Text(stringResource(R.string.sec_add_current_location))
-        }
-        OutlinedButton(onClick = onAddOnMap, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Filled.Place, null, modifier = Modifier.size(18.dp))
-            Text(stringResource(R.string.sec_add_on_map))
-        }
-        if (msg.isNotBlank()) Text(msg, color = Brand.muted, fontSize = 11.5.sp)
-    }
-
-    pending?.let { loc ->
-        AddZoneDialog(
-            lat = loc.latitude, lng = loc.longitude,
-            onDismiss = { pending = null },
-            onConfirm = { name, radius ->
-                store.addProximityExclusionZone(GeoZone(name = name, lat = loc.latitude, lng = loc.longitude, radiusMeters = radius))
-                pending = null
-                msg = ctx.getString(R.string.sec_saved_zone, name)
-            },
-        )
-    }
-
-    if (showPicker) ZonePickerDialog(
-        initial = pickerStart,
-        onDismiss = { showPicker = false },
-        onSave = { nm, la, lo, r ->
-            store.addProximityExclusionZone(GeoZone(name = nm, lat = la, lng = lo, radiusMeters = r))
-            showPicker = false
-            msg = ctx.getString(R.string.sec_saved_zone, nm)
-        },
-    )
-}
-
-/** Full-screen map picker: pan so the pin is on the spot, pick a radius + name, and save a zone anywhere. */
-@Composable
-private fun ZonePickerDialog(
-    initial: Pair<Double, Double>?,
-    onDismiss: () -> Unit,
-    onSave: (name: String, lat: Double, lng: Double, radiusMeters: Double) -> Unit,
-) {
-    var lat by remember { mutableStateOf(initial?.first ?: 0.0) }
-    var lng by remember { mutableStateOf(initial?.second ?: 0.0) }
-    var radius by remember { mutableStateOf(150f) }
-    var name by remember { mutableStateOf("") }
-    // Worked out once: both looks save the same thing under the same condition.
-    val canSave = name.isNotBlank()
-    val save: () -> Unit = { onSave(name.trim(), lat, lng, radius.toDouble()) }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        if (Brand.isStudio) StudioZonePicker(
-            name = name, onName = { name = it }, radius = radius, onRadius = { radius = it }, canSave = canSave,
-            onDismiss = onDismiss, onSave = save,
-        ) {
-            ZonePickerMap(initial?.first, initial?.second, radius.toDouble(), onCenterChange = { la, lo -> lat = la; lng = lo }, Modifier.matchParentSize())
-        }
-        // Classic keeps the exact colours it shipped with here (they differ slightly from the palette tokens).
-        else Column(Modifier.fillMaxSize().background(Color(0xFF0B0E14))) {
-            Row(
-                Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(stringResource(R.string.sec_add_exclusion_zone), fontWeight = FontWeight.SemiBold, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, stringResource(R.string.sec_close), tint = Brand.muted) }
-            }
-            Box(Modifier.fillMaxWidth().weight(1f)) {
-                ZonePickerMap(initial?.first, initial?.second, radius.toDouble(), onCenterChange = { la, lo -> lat = la; lng = lo }, Modifier.matchParentSize())
-            }
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(stringResource(R.string.sec_pan_map_hint), color = Brand.muted, fontSize = 12.sp)
-                OutlinedTextField(
-                    value = name, onValueChange = { name = it },
-                    label = { Text(stringResource(R.string.sec_name_hint)) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                )
-                Text(stringResource(R.string.sec_radius_value, radius.toInt()), color = Color.White, fontSize = 13.sp)
-                Slider(value = radius, onValueChange = { radius = it }, valueRange = 50f..500f)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TextButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.sec_cancel)) }
-                    Button(
-                        onClick = save,
-                        enabled = canSave,
-                        modifier = Modifier.weight(1f),
-                    ) { Text(stringResource(R.string.sec_save)) }
-                }
-            }
-        }
-    }
-}
-
-/** Name + radius dialog for a new Sentry exclusion zone, pre-filled with the captured coordinates. */
-@Composable
-private fun AddZoneDialog(lat: Double, lng: Double, onDismiss: () -> Unit, onConfirm: (String, Double) -> Unit) {
-    var name by remember { mutableStateOf("") }
-    var radius by remember { mutableStateOf("150") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = dialogContainerColor(),
-        title = { Text(stringResource(R.string.sec_add_exclusion_zone)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(stringResource(R.string.sec_at_coords, "%.4f".format(lat), "%.4f".format(lng)), color = Brand.muted, fontSize = 12.sp)
-                DialogField(
-                    value = name, onValueChange = { name = it },
-                    label = stringResource(R.string.sec_name_hint), modifier = Modifier.fillMaxWidth(),
-                )
-                DialogField(
-                    value = radius,
-                    onValueChange = { v -> if (v.length <= 5 && v.all(Char::isDigit)) radius = v },
-                    label = stringResource(R.string.sec_radius_label),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = name.isNotBlank() && (radius.toIntOrNull() ?: 0) > 0,
-                onClick = { onConfirm(name.trim(), (radius.toIntOrNull() ?: 150).toDouble()) },
-            ) { Text(stringResource(R.string.sec_save)) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.sec_cancel)) } },
-    )
-}
-
 @Composable
 private fun PinDialog(title: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
     var pin by remember { mutableStateOf("") }
@@ -613,10 +261,6 @@ private fun PinDialog(title: String, onDismiss: () -> Unit, onConfirm: (String) 
     )
 }
 
-/**
- * An input of this screen's dialogs in the active look: the Studio field, or the outlined field Classic has
- * always had. One call site per input, so its filter and keyboard are the same in both looks.
- */
 @Composable
 private fun DialogField(
     value: String, onValueChange: (String) -> Unit, label: String, modifier: Modifier = Modifier,
@@ -637,15 +281,6 @@ private fun DialogField(
  */
 @Composable
 private fun dialogContainerColor(): Color = if (Brand.isStudio) Brand.surface else AlertDialogDefaults.containerColor
-
-/** The name a zone is listed under. */
-@Composable
-internal fun zoneTitle(zone: GeoZone): String = zone.name.ifBlank { stringResource(R.string.sec_unnamed_zone) }
-
-/** A zone's centre and radius as one line: "52.1234, 4.5678 · 150 m radius". */
-@Composable
-internal fun zoneSummary(zone: GeoZone): String =
-    stringResource(R.string.sec_zone_coords, "%.4f".format(zone.lat), "%.4f".format(zone.lng), zone.radiusMeters.toInt())
 
 @Composable
 private fun SecRow(icon: ImageVector, title: String, subtitle: String, onClick: (() -> Unit)? = null, trailing: @Composable () -> Unit) {

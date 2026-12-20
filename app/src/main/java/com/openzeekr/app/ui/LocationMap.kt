@@ -62,7 +62,7 @@ import org.maplibre.android.maps.MapView
  * Free, key-less map (MapLibre GL + OpenFreeMap vector tiles). Two uses:
  *  - [CarMap]: a vehicle marker with optional pan and zoom. Small previews are fixed.
  *  - [ZonePickerMap]: an INTERACTIVE picker - the pin is a fixed centre crosshair and you pan the map under
- *    it to choose a spot, with a live radius circle. Used to add a Sentry exclusion zone anywhere.
+ *    it to choose a spot, with a live radius circle. Used to add or move a saved location.
  */
 private const val OPENFREEMAP_STYLE = "https://tiles.openfreemap.org/styles/liberty"
 private const val OPENFREEMAP_DARK_STYLE = "https://tiles.openfreemap.org/styles/dark"
@@ -242,7 +242,10 @@ fun ZonePickerMap(
                 map.addOnCameraIdleListener {
                     val c = map.cameraPosition.target ?: return@addOnCameraIdleListener
                     metersPerPixel = runCatching { map.projection.getMetersPerPixelAtLatitude(c.latitude) }.getOrDefault(0.0)
-                    onCenterChange(c.latitude, c.longitude)
+                    // MapLibre can emit idle for its initial world view before the user pans.
+                    if (hasStart || c.latitude != 0.0 || c.longitude != 0.0) {
+                        onCenterChange(c.latitude, c.longitude)
+                    }
                 }
             }
         }

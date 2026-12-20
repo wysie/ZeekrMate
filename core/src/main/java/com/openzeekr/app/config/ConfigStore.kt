@@ -11,6 +11,21 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import com.openzeekr.app.util.Logx
 import java.util.UUID
 
+/** Old installations stored two lists. Preserve the key list order and merge only identical
+ * named circles. The next normal write persists just savedLocations, even after deleting all. */
+internal fun Json.decodeStoredConfig(raw: String): SecretsConfig {
+    val document = parseToJsonElement(raw).jsonObject
+    val config = decodeFromJsonElement<SecretsConfig>(document)
+    if ("savedLocations" in document) return config
+
+    fun zones(key: String) = document[key]?.let { decodeFromJsonElement<List<GeoZone>>(it) }.orEmpty().toSet()
+    val key = zones("proximityExclusionZones")
+    val sentry = zones("sentryExclusionZones")
+    return config.copy(savedLocations = (key + sentry).map {
+        SavedLocation(it, skipSentry = it in sentry, pauseKey = it in key)
+    })
+}
+
 /**
  * Single source of truth for [SecretsConfig], persisted in
  * EncryptedSharedPreferences. Nothing sensitive is ever compiled in.
@@ -31,7 +46,7 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
         val loaded = if (raw == null) {
             SecretsConfig.fromBuildDefaults()
         } else {
-            runCatching { json.decodeFromString<SecretsConfig>(raw) }.getOrElse { SecretsConfig.fromBuildDefaults() }
+            runCatching { json.decodeStoredConfig(raw) }.getOrElse { SecretsConfig.fromBuildDefaults() }
         }
 
         return loaded.let(::backfillBakedSecrets)
@@ -117,21 +132,26 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
     fun clearProximityCalibration() =
         update { it.copy(calibNearRssi = 0, calibFarRssi = 0, calibInsideRssi = 0, proximityEnabled = false) }
 
-    /** Add a Sentry auto-arm exclusion zone (e.g. the user's "Home"). Appends to the persisted list. */
-    fun addSentryExclusionZone(zone: GeoZone) =
-        update { it.copy(sentryExclusionZones = it.sentryExclusionZones + zone) }
-
-    /** Remove the given exclusion zone (matched by value equality on the data class). No-op if absent. */
-    fun removeSentryExclusionZone(zone: GeoZone) =
-        update { it.copy(sentryExclusionZones = it.sentryExclusionZones.filterNot { z -> z == zone }) }
-
-    /** Add an approach-unlock / walk-away-lock exclusion zone (issue #42; e.g. the user's "Home"). */
-    fun addProximityExclusionZone(zone: GeoZone) =
-        update { it.copy(proximityExclusionZones = it.proximityExclusionZones + zone) }
-
-    /** Remove the given proximity exclusion zone (value equality). No-op if absent. */
-    fun removeProximityExclusionZone(zone: GeoZone) =
-        update { it.copy(proximityExclusionZones = it.proximityExclusionZones.filterNot { z -> z == zone }) }
+    /** Compare the original entry under the same lock as persistence. A stale editor can't
+     * restore a removed location or overwrite a newer selection of rules. */
+    @Synchronized
+    fun changeLocation(original: SavedLocation?, replacement: SavedLocation?): Boolean {
+        val current = _config.value
+        val entries = current.savedLocations.toMutableList()
+        val index = if (original == null) -1 else entries.indexOf(original)
+        if (original != null && index < 0) return false
+        if (replacement != null && entries.withIndex().any { (i, item) ->
+                i != index && item.zone == replacement.zone
+            }) return false
+        when {
+            replacement == null && index >= 0 -> entries.removeAt(index)
+            replacement == null -> return false
+            index >= 0 -> entries[index] = replacement
+            else -> entries.add(replacement)
+        }
+        update { it.copy(savedLocations = entries) }
+        return true
+    }
 
     /**
      * Switch the ACTIVE car (multi-car). Repoints [SecretsConfig.vin]/isOwner/carNickname to the

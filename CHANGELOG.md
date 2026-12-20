@@ -3,6 +3,12 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.42
+
+- **One list of saved locations.** Open **Saved locations** from **Security** or **Digital key**. Add a place using your current location or a map pin. Tap the pencil to rename it, move the pin, adjust the radius or remove it.
+- **Choose what pauses at each place.** Skip automatic Sentry, pause hands-free locking and unlocking on this phone, or choose both. Turn a place off temporarily and your choices are remembered when you turn it back on.
+- **Your existing rules carry over.** Places merge only when the name, pin and radius match. Other keys and the car’s own locking settings are unchanged.
+
 ## ZeekrMate 0.4.41
 
 - **Phone mode checks the locks over Bluetooth.** Approach unlock no longer needs a cloud report from the last 15 seconds. Your connected key must report all four doors closed and locked within the last minute.

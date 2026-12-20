@@ -6,6 +6,7 @@ import com.openzeekr.app.ble.DkBleManager
 import com.openzeekr.app.ble.TestCar
 import com.openzeekr.app.ble.WalkAwaySession
 import com.openzeekr.app.config.GeoZone
+import com.openzeekr.app.config.SavedLocation
 import com.openzeekr.app.config.SecretsConfig
 import com.openzeekr.app.net.model.AdditionalStatusVo
 import com.openzeekr.app.net.model.DrivingSafetyStatusVo
@@ -27,7 +28,7 @@ import org.junit.Test
 class HomeDepartureWatchTest {
     private val zones = listOf(GeoZone(name = "Home"))
     private val cfg = SecretsConfig(vin = "009", userId = "driver", accessToken = "test",
-        proximityEnabled = true, proximityExclusionZones = zones)
+        proximityEnabled = true, savedLocations = zones.map { SavedLocation(it, pauseKey = true) })
     private val home = ParkedProximityZone().apply {
         select("driver/009", zones)
         recordVehicle(at = 1_000L, moving = false, inside = true, odometer = 100)
@@ -216,12 +217,12 @@ class HomeDepartureWatchTest {
         assertNull(target(cfg.copy(presenceOffloadEnabled = false)))
         assertNull(target(cfg.copy(proximityEnabled = false)))
         assertNull(target(cfg.copy(accessToken = "")))
-        assertNull(target(cfg.copy(proximityExclusionZones = emptyList())))
+        assertNull(target(cfg.copy(savedLocations = emptyList())))
         assertNotEquals(target(), target(cfg.copy(accountUuid = "another account")))
     }
 
     @Test fun approachCanCheckTheVehicleEvenWithoutExclusionZones() {
-        val selected = cfg.copy(proximityExclusionZones = emptyList())
+        val selected = cfg.copy(savedLocations = emptyList())
         assertNull(ParkingTarget.from(selected))
         assertEquals("009", ParkingTarget.from(selected, requireZones = false)?.vin)
         assertNull(ParkingTarget.from(selected.copy(accessToken = ""), requireZones = false))
@@ -294,6 +295,6 @@ class HomeDepartureWatchTest {
         assertEquals(listOf(true, false), checks)
         assertEquals(car, ParkingTarget.from(cfg.copy(accessToken = "refreshed")))
         assertNotEquals(car, ParkingTarget.from(cfg.copy(vin = "7X")))
-        assertNotEquals(car, ParkingTarget.from(cfg.copy(proximityExclusionZones = listOf(GeoZone(name = "Office")))))
+        assertNotEquals(car, ParkingTarget.from(cfg.copy(savedLocations = listOf(SavedLocation(GeoZone(name = "Office"), pauseKey = true)))))
     }
 }

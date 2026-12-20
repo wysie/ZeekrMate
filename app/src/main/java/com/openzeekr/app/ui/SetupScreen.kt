@@ -96,7 +96,7 @@ fun SetupScreen(
     ble: DkBleManager,
     config: ConfigStore,
     calib: com.openzeekr.app.ble.CalibrationTestController,
-    sentryAutoArm: com.openzeekr.app.remote.SentryAutoArmer,
+    onOpenLocations: () -> Unit,
     isProvisioned: () -> Boolean,
     dkId: String?,
     onRemoveKey: () -> Unit,
@@ -252,8 +252,7 @@ fun SetupScreen(
                 onLockDistance = { setLockDistance(it) },
                 onShortcut = { setShortcut(it) },
             ),
-            // #42: zones (e.g. Home) where approach-unlock / walk-away-lock are suppressed.
-            zones = { ProximityExclusionSection(config, sentryAutoArm) },
+            zones = { SavedLocationsLink(cfg.savedLocations.size, onOpenLocations) },
             modeSelector = modeSelector,
         )
     } else Column(
@@ -369,7 +368,7 @@ fun SetupScreen(
             )
         }
 
-        if (mode != PassiveEntryMode.MANUAL) CockpitCard { ProximityExclusionSection(config, sentryAutoArm) }
+        CockpitCard { SavedLocationsLink(cfg.savedLocations.size, onOpenLocations) }
 
         // --- Force unlock: volume-button combo on the lock screen ---
         SectionHeader(stringResource(R.string.setup_force_unlock))

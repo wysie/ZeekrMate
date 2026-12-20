@@ -65,7 +65,8 @@ class SentryAutoArmer(
         if (cfg.vin.isBlank()) { Logx.d("sentry", "auto-arm ($trigger): no VIN - skip"); return }
 
         fun stillSelected() = store.current().let {
-            it.accessToken.isNotBlank() && it.userId == cfg.userId && it.vin == cfg.vin && it.autoSentryOnLock
+            it.accessToken.isNotBlank() && it.userId == cfg.userId && it.vin == cfg.vin && it.autoSentryOnLock &&
+                it.sentryExclusionZones == cfg.sentryExclusionZones
         }
         val loc = currentLocation()
         if (loc == null) {

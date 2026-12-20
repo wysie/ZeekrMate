@@ -7,6 +7,7 @@ import com.openzeekr.app.util.NativeSecrets
 import com.openzeekr.core.BuildConfig
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 enum class PassiveEntryMode { PHONE, CAR, MANUAL }
 
@@ -38,18 +39,22 @@ data class VehicleRef(
     val isOwner: Boolean = false,
 )
 
-/**
- * A circular geofence used as an auto-Sentry EXCLUSION zone: when the car locks inside one of these
- * (e.g. "Home", "Work"), the auto-enable-Sentry action is SKIPPED so the car isn't recording at a
- * place the user trusts. [lat]/[lng] are WGS-84 degrees (the phone's own fix), [radiusMeters] the
- * circle radius. Serialized as a nested list in [SecretsConfig.sentryExclusionZones]; kotlinx handles
- * the list-of-@Serializable automatically, so no custom serializer is needed. */
+/** A WGS-84 position and its exclusion radius, in metres. */
 @Serializable
 data class GeoZone(
     val name: String = "",
     val lat: Double = 0.0,
     val lng: Double = 0.0,
     val radiusMeters: Double = 150.0,
+)
+
+/** Disabling a place suspends both rules while retaining their individual choices. */
+@Serializable
+data class SavedLocation(
+    val zone: GeoZone,
+    val skipSentry: Boolean = false,
+    val pauseKey: Boolean = false,
+    val enabled: Boolean = true,
 )
 
 @SuppressLint("UnsafeOptInUsageError")
@@ -212,13 +217,7 @@ data class SecretsConfig(
      *  (serviceId RSM = 6) - UNLESS the phone is inside one of [sentryExclusionZones]. Off by default:
      *  Sentry records the surroundings, so auto-arming is opt-in. See [com.openzeekr.app.remote.SentryAutoArmer]. */
     val autoSentryOnLock: Boolean = false,
-    /** Circular zones (e.g. "Home") where auto-enable-Sentry does NOT fire. Nested list persisted as
-     *  JSON (kotlinx serializes the list-of-[GeoZone] automatically; no custom serializer needed). */
-    val sentryExclusionZones: List<GeoZone> = emptyList(),
-    /** Circular zones (e.g. "Home") where approach-unlock and walk-away-lock do NOT fire (issue #42):
-     *  the car is left as-is inside these zones, so it isn't auto-locked/unlocked (and doesn't chirp
-     *  repeatedly) while parked at home. Separate from [sentryExclusionZones] so the two can differ. */
-    val proximityExclusionZones: List<GeoZone> = emptyList(),
+    val savedLocations: List<SavedLocation> = emptyList(),
 
     // ---- app-local UI state (not part of zeekr_secrets.json) ----
     /** First-run onboarding wizard completed (login → key provisioning). */
@@ -271,6 +270,10 @@ data class SecretsConfig(
      *  the set value locally and seed the charge slider from it instead of a fixed 80%. */
     val chargeLimitPct: Int = 80,
 ) {
+    // Build once per immutable configuration. RSSI samples read these lists frequently.
+    @Transient val sentryExclusionZones = savedLocations.filter { it.enabled && it.skipSentry }.map { it.zone }
+    @Transient val proximityExclusionZones = savedLocations.filter { it.enabled && it.pauseKey }.map { it.zone }
+
     /**
      * Copy of this config with every account-identifying or account-authenticating value cleared,
      * for [ConfigStore.signOut]. Kept: app-global secrets and endpoint/region settings (not tied to
@@ -290,7 +293,7 @@ data class SecretsConfig(
         vehiclePaintOverrides = emptyMap(), vehicleGrilleOverrides = emptyMap(), vehicleShortcuts = emptyMap(),
         deviceIdentifier = "", appInstanceId = "",
         // location + car BLE identity
-        sentryExclusionZones = emptyList(), proximityExclusionZones = emptyList(),
+        savedLocations = emptyList(),
         proximityDeviceMac = "",
         autoSentryOnLock = false, proximityEnabled = false, carPassiveKey = null,
     )

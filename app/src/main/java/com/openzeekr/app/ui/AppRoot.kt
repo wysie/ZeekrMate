@@ -106,6 +106,7 @@ internal enum class Tab(@StringRes val labelRes: Int, val icon: ImageVector, val
     SCHEDULE(R.string.nav_tab_schedule, Icons.Filled.CalendarMonth),
     SETTINGS(R.string.nav_tab_settings, Icons.Filled.Settings),
     KEY(R.string.setup_digital_key, Icons.Filled.VpnKey, SECURITY),
+    LOCATIONS(R.string.saved_locations, Icons.Filled.LocationOn, SECURITY),
     UPDATES(R.string.settings_vehicle_updates, Icons.Filled.SystemUpdate, SETTINGS),
     ANDROID_AUTO(R.string.nav_tab_android_auto, Icons.Filled.Cast, SETTINGS),
     // Sentry footage/live-view stays hidden (sentinel-monitoring-service is CN-only /
@@ -309,7 +310,13 @@ internal fun AppRoot(
         }
     }
     val parent = page.parent
-    BackHandler(enabled = parent != null) { parent?.let { selectedTab = it } }
+    var locationsFrom by rememberSaveable(loggedIn) { mutableStateOf(Tab.SECURITY) }
+    val openLocations: () -> Unit = {
+        locationsFrom = page
+        selectedTab = Tab.LOCATIONS
+    }
+    val backTo = if (page == Tab.LOCATIONS) locationsFrom else parent
+    BackHandler(enabled = backTo != null) { backTo?.let { selectedTab = it } }
 
     BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
         val rail = maxWidth >= 700.dp
@@ -318,11 +325,11 @@ internal fun AppRoot(
             Scaffold(
                 modifier = Modifier.weight(1f),
                 topBar = topBar@{
-                    if (parent != null) {
+                    if (backTo != null) {
                         CenterAlignedTopAppBar(
                             title = { Text(stringResource(page.labelRes)) },
                             navigationIcon = {
-                                IconButton(onClick = { selectedTab = parent }) {
+                                IconButton(onClick = { selectedTab = backTo }) {
                                     Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.nav_back))
                                 }
                             },
@@ -464,7 +471,16 @@ internal fun AppRoot(
                                     securitySheet = com.openzeekr.app.WidgetSheetRequest(it.key, VehicleShortcut.LOCK.name)
                                     selectedTab = Tab.VEHICLE
                                 }
-                            }, onOpenDigitalKey = { selectedTab = Tab.KEY })
+                            }, onOpenDigitalKey = { selectedTab = Tab.KEY }, onOpenLocations = openLocations)
+                            Tab.LOCATIONS -> SavedLocationsScreen(
+                                locations = cfg.savedLocations,
+                                fromKey = locationsFrom == Tab.KEY,
+                                supportsSentry = com.openzeekr.app.net.model.SecurityControl.SENTRY.available(
+                                    equipment.forVehicle(cfg.vin), cfg.isOwner),
+                                currentLocation = deps.sentryAutoArm::currentLocation,
+                                onChange = deps.config::changeLocation,
+                                modifier = m,
+                            )
                             Tab.SCHEDULE -> key(cfg.vin) { ScheduleScreen(deps, snackbar, m) }
                             Tab.KEY -> androidx.compose.foundation.layout.Box(m) {
                                 SetupScreen(
@@ -472,7 +488,7 @@ internal fun AppRoot(
                                     ble = deps.ble,
                                     config = deps.config,
                                     calib = deps.calibTest,
-                                    sentryAutoArm = deps.sentryAutoArm,
+                                    onOpenLocations = openLocations,
                                     isProvisioned = { deps.dkIdentity.isProvisioned },
                                     dkId = remember(provisioned) { runCatching { deps.dkIdentity.credential()?.dkId }.getOrNull() },
                                     onRemoveKey = {

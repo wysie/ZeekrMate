@@ -22,6 +22,14 @@ class ParkedProximityZoneTest {
     private val target = ParkingTarget("driver", "account", "server", "009", listOf(home))
     private val park = ParkedProximityZone().apply { select("driver/009", listOf(home)) }
 
+    @Test fun renamingHomeKeepsThePauseButRemovingTheKeyRuleClearsIt() {
+        park.recordVehicle(5_000L, moving = false, inside = true)
+        park.select("driver/009", listOf(home.copy(name = "Flat")))
+        assertTrue(park.inside.value)
+        park.select("driver/009", emptyList())
+        assertFalse(park.inside.value)
+    }
+
     @Test fun firstPresenceAndApproachUseTheSamePendingHomeRead() = runBlocking {
         val car = CompletableDeferred<Boolean>()
         val lookup = EncounterParkingRead(this, now = { 10L })

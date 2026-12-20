@@ -17,7 +17,7 @@ class SignedOutConfigTest {
         userId = "123", accountUuid = "uuid", isOwner = true,
         vin = "VIN1", carNickname = "Car", vehicles = listOf(VehicleRef("VIN1", "Car", true)),
         deviceIdentifier = "dev", appInstanceId = "inst",
-        sentryExclusionZones = listOf(home), proximityExclusionZones = listOf(home),
+        savedLocations = listOf(SavedLocation(home, skipSentry = true, pauseKey = true)),
         proximityDeviceMac = "AA:BB:CC:DD:EE:FF",
         autoSentryOnLock = true, proximityEnabled = true,
         regionCode = "EM", calibNearRssi = -50, calibFarRssi = -80, pressureUnit = "psi",
@@ -45,6 +45,7 @@ class SignedOutConfigTest {
         assertTrue(out.vehicles.isEmpty())
         assertEquals("", out.deviceIdentifier)
         assertEquals("", out.appInstanceId)
+        assertTrue(out.savedLocations.isEmpty())
         assertTrue(out.sentryExclusionZones.isEmpty())
         assertTrue(out.proximityExclusionZones.isEmpty())
         assertEquals("", out.proximityDeviceMac)
