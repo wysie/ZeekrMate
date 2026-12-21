@@ -1796,7 +1796,10 @@ object VehicleStatus {
                     engineStatus = b.str("engineStatus"),
                     keyStatus = b.str("keyStatus"),
                     distanceToEmpty = b.str("distanceToEmpty"),
-                    speed = b.intOf("speed"),
+                    // Proximity checks require an explicit stop. Keep fractional movement
+                    // distinct from zero and discard invalid readings such as "NaN".
+                    speed = b.str("speed")?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 }
+                        ?.let { if (it == 0.0) 0 else it.toInt().coerceAtLeast(1) },
                     speedUnit = b.str("speedUnit"),
                     campVstdModeStatus = b.str("campVstdModeStatus"),
                     speedValidity = b.str("speedValidity"),

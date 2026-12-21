@@ -751,7 +751,14 @@ class ProximityController(
                 return false
             }
 
+            suspend fun checkZoneAndVehicle(): UnlockState {
+                if (skipForExclusionZone("approach-unlock", ParkingZoneCheck.APPROACH)) return UnlockState.UNAVAILABLE
+                // A lookup can replace the dashboard reading or outlast its remaining validity.
+                return checkVehicle(Stage.RECHECK)
+            }
+
             var status = checkVehicle(Stage.CHECK)
+            if (status.confirmsApproach) status = checkZoneAndVehicle()
             if (status == UnlockState.WAITING_FOR_LOCK) {
                 waitingSince = startedAt
                 val updates = combine(reports, ble.state, motion.inVehicle, store.config, proximitySnapshot) { _, _, _, _, _ ->
@@ -760,7 +767,7 @@ class ProximityController(
                 status = approachUnlock.awaitLock(remaining(), updates)
                 Logx.d("prox", "approach lock wait ended ($status) after ${APPROACH_REPORT_WAIT_MS - remaining()}ms")
                 if (!approachUnlock.wanted) return@start
-                if (status == UnlockState.BLE_LOCKED) {
+                if (status.confirmsApproach) {
                     // pollRemoteRssi returns the previous callback. Discard the
                     // first sample and require a close reading from after the report.
                     motionWake?.complete(Unit)
@@ -768,16 +775,10 @@ class ProximityController(
                         if (approachUnlock.wanted) canUnlock(UnlockState.NO_APPROACH)
                         return@start
                     }
-                    status = checkVehicle(Stage.RECHECK)
+                    status = withTimeoutOrNull(remaining()) { checkZoneAndVehicle() } ?: UnlockState.STALE
                 }
             }
             if (!canUnlock(status)) return@start
-            suspend fun outsideZone() = !skipForExclusionZone("approach-unlock", ParkingZoneCheck.APPROACH)
-            val permitted = if (waitingSince == null) outsideZone() else withTimeoutOrNull(remaining()) { outsideZone() }
-            if (permitted != true) {
-                if (permitted == null) canUnlock(UnlockState.STALE)
-                return@start
-            }
             val signalWait = if (waitingSince == null) NEAR_SAMPLE_WAIT_MS else remaining()
             if (!approachUnlock.stillNear && !approachUnlock.awaitReturnSignal(signalWait)) return@start
 

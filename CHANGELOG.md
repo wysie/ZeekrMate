@@ -3,6 +3,12 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.45
+
+- **Approach unlock in Phone mode.** When the Bluetooth lock reading expires, ZeekrMate can use a newer dashboard report to confirm the car is stationary, powered off and locked with all four doors closed. The report must be no more than 60 seconds old. This adds no polling.
+- **One unlock attempt per approach.** Your phone still checks your approach, your exclusion zones and the car’s status before sending the unlock over Bluetooth. If a report expires during those checks, the phone can still use the rest of the existing 10-second window to receive an update.
+- **Clearer Bluetooth logs.** The logs show whether Bluetooth or the dashboard confirmed the lock, along with the age of each reading.
+
 ## ZeekrMate 0.4.44
 
 - **Approach unlock in Phone mode.** If you walk up and stop at the door after the Bluetooth lock reading expires, ZeekrMate now waits up to 10 seconds for a fresh report from the same key. A current reading adds no delay.

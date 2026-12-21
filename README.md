@@ -253,10 +253,11 @@ and verify that the doors lock.
 
 **Auto-unlock on approach** uses the authenticated Bluetooth key. The car
 must report the central lock and all four door locks locked, with all four doors
-closed. Bluetooth reports expire after 60 seconds. The phone no longer requests
-a cloud report to prove the car is parked. Recent dashboard readings that show
-movement or power on can still stop the attempt, as can a newer report of an
-open door or an unlock. Exclusion zones keep their separate location checks.
+closed. If the Bluetooth report is over 60 seconds old, ZeekrMate can use a
+newer dashboard report from the same car to confirm the lock. That report must
+be at most 60 seconds old and confirm all five locks, all four doors closed,
+zero speed and power off. This uses data the app already receives. The unlock
+command always goes over Bluetooth. Exclusion zones keep their separate checks.
 
 The phone looks for at least one second of distant readings followed by at
 least one second of close readings, within 20 seconds of the last confirmed
@@ -264,11 +265,12 @@ distant reading. It checks motion when available and rechecks the lock just
 before sending. A reconnect, door opening, unlock or inconsistent lock report
 breaks the sequence. The phone makes one unlock attempt per approach.
 
-If you walk up and stop at the door after the Bluetooth lock reading expires,
-the phone waits up to 10 seconds for the same key to report the car locked
-again. While you stand still, it listens for that report without polling.
-It checks that you’re still close before unlocking. Walking away cancels the
-wait. If the checks time out, use manual unlock or approach again.
+If the key previously reported the car locked and neither reading can confirm
+it now, the phone waits up to 10 seconds for a fresh Bluetooth or dashboard
+report. While you stand still, it listens without polling. It checks that
+you’re still close before unlocking. Walking away, opening a door, unlocking
+or a report of movement or power on cancels the attempt. If the checks time
+out, use manual unlock or approach again.
 
 Bluetooth signal strength cannot establish whether you are inside the car.
 If the key first connects at the door or the car gives no usable lock report,

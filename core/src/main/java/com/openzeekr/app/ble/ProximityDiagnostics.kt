@@ -43,7 +43,8 @@ internal object ProximityDiagnostics {
 
     fun approach(vin: String, report: VehicleSnapshot?, now: Long, stage: ApproachVehicleCheck.Stage,
                  state: ApproachVehicleCheck.State, lock: BluetoothLockReading?) {
-        val prefix = "event=APPROACH_CHECK stage=$stage state=$state source=bluetooth"
+        val source = if (state == ApproachVehicleCheck.State.CLOUD_LOCKED) "cloud" else "bluetooth"
+        val prefix = "event=APPROACH_CHECK stage=$stage state=$state source=$source"
         val ble = "bleLocked=${lock?.locked ?: "unknown"} bleReportAgeMs=${lock?.let { now - it.reportedAtMs } ?: "unknown"}"
         val unavailable = when {
             report == null -> "missing"

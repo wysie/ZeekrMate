@@ -5,10 +5,6 @@ import android.os.SystemClock
 import com.openzeekr.app.ble.MotionMonitor.Motion
 import com.openzeekr.app.config.ConfigStore
 import com.openzeekr.app.config.SecretsConfig
-import com.openzeekr.app.net.model.AdditionalStatusVo
-import com.openzeekr.app.net.model.BasicVehicleStatusVo
-import com.openzeekr.app.net.model.DrivingSafetyStatusVo
-import com.openzeekr.app.net.model.VehicleStatusBean
 import com.openzeekr.app.remote.VehicleSnapshot
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -35,7 +31,11 @@ class ApproachControllerTest {
     private var samples = 0
     private var zoneDelay = 0L
     private var zoneChecks = 0
+    private var beforeWrite: () -> Unit = {}
     private val writes = mutableListOf<Long>()
+
+    private fun parkedReport(age: Long = 14_920, speed: Int = 0) =
+        approachReport(cfg.vin, System.currentTimeMillis(), age, speed)
 
     private fun reading(age: Long = 0, locks: Int = 0xaa, doors: Int = 0xaa) {
         val now = System.currentTimeMillis()
@@ -62,6 +62,7 @@ class ApproachControllerTest {
         doReturn(cfg.vin).`when`(session).establishedVin
         doAnswer { probe.walkAway }.`when`(session).walkAwayReadingsFor(key)
         doAnswer {
+            beforeWrite()
             if (it.getArgument<() -> Boolean>(2)()) {
                 writes += currentTime
                 ControlResult.CONFIRMED
@@ -145,6 +146,106 @@ class ApproachControllerTest {
         assertEquals(listOf(7_200L), writes)
     }
 
+    @Test fun replay009AfternoonWithSilentKeyAndRecentParkedReport() = exercise(initialAge = 220_598) {
+        // 15:20:59 and 15:21:02 were far. Then replay the approach at 200 ms
+        // intervals. No further key report arrived until after manual unlock.
+        signal = -78
+        advanceTimeBy(3_000)
+        signal = -82
+        advanceTimeBy(3_000)
+        val levels = listOf(-65, -65, -65, -64, -64, -63, -63, -66, -68, -68, -66, -67,
+            -66, -66, -66, -64, -67, -68, -65, -65, -66, -65, -63, -60, -61, -59, -61)
+        for ((index, level) in levels.withIndex()) {
+            if (index == 4) dashboard.value = parkedReport()
+            signal = level
+            advanceTimeBy(200)
+        }
+        assertEquals(listOf(11_200L), writes)
+        assertEquals(1, zoneChecks)
+        dashboard.value = parkedReport(age = 3_181)
+        advanceTimeBy(12_000)
+        assertEquals(1, writes.size)
+    }
+
+    @Test fun dashboardArrivingDuringWaitStillNeedsNewNearSamples() = exercise {
+        walkToDoor()
+        advanceTimeBy(3_000)
+        dashboard.value = parkedReport(age = 1_000)
+        runCurrent()
+        assertTrue(writes.isEmpty())
+        advanceTimeBy(500)
+        assertEquals(listOf(10_400L), writes)
+    }
+
+    @Test fun expiringWhileCheckingTheZoneCanStillUseTheMorningBluetoothReport() = exercise {
+        zoneDelay = 1_200
+        dashboard.value = parkedReport(age = 59_000)
+        walkToDoor()
+        assertEquals(1, zoneChecks)
+        // The virtual dispatcher doesn't advance System.currentTimeMillis().
+        // Simulate the vehicle timestamp crossing 60 s before the lookup returns.
+        dashboard.value = parkedReport(age = 60_200)
+        advanceTimeBy(7_873)
+        assertTrue(writes.isEmpty())
+        reading()
+        advanceTimeBy(2_000)
+        assertEquals(1, writes.size)
+    }
+
+    @Test fun aDashboardUpdateCannotStartAnUnlockFromInsideOrAfterTheDeadline() = exercise {
+        walkToDoor()
+        advanceTimeBy(10_001)
+        dashboard.value = parkedReport(age = 200)
+        advanceTimeBy(1_000)
+        motion.value = Motion.MOVING
+        checkNotNull(onStep).invoke()
+        advanceTimeBy(3_000)
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun dashboardCannotOverrideAChangeDuringZoneCheck() = exercise {
+        zoneDelay = 800
+        dashboard.value = parkedReport()
+        walkToDoor()
+        assertEquals(1, zoneChecks)
+        dashboard.value = parkedReport(age = 100, speed = 5)
+        advanceTimeBy(2_000)
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun parkedReportCannotOverrideEntryAndRelockDuringZoneCheck() = exercise {
+        zoneDelay = 800
+        dashboard.value = parkedReport()
+        walkToDoor()
+        assertEquals(1, zoneChecks)
+        reading(locks = 0x55)
+        reading()
+        advanceTimeBy(2_000)
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun leavingDuringZoneCheckRevokesDashboardConfirmation() = exercise {
+        dashboard.value = parkedReport()
+        zoneDelay = 1_000
+        walkToDoor(stop = false)
+        assertEquals(1, zoneChecks)
+        signal = -94
+        advanceTimeBy(2_000)
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun doorOpeningAtTheWriteCallbackRevokesDashboardConfirmation() = exercise {
+        dashboard.value = parkedReport()
+        var reachedWrite = false
+        beforeWrite = {
+            reachedWrite = true
+            dashboard.value = approachReport(cfg.vin, System.currentTimeMillis(), 0) { copy(doorOpenStatusDriver = "1") }
+        }
+        walkToDoor()
+        assertTrue(reachedWrite)
+        assertTrue(writes.isEmpty())
+    }
+
     @Test fun tenSecondsIsOneDeadlineEvenAfterAnOlderPacket() = exercise {
         walkToDoor()
         advanceTimeBy(6_000)
@@ -205,6 +306,7 @@ class ApproachControllerTest {
     }
 
     @Test fun standingAtTheDoorWithoutAnApproachNeverQualifies() = exercise {
+        dashboard.value = parkedReport()
         signal = -56
         advanceTimeBy(2_000)
         reading()
@@ -226,6 +328,7 @@ class ApproachControllerTest {
         walkToDoor()
         reading(locks = 0x55)
         reading()
+        dashboard.value = parkedReport(age = 0)
         advanceTimeBy(3_000)
         assertTrue(writes.isEmpty())
     }
@@ -242,6 +345,7 @@ class ApproachControllerTest {
         walkToDoor()
         probe.close()
         probe = BluetoothEntryProbe().apply { authenticated() }
+        dashboard.value = parkedReport(age = 0)
         reading()
         advanceTimeBy(2_000)
         assertTrue(writes.isEmpty())
@@ -259,10 +363,7 @@ class ApproachControllerTest {
 
     @Test fun newerDashboardDoorEventCancelsEvenIfTheCarThenRelocks() = exercise {
         walkToDoor()
-        dashboard.value = VehicleSnapshot(cfg.vin, VehicleStatusBean(updateTime = System.currentTimeMillis(),
-            basicVehicleStatus = BasicVehicleStatusVo(speed = 0, engineStatus = "engine-off"),
-            additionalVehicleStatus = AdditionalStatusVo(drivingSafetyStatus =
-                DrivingSafetyStatusVo(doorOpenStatusDriver = "1"))))
+        dashboard.value = approachReport(cfg.vin, System.currentTimeMillis(), 0) { copy(doorOpenStatusDriver = "1") }
         runCurrent()
         dashboard.value = null
         reading()
@@ -284,6 +385,7 @@ class ApproachControllerTest {
         walkToDoor()
         home.value = true
         runCurrent()
+        dashboard.value = parkedReport(age = 0)
         reading()
         advanceTimeBy(2_000)
         assertTrue(writes.isEmpty())

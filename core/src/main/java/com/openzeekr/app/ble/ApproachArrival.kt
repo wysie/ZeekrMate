@@ -54,7 +54,7 @@ internal class ApproachArrival {
      * (e.g. the doors lock when driving off) must not turn this into a new approach. */
     fun permitsUnlock(vin: String, state: ApproachVehicleCheck.State): Boolean {
         if (ridingVin != null || waitingForDeparture || unlockedByApproach) return false
-        if (state == ApproachVehicleCheck.State.BLE_LOCKED) return true
+        if (state.confirmsApproach) return true
         holdUntilDeparture(vin)
         return false
     }

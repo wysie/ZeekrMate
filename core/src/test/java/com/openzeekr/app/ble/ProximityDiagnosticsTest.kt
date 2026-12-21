@@ -41,6 +41,16 @@ class ProximityDiagnosticsTest {
 
     private fun parse(json: String) = VehicleStatus.parse(Json.parseToJsonElement(json).jsonObject)
 
+    @Test fun onlyAnExplicitZeroSpeedCountsAsStopped() {
+        fun speed(value: String) = parse("""{"basicVehicleStatus":{"speed":$value}}""").basicVehicleStatus?.speed
+        assertEquals(0, speed("0"))
+        assertEquals(0, speed("\"0.0\""))
+        assertTrue(checkNotNull(speed("0.5")) > 0)
+        assertNull(speed("-0.5"))
+        assertNull(speed("\"NaN\""))
+        assertNull(speed("null"))
+    }
+
     @Test fun cloudReadingIncludesCampAndDoorDetailsEvenWithoutAnApproach() {
         val status = parse("""{
             "updateTime":${now - 9000},
@@ -156,6 +166,22 @@ class ProximityDiagnosticsTest {
         assertTrue(lines[0].contains("bleLocked=true bleReportAgeMs=41262"))
         assertTrue(lines[1].contains("stage=BEFORE_SEND state=IN_USE source=bluetooth trigger=speed speed=1"))
         assertFalse(Logx.dump().contains("private-"))
+    }
+
+    @Test fun cloudConfirmationReportsTheSourceAndBothVehicleAges() {
+        val stale = entry.copy(lock = BluetoothLockReading(true, now - 220_598))
+        val path = ApproachPath()
+        path.observe(0, now - 2000, stale, far = true, moving = true)
+        path.observe(1000, now - 1000, stale, far = true, moving = true)
+        path.observe(2000, now, stale, far = false, moving = true, near = true)
+        val check = ApproachVehicleCheck(cfg.vin, path.take())
+        val cloud = approachReport(cfg.vin, now, 14_920)
+        assertEquals(State.CLOUD_LOCKED, check.state(Stage.BEFORE_SEND, stale, cloud, true, now, 2000))
+        val line = Logx.dump().lines().single()
+        assertTrue(line.contains("stage=BEFORE_SEND state=CLOUD_LOCKED source=cloud"))
+        assertTrue(line.contains("reportAgeMs=14920"))
+        assertTrue(line.contains("bleReportAgeMs=220598"))
+        assertFalse(line.contains("private-"))
     }
 
     @Test fun missingOrUntrustedDataDoesNotLeakOrBecomeZero() {

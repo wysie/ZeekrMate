@@ -15,6 +15,22 @@ import kotlinx.coroutines.yield
 import org.junit.Assert.*
 import org.junit.Test
 
+internal fun approachReport(
+    vin: String, now: Long, age: Long, speed: Int? = 0, engine: String? = "engine-off",
+    doors: DrivingSafetyStatusVo.() -> DrivingSafetyStatusVo = { this },
+): VehicleSnapshot {
+    val safety = DrivingSafetyStatusVo(
+        centralLockingStatus = "1",
+        doorLockStatusDriver = "1", doorLockStatusPassenger = "1",
+        doorLockStatusDriverRear = "1", doorLockStatusPassengerRear = "1",
+        doorOpenStatusDriver = "0", doorOpenStatusPassenger = "0",
+        doorOpenStatusDriverRear = "0", doorOpenStatusPassengerRear = "0",
+    ).doors()
+    return VehicleSnapshot(vin, VehicleStatusBean(updateTime = now - age,
+        basicVehicleStatus = BasicVehicleStatusVo(speed = speed, engineStatus = engine),
+        additionalVehicleStatus = AdditionalStatusVo(drivingSafetyStatus = safety)), checkedAt = now)
+}
+
 class ApproachVehicleCheckTest {
     private val vin = "009"
     private var now = 1_800_000_000_000L
@@ -32,11 +48,59 @@ class ApproachVehicleCheckTest {
     private fun bluetooth(lock: Boolean? = true, age: Long = 2_000) =
         BluetoothEntryReport(now, false, true, false, true, lock?.let { BluetoothLockReading(it, now - age) })
 
-    private fun approach(entry: BluetoothEntryReport): ApproachVehicleCheck {
+    private fun approach(entry: BluetoothEntryReport, atDoor: Boolean = false): ApproachVehicleCheck {
         val path = ApproachPath()
         path.observe(0, now - 1500, entry, far = true, moving = true)
         path.observe(1000, now - 500, entry, far = true, moving = true)
+        if (atDoor) path.observe(1500, now, entry, far = false, moving = true, near = true)
         return ApproachVehicleCheck(vin, path.take())
+    }
+
+    @Test fun cloudCanConfirmOnlyAnUnbrokenLockedWalkToTheDoor() {
+        val entry = bluetooth(age = 220_598)
+        val cached = approachReport(vin, now, 14_920).copy(checkedAt = now - 4_559)
+        val check = approach(entry, atDoor = true)
+        fun result(latest: BluetoothEntryReport?, moving: Boolean = true, tick: Long = 2000) =
+            check.state(Stage.BEFORE_SEND, latest, cached, moving, now, tick)
+        assertEquals(State.CLOUD_LOCKED, result(entry))
+        assertFalse(result(null).confirmsApproach)
+        assertFalse(result(bluetooth(null)).confirmsApproach)
+        assertFalse(result(bluetooth(false)).confirmsApproach)
+        assertFalse(result(bluetooth(age = 220_598)).confirmsApproach) // new session
+        assertFalse(result(entry, moving = false).confirmsApproach)
+        assertFalse(result(entry, tick = 21_001).confirmsApproach)
+        assertFalse(approach(entry).state(Stage.CHECK, entry, cached, true, now, 2000).confirmsApproach)
+        val trip = ApproachArrival().apply { onTripFromHome(vin, 1_000) }
+        assertFalse(trip.permitsUnlock(vin, result(entry)))
+    }
+
+    @Test fun onlyCompleteCurrentParkedReportsCanConfirmStaleBluetooth() {
+        val key = bluetooth(age = 133_094)
+        val check = approach(key, atDoor = true)
+        fun final(snapshot: VehicleSnapshot?) = check.state(Stage.BEFORE_SEND, key, snapshot, true, now, 2000)
+        val parked = approachReport(vin, now, 59_941)
+        assertEquals(State.CLOUD_LOCKED, final(parked))
+        now += 59
+        assertEquals(State.CLOUD_LOCKED, final(parked))
+        now++
+        assertEquals(State.STALE, final(parked.copy(checkedAt = now)))
+        fun doors(change: DrivingSafetyStatusVo.() -> DrivingSafetyStatusVo) =
+            approachReport(vin, now, 1000, doors = change)
+        for (invalid in listOf(
+            null, report(at = null), report(), approachReport(vin, now, -1),
+            approachReport("other", now, 1000), approachReport(vin, now, 1000).copy(error = "timeout"),
+            approachReport(vin, now, 1000, speed = null), approachReport(vin, now, 1000, speed = -1),
+            approachReport(vin, now, 1000, speed = 1), approachReport(vin, now, 1000, engine = null),
+            approachReport(vin, now, 1000, engine = "engine-on"),
+            doors { copy(centralLockingStatus = null) }, doors { copy(centralLockingStatus = "0") },
+            doors { copy(doorLockStatusDriver = "0") }, doors { copy(doorLockStatusPassenger = null) },
+            doors { copy(doorLockStatusDriverRear = "2") }, doors { copy(doorLockStatusPassengerRear = "0") },
+            doors { copy(doorOpenStatusDriver = "1") }, doors { copy(doorOpenStatusPassenger = null) },
+            doors { copy(doorOpenStatusDriverRear = "unknown") }, doors { copy(doorOpenStatusPassengerRear = "1") },
+        )) {
+            assertFalse(check.state(Stage.CHECK, key, invalid, true, now, 2000).confirmsApproach)
+            assertFalse(final(invalid).confirmsApproach)
+        }
     }
 
     @Test fun aLockedApproachWorksWithoutCloudButCloudAloneCannotAuthorizeIt() {
@@ -135,9 +199,11 @@ class ApproachVehicleCheckTest {
         val original = bluetooth(age = 0)
         fun sample(time: Long, entry: BluetoothEntryReport, raw: Int, filtered: Int): State? {
             val far = raw <= -75 && filtered <= -75
-            path.observe(time, now + time, entry, far, moving = true)
-            if (!arrival.sample(time, raw >= -65 && filtered >= -65, far, true, false)) return null
-            return ApproachVehicleCheck(vin, path.take()).state(Stage.CHECK, entry, report(), true, now + time, time)
+            val near = raw >= -65 && filtered >= -65
+            path.observe(time, now + time, entry, far, moving = true, near = near)
+            if (!arrival.sample(time, near, far, true, false)) return null
+            val cloud = approachReport(vin, now + time, 1000)
+            return ApproachVehicleCheck(vin, path.take()).state(Stage.CHECK, entry, cloud, true, now + time, time)
         }
         assertNull(sample(4140, original, -92, -92))
         assertNull(sample(7144, original, -95, -93))
@@ -203,7 +269,7 @@ class ApproachVehicleCheckTest {
     }
 
     @Test fun skippedArrivalRequiresDepartureAndAStableReturnEvenIfTheCarLocksMeanwhile() {
-        for (reason in State.entries.filter { it != State.BLE_LOCKED }) {
+        for (reason in State.entries.filterNot { it.confirmsApproach }) {
             val arrival = ApproachArrival()
             fun near(at: Long) = arrival.sample(at, near = true, far = false, eligible = true, blocked = false)
             assertFalse(near(-1_000L))
