@@ -185,21 +185,21 @@ class Deps(context: Context) {
     val parkedInKeyExclusion = parkedProximityZone.inside
     private val encounterZoneRead = EncounterParkingRead(appScope)
 
-    private fun parkingTarget(cfg: SecretsConfig, departure: Boolean, walkAway: Boolean): ParkingTarget? =
-        if (!departure) ParkingTarget.from(cfg, requireZones = !walkAway) else HomeDepartureWatch.target(
+    private fun parkingTarget(cfg: SecretsConfig, departure: Boolean, forKeyAction: Boolean): ParkingTarget? =
+        if (!departure) ParkingTarget.from(cfg, requireZones = !forKeyAction) else HomeDepartureWatch.target(
             cfg, parkedInKeyExclusion.value, ble.adapterEnabled.value && ble.hasKeyFor(cfg.vin),
             ble.carInRange, vehicleState.snapshot.value,
         )
 
     // Bluetooth presence can trigger a vehicle check without presenting the key at Home.
-    internal fun recheckParkingOnEncounter(departure: ParkingTarget? = null, walkAway: Boolean = false): Job? {
-        val target = parkingTarget(config.current(), departure != null, walkAway) ?: return null
+    internal fun recheckParkingOnEncounter(departure: ParkingTarget? = null, forKeyAction: Boolean = false): Job? {
+        val target = parkingTarget(config.current(), departure != null, forKeyAction) ?: return null
         if (departure != null && departure != target) return null
         if (departure != null) com.openzeekr.app.util.Logx.d("prox", "Phone outside exclusion with Bluetooth nearby, checking for travel")
-        return encounterZoneRead.start(target, verifyDeparture = departure != null, walkAway = walkAway) { check ->
+        return encounterZoneRead.start(target, verifyDeparture = departure != null, forKeyAction = forKeyAction) { check ->
             val report = control.status(target.vin) as? CallResult.Ok ?: return@start
             val current = config.current()
-            if (!check.accepts(parkingTarget(current, check.departure, check.walkAway))) return@start
+            if (!check.accepts(parkingTarget(current, check.departure, check.forKeyAction))) return@start
             vehicleState.recordReport(target.vin, report.value)
             val latest = vehicleState.snapshot.value
             recordParkingReport(current, latest)
@@ -209,7 +209,7 @@ class Deps(context: Context) {
     }
 
     internal suspend fun verifyDeparture(target: ParkingTarget, exitAt: Long): Boolean {
-        fun resolved() = parkingTarget(config.current(), departure = true, walkAway = false) != target ||
+        fun resolved() = parkingTarget(config.current(), departure = true, forKeyAction = false) != target ||
             parkedProximityZone.confirmedHomeSince(exitAt)
         if (!resolved()) recheckParkingOnEncounter(target)?.join()
         return resolved()
@@ -235,8 +235,8 @@ class Deps(context: Context) {
             com.openzeekr.app.util.CarNotifier.cancelAlert(appCtx, com.openzeekr.app.util.CarNotifier.LOCK_ALERT_ID)
         },
         proximitySnapshot = vehicleState.snapshot,
-        refreshForWalkAway = { vin ->
-            if (config.current().vin == vin) encounterZoneRead.result(recheckParkingOnEncounter(walkAway = true))
+        refreshForKeyAction = { vin ->
+            if (config.current().vin == vin) encounterZoneRead.result(recheckParkingOnEncounter(forKeyAction = true))
             else null
         },
         onApproachUnlock = vehicleState::onApproachUnlock,

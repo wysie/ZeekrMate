@@ -173,7 +173,7 @@ internal class EncounterParkingRead(
     private val now: () -> Long = { android.os.SystemClock.elapsedRealtime() },
     private val timeoutMs: Long = 3_000L,
 ) {
-    class Read(val target: ParkingTarget, val startedAt: Long, var departure: Boolean, var walkAway: Boolean) {
+    class Read(val target: ParkingTarget, val startedAt: Long, var departure: Boolean, var forKeyAction: Boolean) {
         var report: VehicleSnapshot? = null
         // A late transport response must also be ignored after switching away and back.
         suspend fun accepts(selected: ParkingTarget?) = currentCoroutineContext().isActive && selected == target
@@ -190,7 +190,7 @@ internal class EncounterParkingRead(
     }
 
     fun start(
-        target: ParkingTarget, verifyDeparture: Boolean = false, walkAway: Boolean = false,
+        target: ParkingTarget, verifyDeparture: Boolean = false, forKeyAction: Boolean = false,
         read: suspend (Read) -> Unit,
     ): Job {
         val at = now()
@@ -201,14 +201,15 @@ internal class EncounterParkingRead(
             // still running, preserve the departure check when that shared response arrives.
             if (job.isActive) {
                 if (verifyDeparture) previous.departure = true
-                if (walkAway) previous.walkAway = true
+                if (forKeyAction) previous.forKeyAction = true
                 return job
             }
-            // A completed location lookup cannot confirm a later walk-away lock.
-            if (!verifyDeparture && !walkAway && at - previous.startedAt <= 90_000L) return job
+            // The location cache lives longer than lock evidence. A key action can
+            // share a running request but must not reuse a completed location lookup.
+            if (!verifyDeparture && !forKeyAction && at - previous.startedAt <= 90_000L) return job
         }
         job?.cancel()
-        val check = Read(target, at, verifyDeparture, walkAway)
+        val check = Read(target, at, verifyDeparture, forKeyAction)
         current = check
         return scope.launch {
             // A blocking transport may take time to cancel. End the parking check at its deadline.

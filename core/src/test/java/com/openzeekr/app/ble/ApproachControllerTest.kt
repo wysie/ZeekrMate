@@ -31,6 +31,8 @@ class ApproachControllerTest {
     private var samples = 0
     private var zoneDelay = 0L
     private var zoneChecks = 0
+    private var statusReads = 0
+    private var readStatus: suspend () -> VehicleSnapshot? = { null }
     private var beforeWrite: () -> Unit = {}
     private val writes = mutableListOf<Long>()
 
@@ -74,7 +76,12 @@ class ApproachControllerTest {
         doReturn(inVehicle).`when`(sensor).inVehicle
         doAnswer { onStep = it.getArgument(0); Unit }.`when`(sensor).onMovingEdge = any()
         val controller = ProximityController(mock(Context::class.java), store, mock(DkLockController::class.java),
-            radio, sensor, this, parkedInside = home, proximitySnapshot = dashboard, parkedZone = {
+            radio, sensor, this, parkedInside = home, proximitySnapshot = dashboard,
+            refreshForKeyAction = { vin ->
+                assertEquals(cfg.vin, vin)
+                statusReads++
+                readStatus()?.also { dashboard.value = it }
+            }, parkedZone = {
                 if (it == ProximityController.ParkingZoneCheck.APPROACH) {
                     zoneChecks++
                     delay(zoneDelay)
@@ -144,6 +151,75 @@ class ApproachControllerTest {
     @Test fun freshLockNeedsNoWait() = exercise(initialAge = 2_000) {
         walkToDoor()
         assertEquals(listOf(7_200L), writes)
+        assertEquals(0, statusReads)
+    }
+
+    @Test fun replay009At180139GetsOneStatusReadWhileTheKeyIsSilent() = exercise(initialAge = 90_029) {
+        // The last walk-away was verified 87.5 s earlier. Neither cached lock can authorize entry.
+        dashboard.value = parkedReport(age = 88_703)
+        readStatus = { delay(120); parkedReport(age = 1_300) }
+        walkToDoor(stop = false)
+        assertEquals(1, statusReads)
+        assertTrue(writes.isEmpty())
+        motion.value = Motion.STILL
+        advanceTimeBy(120)
+        runCurrent()
+        assertTrue(writes.isEmpty()) // wait for fresh RSSI rather than acting on the network response
+        advanceTimeBy(3_211) // the driver's widget tap was 3.331 s after approach detection
+        assertEquals(1, writes.size)
+        assertEquals(1, zoneChecks)
+        advanceTimeBy(10_000)
+        assertEquals(1, statusReads)
+        assertEquals(1, writes.size)
+    }
+
+    @Test fun staleServerResponseCannotUnlockOrStartAPollLoop() = exercise {
+        readStatus = { parkedReport(age = 88_703) }
+        walkToDoor()
+        advanceTimeBy(12_000)
+        assertEquals(1, statusReads)
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun slowServerDoesNotHoldUpBluetoothOrCauseASecondWrite() = exercise {
+        readStatus = { delay(2_900); parkedReport(age = 300) }
+        walkToDoor()
+        advanceTimeBy(250)
+        reading()
+        advanceTimeBy(500)
+        assertEquals(1, writes.size)
+        advanceTimeBy(3_000)
+        assertEquals(1, statusReads)
+        assertEquals(1, writes.size)
+    }
+
+    @Test fun failedStatusReadLeavesTheBluetoothListenerActive() = exercise {
+        readStatus = { throw java.io.IOException("offline") }
+        walkToDoor()
+        advanceTimeBy(1_700)
+        assertTrue(writes.isEmpty())
+        reading()
+        advanceTimeBy(500)
+        assertEquals(1, writes.size)
+        assertEquals(1, statusReads)
+    }
+
+    @Test fun refreshedMovingVehicleCannotUnlockEvenIfBluetoothLaterReportsLocked() = exercise {
+        readStatus = { parkedReport(age = 500, speed = 5) }
+        walkToDoor()
+        advanceTimeBy(1_000)
+        dashboard.value = parkedReport(age = 400)
+        reading()
+        advanceTimeBy(4_000)
+        assertTrue(writes.isEmpty())
+        assertEquals(1, statusReads)
+    }
+
+    @Test fun freshDashboardDoesNotRequestAnotherReading() = exercise {
+        dashboard.value = parkedReport()
+        walkToDoor()
+        assertEquals(0, statusReads)
+        assertEquals(1, writes.size)
     }
 
     @Test fun replay009AfternoonWithSilentKeyAndRecentParkedReport() = exercise(initialAge = 220_598) {
@@ -286,6 +362,28 @@ class ApproachControllerTest {
         assertTrue(writes.isEmpty())
     }
 
+    @Test fun widgetTapWinsBeforeEitherReportConfirmsTheLock() = exercise { controller ->
+        readStatus = { delay(2_800); parkedReport(age = 1_000) }
+        walkToDoor()
+        advanceTimeBy(2_700)
+        controller.onManualDoorCommand(cfg.vin)
+        dashboard.value = parkedReport(age = 1_200)
+        reading()
+        advanceTimeBy(10_000)
+        assertTrue(writes.isEmpty())
+        assertEquals(1, statusReads)
+    }
+
+    @Test fun manualCommandWhileQueuedPreventsAutomaticWrite() = exercise { controller ->
+        readStatus = { parkedReport(age = 500) }
+        var queued = false
+        beforeWrite = { queued = true; controller.onManualDoorCommand(cfg.vin) }
+        walkToDoor()
+        advanceTimeBy(1_000)
+        assertTrue(queued)
+        assertTrue(writes.isEmpty())
+    }
+
     @Test fun manualLockAtDoorSupersedesDelayedUnlock() = exercise { controller ->
         walkToDoor()
         advanceTimeBy(1_000)
@@ -309,6 +407,7 @@ class ApproachControllerTest {
         dashboard.value = parkedReport()
         signal = -56
         advanceTimeBy(2_000)
+        assertEquals(0, statusReads)
         reading()
         advanceTimeBy(3_000)
         assertTrue(writes.isEmpty())

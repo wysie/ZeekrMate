@@ -68,6 +68,24 @@ class ParkedProximityZoneTest {
         assertEquals(2, reads)
     }
 
+    @Test fun returnTo009CanRefreshTheLockInsideTheParkingCacheWindow() = runBlocking {
+        var now = 0L
+        val lookup = EncounterParkingRead(this, now = { now })
+        val departure = lookup.start(target, forKeyAction = true) { it.report = VehicleSnapshot("009") }
+        departure.join()
+        // At 18:01:38 the location from 18:00:08.700 was still reusable.
+        now = 89_306L
+        assertSame(departure, lookup.start(target) { error("duplicate location read") })
+        // One second later the signal qualified. The 60 s lock limit had long expired.
+        now = 90_327L
+        val arrival = lookup.start(target, forKeyAction = true) { it.report = VehicleSnapshot("009", checkedAt = now) }
+        assertNotSame(departure, arrival)
+        assertEquals(now, lookup.result(arrival)?.checkedAt)
+        assertSame(arrival, lookup.start(target) { error("duplicate zone confirmation") })
+        now += 65_000L
+        assertNotSame(arrival, lookup.start(target, forKeyAction = true) { })
+    }
+
     @Test fun walkAwayNeedsItsOwnReadEvenOneSecondAfterNearEntry() = runBlocking {
         var now = 41_013L
         val lookup = EncounterParkingRead(this, now = { now })
@@ -76,12 +94,12 @@ class ParkedProximityZoneTest {
         assertSame(stale, lookup.result(near))
         now = 42_026L
         val fresh = VehicleSnapshot("009", checkedAt = now)
-        val action = lookup.start(target, walkAway = true) { it.report = fresh }
+        val action = lookup.start(target, forKeyAction = true) { it.report = fresh }
         assertNotSame(near, action)
         assertSame(fresh, lookup.result(action))
         assertNull(lookup.result(near))
         assertSame(action, lookup.start(target) { error("duplicate parking check") })
-        assertNotSame(action, lookup.start(target, walkAway = true) { it.report = fresh })
+        assertNotSame(action, lookup.start(target, forKeyAction = true) { it.report = fresh })
     }
 
     @Test fun overlappingChecksShareOneResponseAndFailureCannotReuseAnEarlierSuccess() = runBlocking {
@@ -90,13 +108,13 @@ class ParkedProximityZoneTest {
         val reply = CompletableDeferred<VehicleSnapshot>()
         val first = lookup.start(target) { it.report = reply.await() }
         yield()
-        val shared = lookup.start(target, walkAway = true) { error("duplicate read") }
+        val shared = lookup.start(target, forKeyAction = true) { error("duplicate read") }
         val valid = VehicleSnapshot("009", checkedAt = now)
         reply.complete(valid)
         assertSame(first, shared)
         assertSame(valid, lookup.result(shared))
         now += 6_000
-        val failed = lookup.start(target, walkAway = true) { /* transport failed */ }
+        val failed = lookup.start(target, forKeyAction = true) { /* transport failed */ }
         assertNull(lookup.result(failed))
         assertNull(lookup.result(shared))
         assertNull(lookup.result(null))

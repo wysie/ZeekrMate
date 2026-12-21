@@ -5,6 +5,7 @@ clean-room app and is not affiliated with Zeekr.
 
 ## ZeekrMate · Unreleased
 
+- In Phone mode, a confirmed approach now requests one status update if the last Bluetooth lock reading has expired and the dashboard cannot confirm the lock. A manual lock or unlock takes priority while the automatic check is pending.
 - Bluetooth setup now ignores duplicate discovery callbacks. The digital key accepts only vehicle certificates signed by a trusted ECU issuer and keeps the existing per-car certificate checks.
 - Added experimental Bluetooth key support for Zeekr X vehicles with the BX platform code. Other cars, including the 009, keep their existing protocol.
 - The lock-screen volume shortcut appears only when the selected car is nearby. **Stop auto-lock** in a door-open warning ends retries for that departure.

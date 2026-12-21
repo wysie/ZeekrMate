@@ -256,8 +256,8 @@ must report the central lock and all four door locks locked, with all four doors
 closed. If the Bluetooth report is over 60 seconds old, ZeekrMate can use a
 newer dashboard report from the same car to confirm the lock. That report must
 be at most 60 seconds old and confirm all five locks, all four doors closed,
-zero speed and power off. This uses data the app already receives. The unlock
-command always goes over Bluetooth. Exclusion zones keep their separate checks.
+zero speed and power off. The unlock command always goes over Bluetooth.
+Exclusion zones keep their separate checks.
 
 The phone looks for at least one second of distant readings followed by at
 least one second of close readings, within 20 seconds of the last confirmed
@@ -266,11 +266,12 @@ before sending. A reconnect, door opening, unlock or inconsistent lock report
 breaks the sequence. The phone makes one unlock attempt per approach.
 
 If the key previously reported the car locked and neither reading can confirm
-it now, the phone waits up to 10 seconds for a fresh Bluetooth or dashboard
-report. While you stand still, it listens without polling. It checks that
-you’re still close before unlocking. Walking away, opening a door, unlocking
-or a report of movement or power on cancels the attempt. If the checks time
-out, use manual unlock or approach again.
+it now, ZeekrMate requests one vehicle status update, sharing a parking check
+already in progress. It listens for a fresh Bluetooth or dashboard report for
+up to 10 seconds in total, without repeated requests. It checks that you’re
+still close before unlocking. Walking away, opening a door, a manual lock or
+unlock request, or a report of movement or power on cancels the pending
+automatic unlock. If the checks time out, use manual unlock or approach again.
 
 Bluetooth signal strength cannot establish whether you are inside the car.
 If the key first connects at the door or the car gives no usable lock report,

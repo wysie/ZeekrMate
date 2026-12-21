@@ -17,7 +17,9 @@ import com.openzeekr.app.widget.WidgetSelection
 import com.openzeekr.app.widget.WidgetVehicle
 import com.openzeekr.app.net.VehicleRequest
 import com.openzeekr.app.remote.confirmsActionSince
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -81,6 +83,12 @@ internal suspend fun runVehicleAction(
         if (!Logx.isBleEnabled) return
         val route = if (cloudOnly) " transport=cloud" else ""
         Logx.d("ctl", "event=$event source=$source action=${command.name}$route")
+    }
+    if (command == Command.UNLOCK || command == Command.LOCK) {
+        withContext(Dispatchers.Main.immediate) {
+            if (selected()) deps.proximity.onManualDoorCommand(selection.vin)
+        }
+        if (!selected()) return CallResult.Err(ctx.getString(R.string.result_vehicle_changed))
     }
     trace("COMMAND_REQUEST")
     val sentAt = System.currentTimeMillis()

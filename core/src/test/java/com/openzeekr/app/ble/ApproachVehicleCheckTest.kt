@@ -252,9 +252,9 @@ class ApproachVehicleCheckTest {
         assertSame(unlocked, lookup.result(approach))
         now += 600
         val locked = report()
-        val departure = lookup.start(target, walkAway = true) { it.report = locked }
+        val departure = lookup.start(target, forKeyAction = true) { it.report = locked }
         assertNotSame(approach, departure)
-        assertSame(departure, lookup.start(target, walkAway = true) { error("duplicate read") })
+        assertSame(departure, lookup.start(target, forKeyAction = true) { error("duplicate read") })
         val response = lookup.result(departure)
         assertEquals(State.PARKED_LOCKED, ApproachVehicleCheck.departureState(vin, response, locked, now))
         assertNull(lookup.result(approach))

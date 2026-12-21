@@ -240,6 +240,7 @@ class ForceUnlockActivity : ComponentActivity() {
                 return cfg.forceUnlockKeyCombo && deps.ble.passiveKeyTarget(cfg) == target
             }
             if (!stillSelected()) return@launch
+            deps.proximity.onManualDoorCommand(target.vin)
             val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
             val wl = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "openzeekr:forceunlock")?.apply { setReferenceCounted(false) }
             runCatching { wl?.acquire(WAKE_MS) }

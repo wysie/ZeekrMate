@@ -70,7 +70,7 @@ class WalkAwayControllerTest {
             notifyLockAlert = { title, _, id -> alert = title; stopId = id },
             clearLockAlert = { alert = ""; stopId = null },
             parkedZone = { excluded }, proximitySnapshot = snapshot,
-            refreshForWalkAway = { checks++; delay(checkDelayMs); snapshot.value = parked; parked })
+            refreshForKeyAction = { checks++; delay(checkDelayMs); snapshot.value = parked; parked })
         mockStatic(SystemClock::class.java).use { clock ->
             clock.`when`<Long> { SystemClock.elapsedRealtime() }.thenAnswer { currentTime + 10_000L }
             controller.start()

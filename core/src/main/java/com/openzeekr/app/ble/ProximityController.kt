@@ -82,7 +82,8 @@ class ProximityController(
     private val parkedInside: StateFlow<Boolean> = MutableStateFlow(false),
     private val clearLockAlert: () -> Unit = {},
     private val proximitySnapshot: StateFlow<VehicleSnapshot?> = MutableStateFlow(null),
-    private val refreshForWalkAway: suspend (String) -> VehicleSnapshot? = { null },
+    /** One shared vehicle read. Successful reads also update proximitySnapshot. */
+    private val refreshForKeyAction: suspend (String) -> VehicleSnapshot? = { null },
     private val onApproachUnlock: (vin: String, sentAt: Long) -> Unit = { _, _ -> },
     private val onAlreadyUnlocked: (vin: String) -> Unit = {},
 ) {
@@ -255,6 +256,18 @@ class ProximityController(
         if (!_state.value.running || parkedInside.value || store.current().vin != vin) return
         approachPath.reset()
         arrival.onTripFromHome(vin, android.os.SystemClock.elapsedRealtime())
+    }
+
+    /** A manual door command takes priority even before its receipt or the next
+     * car report. Withdraw permission for a pending send, leaving any receipt alone. */
+    @androidx.annotation.MainThread
+    fun onManualDoorCommand(vin: String) {
+        if (store.current().vin != vin || ble.session.establishedVin != vin) return
+        approachPath.reset()
+        if (approachUnlock.active && approachUnlock.wanted) {
+            approachUnlock.leaveRange()
+            Logx.d("prox", "manual door command superseded approach")
+        }
     }
 
     internal fun onVehicleLocked(vin: String, lockedAt: Long, manual: Boolean) {
@@ -712,7 +725,7 @@ class ProximityController(
         farAsleep = false
         _wakeLockNeeded.value = true
         departureCheck = scope.launch {
-            val response = refreshForWalkAway(vin)
+            val response = refreshForKeyAction(vin)
             if (skipForExclusionZone("walk-away check")) return@launch
             val selected = store.current()
             if (!isActive || parkedInside.value || rpaBusy() || !selected.phoneLockEnabled ||
@@ -786,7 +799,20 @@ class ProximityController(
                 val updates = combine(reports, ble.state, motion.inVehicle, store.config, proximitySnapshot) { _, _, _, _, _ ->
                     checkVehicle(Stage.RECHECK)
                 }
-                status = approachUnlock.awaitLock(remaining(), updates)
+                // A connected 009 can stay silent until the lock actually changes. Request
+                // one status read and let either source satisfy the original deadline.
+                // Only the combined checks above can authorize a subsequent proximity check.
+                val refresh = launch {
+                    Logx.d("prox", "approach: requesting current lock status")
+                    val response = catchingFailure { refreshForKeyAction(targetVin) }.getOrNull()
+                    val age = response?.status?.updateTime?.let { System.currentTimeMillis() - it }
+                    Logx.d("prox", "approach status read: report age ms=${age ?: "unavailable"}")
+                }
+                status = try {
+                    approachUnlock.awaitLock(remaining(), updates)
+                } finally {
+                    refresh.cancel()
+                }
                 Logx.d("prox", "approach lock wait ended ($status) after ${APPROACH_REPORT_WAIT_MS - remaining()}ms")
                 if (!approachUnlock.wanted) return@start
                 if (status.confirmsApproach) {
