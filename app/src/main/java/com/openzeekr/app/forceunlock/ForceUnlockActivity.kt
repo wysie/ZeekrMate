@@ -79,8 +79,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * A short-lived screen shown OVER the keyguard (by [ForceUnlockManager]'s full-screen intent) whenever the
- * screen turns on while the phone is still locked. It has a REAL UI (so the lock screen never looks blank)
+ * A short-lived screen shown over the keyguard when [ForceUnlockManager] detects the
+ * selected vehicle near the locked phone. It has a REAL UI (so the lock screen never looks blank)
  * explaining the two gestures, plus an "Unlock phone" button that hands you straight to the normal unlock.
  *
  * Gestures (no need to take the phone out of your pocket):
@@ -97,6 +97,7 @@ class ForceUnlockActivity : ComponentActivity() {
     private var fired = false
     private var lastUpMs = 0L
     private var lastDownMs = 0L
+    private lateinit var target: com.openzeekr.app.ble.PassiveKeyTarget
     private val status = mutableStateOf<String?>(null)   // null = show the hint; else action feedback
     /** Which gesture fired (true = unlock the car), for the colour and icon of the feedback; null = none yet. */
     private val firedUnlock = mutableStateOf<Boolean?>(null)
@@ -129,7 +130,14 @@ class ForceUnlockActivity : ComponentActivity() {
         // Never run if the feature is disabled - defence in depth against a stale full-screen-intent that
         // fires just after the user turned it off. The manager already gates the launch; this guarantees the
         // activity can't do anything when the option is off.
-        if (!ConfigStore.get(this).current().forceUnlockKeyCombo) { finish(); return }
+        val cfg = ConfigStore.get(this).current()
+        val selected = ForceUnlockManager.target(intent)
+        if (!cfg.forceUnlockKeyCombo || selected == null ||
+            (application as? DepsHolder)?.deps?.ble?.passiveKeyTarget(cfg) != selected) {
+            finishAndClear()
+            return
+        }
+        target = selected
         // Show over the keyguard, but do NOT turn the screen on ourselves (we only arm on a screen-on).
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
@@ -227,19 +235,24 @@ class ForceUnlockActivity : ComponentActivity() {
         val deps = (application as? DepsHolder)?.deps ?: run { Logx.w("forceunlock", "no Deps - cannot act"); return }
         val appCtx = applicationContext
         deps.appScope.launch {
+            fun stillSelected(): Boolean {
+                val cfg = deps.config.current()
+                return cfg.forceUnlockKeyCombo && deps.ble.passiveKeyTarget(cfg) == target
+            }
+            if (!stillSelected()) return@launch
             val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
             val wl = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "openzeekr:forceunlock")?.apply { setReferenceCounted(false) }
             runCatching { wl?.acquire(WAKE_MS) }
             val manualKey = deps.ble.useManualKey()
             try {
-                if (!deps.ble.hasCredential) { Logx.w("forceunlock", "no digital key provisioned"); return@launch }
                 deps.ble.resetHandshakeBackoff()   // user-initiated: don't let a prior backoff delay us
                 if (deps.ble.state.value != DkBleManager.State.SESSION_READY) {
                     deps.ble.connect(null)
                     withTimeoutOrNull(CONNECT_WAIT_MS) { deps.ble.state.first { it == DkBleManager.State.SESSION_READY } }
                 }
+                if (!stillSelected()) return@launch
                 Logx.d("ctl", "event=COMMAND_REQUEST source=VOLUME_KEYS action=${if (unlock) "UNLOCK" else "LOCK"} transport=bluetooth")
-                val ok = if (unlock) deps.lock.unlock() else deps.lock.lock()
+                val ok = if (unlock) deps.lock.unlock(target.vin) else deps.lock.lock(target.vin)
                 Logx.d("forceunlock", "combo ${if (unlock) "unlock" else "lock"} -> $ok")
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled

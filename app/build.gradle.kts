@@ -115,6 +115,7 @@ dependencies {
     implementation(platform("com.google.firebase:firebase-bom:33.5.1"))
     implementation("com.google.firebase:firebase-messaging")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
 
     // Wear Data Layer — clones the digital key to the paired watch on request.
     implementation("com.google.android.gms:play-services-wearable:18.2.0")

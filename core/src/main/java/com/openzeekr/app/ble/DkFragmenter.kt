@@ -4,8 +4,8 @@ package com.openzeekr.app.ble
  * GATT-layer fragmentation for DK frames (the layer below [DkFrame]).
  *
  * Observed scheme (from live captures):
- *  - A frame is `FE 03 | len(2 BE) | …`. The first GATT chunk carries the frame
- *    bytes verbatim starting at `FE 03`; `len` tells the receiver the total size.
+ *  - A frame is `FE ver | len(2 BE) | …`. The first GATT chunk carries the frame
+ *    bytes verbatim starting at `FE ver`; `len` tells the receiver the total size.
  *  - Each continuation chunk is prefixed `fragIdx(2 BE) ‖ totalFrags(2 BE)` then
  *    the next slice of frame bytes. Reassembly appends slices until `len` bytes.
  *
@@ -18,11 +18,14 @@ class DkReassembler {
     private var expected = -1
 
     /** Feed one GATT notification; returns a complete frame's bytes when ready, else null. */
-    fun feed(chunk: ByteArray): ByteArray? {
+    fun feed(chunk: ByteArray, zeekrX: Boolean = false): ByteArray? {
         if (chunk.isEmpty()) return null
         if (buf.isEmpty()) {
-            // must be a frame start
-            if (chunk.size >= 2 && chunk[0] == DkProtocol.MAGIC && chunk[1] == DkProtocol.VER_ZEEKR) {
+            // The X can reply with v6 status and a v2 certificate in the same session.
+            if (chunk.size < 2 || chunk[0] != DkProtocol.MAGIC) return null
+            if (chunk[1] == DkProtocol.VER_ZEEKR ||
+                (zeekrX && (chunk[1] == DkProtocol.VER_ZEEKR_X || chunk[1] == 0x02.toByte()))
+            ) {
                 if (chunk.size < 4) { buf = chunk.copyOf(); expected = -1; return null }
                 expected = ((chunk[2].toInt() and 0xFF) shl 8) or (chunk[3].toInt() and 0xFF)
                 buf = chunk.copyOf()
@@ -50,7 +53,7 @@ class DkReassembler {
 object DkFragmenter {
     /**
      * Split a full frame into GATT write chunks for [maxChunk]-byte writes.
-     * First chunk = frame start (`FE 03…`); continuations get `fragIdx‖total` headers.
+     * First chunk = frame start (`FE ver…`); continuations get `fragIdx‖total` headers.
      */
     fun split(frame: ByteArray, maxChunk: Int): List<ByteArray> {
         if (frame.size <= maxChunk) return listOf(frame)

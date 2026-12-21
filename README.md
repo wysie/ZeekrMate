@@ -287,6 +287,17 @@ If the car locks while you’re inside and then reports a fresh unlock over
 Bluetooth, the phone checks for a walk-away again. Approach unlock stays
 paused until you leave.
 
+If a door is open when you walk away, the **Car not locked** alert offers
+**Stop auto-lock** while ZeekrMate is retrying. Use it if someone is staying
+with the car. It stops further retries for this departure. It cannot recall
+a command the car already received. Check the doors and lock the car manually
+when ready. Your next walk-away still uses your normal settings.
+
+If you enable the **Lock-screen volume shortcut**, wake your locked phone
+near the car. ZeekrMate checks for your selected car over Bluetooth for up
+to two seconds. Once the shortcut appears, you have about four seconds to
+double-press volume up to unlock or volume down to lock.
+
 After a lock or unlock, a five-second cooldown helps prevent immediate reversals.
 If Bluetooth disconnects, the phone allows five seconds for it to reconnect.
 If the phone only saw the car at a distance and Bluetooth consistently
@@ -316,6 +327,9 @@ that pause won’t start a high-power scan. When Bluetooth is off or there’s n
 the phone stops discovery. A pending walk-away lock can still finish its checks.
 
 ## Android Auto head-unit certificates
+
+If you use the optional Android Auto bridge, enable Wi-Fi before connecting.
+The bridge waits up to 30 seconds for Wi-Fi and leaves the lock screen alone.
 
 On the first projection attempt, open **Settings → Android Auto** in ZeekrMate. Match the displayed SHA-256 fingerprint to a trusted copy for your paired head unit, tap **Trust verified certificate**, then reconnect. Units that also use TLS for wireless setup have a separate certificate entry for that channel.
 

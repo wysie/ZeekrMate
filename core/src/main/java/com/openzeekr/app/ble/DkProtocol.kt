@@ -16,6 +16,15 @@ object DkProtocol {
 
     const val MAGIC: Byte = 0xFE.toByte()
     const val VER_ZEEKR: Byte = 0x03
+    // OpenZeekr 0.3.2 identifies BX1E by the platform field in the provisioned VIN.
+    const val VER_ZEEKR_X: Byte = 0x06
+    const val X_MAX_CHUNK = 244
+
+    fun isZeekrX(vin: String?): Boolean =
+        vin != null && vin.length == 17 && vin.regionMatches(3, "BX", 0, 2, ignoreCase = true)
+
+    fun versionForVin(vin: String?): Byte = if (isZeekrX(vin)) VER_ZEEKR_X else VER_ZEEKR
+
     const val HEADER_LEN = 7          // magic(1)+ver(1)+len(2)+cmdId(2)+instType(1)
     const val CRC_LEN = 2
 

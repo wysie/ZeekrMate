@@ -10,6 +10,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.ChecksSdkIntAtLeast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -31,7 +32,9 @@ import com.openzeekr.app.ble.ProximityService
 @Composable
 fun AppBootstrap(deps: Deps, serviceEnabled: Boolean) {
     val context = LocalContext.current
-    var foregroundReady by remember { mutableStateOf(hasAll(context, foregroundPerms())) }
+    var keyServiceAllowed by remember { mutableStateOf(canStartKeyService(context)) }
+    val requested = remember { mutableSetOf<String>() }
+    var backgroundChecked by remember { mutableStateOf(false) }
 
     // Background location must be requested on its own, after foreground location
     // is granted (Android 10+ hard requirement).
@@ -42,19 +45,27 @@ fun AppBootstrap(deps: Deps, serviceEnabled: Boolean) {
     val foregroundLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { _ ->
-        foregroundReady = hasAll(context, foregroundPerms())
-        maybeRequestBackgroundLocation(context, backgroundLauncher::launch)
+        keyServiceAllowed = canStartKeyService(context)
+        if (!backgroundChecked) {
+            backgroundChecked = true
+            maybeRequestBackgroundLocation(context, backgroundLauncher::launch)
+        }
     }
 
-    // Ask once per process launch (dialogs are no-ops when already granted/exempt).
-    LaunchedEffect(Unit) {
-        val missing = foregroundPerms().filterNot {
-            ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+    // A key can be provisioned while this screen remains mounted. Only ask for new
+    // permissions on that transition, never repeat a denial from the first request.
+    LaunchedEffect(serviceEnabled) {
+        val initial = requested.isEmpty()
+        val missing = foregroundPerms(serviceEnabled).filter {
+            requested.add(it) && ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
         }
+        keyServiceAllowed = canStartKeyService(context)
         if (missing.isNotEmpty()) foregroundLauncher.launch(missing.toTypedArray())
-        else maybeRequestBackgroundLocation(context, backgroundLauncher::launch)
-
-        requestBatteryExemption(context)
+        else if (initial) {
+            backgroundChecked = true
+            maybeRequestBackgroundLocation(context, backgroundLauncher::launch)
+        }
+        if (initial) requestBatteryExemption(context)
     }
 
     // Also handle sign-in after launch. Routine token refresh and navigation do not re-register.
@@ -64,17 +75,20 @@ fun AppBootstrap(deps: Deps, serviceEnabled: Boolean) {
 
     // Keep the foreground key service running exactly while logged-in + provisioned,
     // but only once the connectedDevice FGS is actually allowed to start.
-    LaunchedEffect(serviceEnabled, foregroundReady) {
+    LaunchedEffect(serviceEnabled, keyServiceAllowed) {
         if (serviceEnabled && canStartKeyService(context)) ProximityService.start(context)
         else if (!serviceEnabled) ProximityService.stop(context)
     }
 }
 
+@ChecksSdkIntAtLeast(parameter = 0)
+private fun sdkAtLeast(api: Int, sdk: Int) = sdk >= api
+
 /** Runtime permissions we request up-front (background location is requested separately). */
-private fun foregroundPerms(): List<String> = buildList {
+internal fun foregroundPerms(serviceEnabled: Boolean, sdk: Int = Build.VERSION.SDK_INT): List<String> = buildList {
     add(Manifest.permission.ACCESS_FINE_LOCATION)
     add(Manifest.permission.ACCESS_COARSE_LOCATION)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    if (sdkAtLeast(Build.VERSION_CODES.S, sdk)) {
         add(Manifest.permission.BLUETOOTH_SCAN)
         add(Manifest.permission.BLUETOOTH_CONNECT)
         // Needed to BROADCAST the in-cabin positioning beacon (self-cal pos4 + passive entry). It's a
@@ -82,18 +96,14 @@ private fun foregroundPerms(): List<String> = buildList {
         // "Need BLUETOOTH_ADVERTISE permission" and the beacon never starts.
         add(Manifest.permission.BLUETOOTH_ADVERTISE)
     }
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    if (sdkAtLeast(Build.VERSION_CODES.TIRAMISU, sdk)) {
         add(Manifest.permission.POST_NOTIFICATIONS)
     }
     // Activity Recognition (Q+ runtime perm) — the proximity motion fallback when the phone has no
     // hardware MOTION/STATIONARY_DETECT trigger sensors, so we still notice you start walking to the car.
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+    if (serviceEnabled && sdkAtLeast(Build.VERSION_CODES.Q, sdk)) {
         add(Manifest.permission.ACTIVITY_RECOGNITION)
     }
-}
-
-private fun hasAll(context: Context, perms: List<String>): Boolean = perms.all {
-    ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
 }
 
 private fun maybeRequestBackgroundLocation(context: Context, launch: (String) -> Unit) {

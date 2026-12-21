@@ -170,6 +170,7 @@ object CarNotifier {
         text: String?,
         notifId: Int,
         ongoing: Boolean = false,
+        action: NotificationCompat.Action? = null,
     ) {
         ensureChannels(ctx)
         val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
@@ -190,6 +191,7 @@ object CarNotifier {
             .setOnlyAlertOnce(true)
             .setOngoing(ongoing)
             .setAutoCancel(!ongoing)
+            .apply { action?.let { addAction(it) } }
             .apply { pi?.let { setContentIntent(it) } }
             .build()
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(ctx,

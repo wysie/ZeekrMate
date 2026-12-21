@@ -23,4 +23,5 @@
     <string name="proximity_notif_text">Houdt je sleutel verbonden voor vergrendelen/ontgrendelen</string>
     <string name="proximity_channel_name">Digitale sleutel</string>
     <string name="walk_away_sentry_on">Sentry ingeschakeld nadat de auto bij het weglopen vergrendelde</string>
+    <string name="notification_stop_auto_lock">Automatisch vergrendelen stoppen</string>
 </resources>

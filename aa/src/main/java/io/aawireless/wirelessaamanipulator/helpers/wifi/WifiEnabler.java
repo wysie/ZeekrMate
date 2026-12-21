@@ -2,7 +2,9 @@ package io.aawireless.wirelessaamanipulator.helpers.wifi;
 
 import android.app.ActivityManager;
 import android.app.KeyguardManager;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.IntentFilter;
 import android.content.Intent;
 import android.net.wifi.WifiManager;
 import android.os.Build;
@@ -10,19 +12,16 @@ import android.provider.Settings;
 import android.util.Log;
 
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Ensures Wi-Fi is ON when the BT handshake starts. The AA BT handshake exists to hand
  * off to the car's Wi-Fi hotspot, so if the user's Wi-Fi is off the {@link WifiConnector}
  * request can never succeed.
  *
- * Platform reality (this app is minSdk 33): since Android 10 (API 29) Google made
- * {@code setWifiEnabled} a no-op for ordinary apps - no root/privileged path is used
- * here - so on 10+ we can only surface the toggle to the user:
- *   - App in FOREGROUND, or screen UNLOCKED: open the Wi-Fi settings panel directly.
- *   - App in BACKGROUND with the screen LOCKED: start {@link WifiEnableActivity}, which
- *     (thanks to SYSTEM_ALERT_WINDOW allowing a background start) wakes the screen over
- *     the keyguard and shows the panel there.
+ * On Android 10 and later offer the Wi-Fi panel only while the app is visible
+ * and unlocked. Otherwise wait for a Wi-Fi state change without waking the phone.
  */
 public final class WifiEnabler {
 
@@ -47,8 +46,7 @@ public final class WifiEnabler {
 
         Log.d(TAG, "Wi-Fi is OFF at BT handshake -> enabling");
 
-        // Pre-Android 10: normal apps may still toggle Wi-Fi directly (unreachable on
-        // minSdk 33, kept for correctness if the floor ever drops).
+        // Before Android 10, normal apps may still toggle Wi-Fi directly.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             try {
                 if (wm.setWifiEnabled(true)) {
@@ -61,25 +59,11 @@ public final class WifiEnabler {
             }
         }
 
-        boolean locked = isScreenLocked(app);
-        boolean background = !isAppForeground(app);
+        if (isScreenLocked(app) || !isAppForeground(app)) return false;
 
-        // Background + locked: we can't show a panel from the background over the
-        // keyguard directly. Launch our showWhenLocked activity (allowed because we hold
-        // SYSTEM_ALERT_WINDOW) to wake the screen and present the toggle over the lock.
-        if (background && locked) {
-            Log.d(TAG, "Background + screen locked -> launching WifiEnableActivity over lock screen");
-            try {
-                WifiEnableActivity.launch(app);
-            } catch (Exception e) {
-                Log.w(TAG, "Failed to launch WifiEnableActivity", e);
-            }
-            return false;
-        }
-
-        // Foreground or unlocked: show the Wi-Fi panel directly.
         try {
-            Intent i = new Intent(Settings.Panel.ACTION_WIFI)
+            Intent i = new Intent(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                    ? Settings.Panel.ACTION_WIFI : Settings.ACTION_WIFI_SETTINGS)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             app.startActivity(i);
             Log.d(TAG, "Opened Wi-Fi panel for the user to enable Wi-Fi");
@@ -87,6 +71,31 @@ public final class WifiEnabler {
             Log.w(TAG, "Could not open Wi-Fi panel", e);
         }
         return false;
+    }
+
+    /** Called only on the handshake thread. A setting change wakes us without polling. */
+    public static boolean awaitEnabled(Context ctx) throws InterruptedException {
+        if (ensureEnabled(ctx)) return true;
+        WifiManager wm = (WifiManager) ctx.getSystemService(Context.WIFI_SERVICE);
+        if (wm == null) return false;
+        CountDownLatch enabled = new CountDownLatch(1);
+        BroadcastReceiver listener = new BroadcastReceiver() {
+            @Override public void onReceive(Context context, Intent intent) {
+                if (wm.isWifiEnabled()) enabled.countDown();
+            }
+        };
+        IntentFilter filter = new IntentFilter(WifiManager.WIFI_STATE_CHANGED_ACTION);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ctx.registerReceiver(listener, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            ctx.registerReceiver(listener, filter);
+        }
+        try {
+            if (!wm.isWifiEnabled()) enabled.await(30, TimeUnit.SECONDS);
+            return wm.isWifiEnabled();
+        } finally {
+            ctx.unregisterReceiver(listener);
+        }
     }
 
     /** True if the keyguard is up (screen locked). */

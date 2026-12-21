@@ -252,10 +252,11 @@ class Deps(context: Context) {
         },
         // Walk-away lock warnings on the SECURITY channel (car couldn't lock / locked after you closed it /
         // gave up after the watch window).
-        notifyLockAlert = { title, text, ongoing ->
+        notifyLockAlert = { title, text, retryId ->
             com.openzeekr.app.util.CarNotifier.notifyAlert(
                 appCtx, com.openzeekr.app.util.CarNotificationCategory.SECURITY, title, text,
-                com.openzeekr.app.util.CarNotifier.LOCK_ALERT_ID, ongoing,
+                com.openzeekr.app.util.CarNotifier.LOCK_ALERT_ID, ongoing = retryId != null,
+                action = retryId?.let { com.openzeekr.app.ble.RelockStopReceiver.action(appCtx, it) },
             )
         },
         parkedInside = parkedProximityZone.inside,

@@ -9,6 +9,7 @@ import com.openzeekr.app.util.Logx
 import com.openzeekr.app.util.catchingFailure
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -74,8 +75,8 @@ class ProximityController(
     private val cloudLockState: suspend (vin: String, since: Long) -> LockState? = { _, _ -> null },
     /** Post / update a user-facing lock alert (SECURITY channel): the car couldn't lock (which part is
      *  open), it locked after you closed it, or it's still open after the watch window. Injected by Deps so
-     *  :core stays decoupled from CarNotifier; ongoing=true keeps the warning sticky while unresolved. */
-    private val notifyLockAlert: (title: String, text: String, ongoing: Boolean) -> Unit = { _, _, _ -> },
+     *  :core stays decoupled from CarNotifier. Only an active retry has a stop action. */
+    private val notifyLockAlert: (title: String, text: String, retryId: String?) -> Unit = { _, _, _ -> },
     /** The parked car's zone. Only a near-car RSSI sample may contribute the phone's location. */
     private val parkedZone: suspend (ParkingZoneCheck) -> Boolean? = { false },
     private val parkedInside: StateFlow<Boolean> = MutableStateFlow(false),
@@ -146,7 +147,28 @@ class ProximityController(
             clearLockAlert()
         }
     }
-    @Volatile private var relockJob: Job? = null
+    // The notification receiver and this controller both run on the application main thread.
+    private class RelockWatch(val id: String, val vin: String, val job: Job)
+    private var relockWatch: RelockWatch? = null
+
+    /** Cancel only this door-close retry. Never unlock, or change the auto-lock preference. */
+    internal fun stopRelockWatch(id: String): Boolean {
+        val active = relockWatch ?: return false
+        if (active.id != id || !active.job.isActive || active.vin != store.current().vin) return false
+        cancelRelockWatch()
+        Logx.d("prox", "walk-away retries stopped by user")
+        _state.value = _state.value.copy(lastAction = "Auto-lock retries stopped")
+        notifyLockAlert("Auto-lock stopped", "Check the doors and lock the car manually when ready.", null)
+        return true
+    }
+
+    private fun cancelRelockWatch() {
+        val active = relockWatch ?: return
+        relockWatch = null
+        active.job.cancel()
+        clearLockAlert()
+    }
+
     // Walk-away-lock event: emitted whenever a walk-away lock fires. ProximityService (for no-wake-up
     // phones) uses it to open a BALANCED active window that keeps the CPU up so a return is tracked without
     // depending on the (unavailable) motion edge. Wake-up phones ignore it.
@@ -200,7 +222,7 @@ class ProximityController(
         lockJob?.cancel(); lockJob = null
         reconnectJob?.cancel(); reconnectJob = null
         lockFollowUp.cancel()
-        relockJob = null
+        cancelRelockWatch()
         nearZoneJob?.cancel(); nearZoneJob = null
         firstNearZoneSample = true; lastNearZoneCheckMs = 0L; lastEntryLookupMs = null
         walkAwaySession.reset()
@@ -787,6 +809,7 @@ class ProximityController(
                 session.unlockOnApproach(targetVin, UNLOCK_ACK_TIMEOUT_MS) {
                     if (!approachUnlock.stillNear || !canUnlock(checkVehicle(Stage.BEFORE_SEND))) false
                     else {
+                        cancelRelockWatch()
                         lockFollowUp.cancel()
                         Logx.d("ctl", "event=COMMAND_REQUEST source=APPROACH action=UNLOCK transport=bluetooth")
                         sentAt = System.currentTimeMillis()
@@ -952,28 +975,30 @@ class ProximityController(
      * "still open" warning and does NOT arm. Single-flight. Holds a wakelock so the polls fire screen-off.
      */
     private fun startRelockWatch(reason: String, vin: String, initial: LockState, sentAt: Long, verification: Job) {
-        if (relockJob?.isActive == true) return
-        relockJob = scope.launch(verification) {
+        if (!verification.isActive || relockWatch?.job?.isActive == true) return
+        val id = java.util.UUID.randomUUID().toString()
+        val retryJob = scope.launch(verification, start = CoroutineStart.LAZY) {
             val wl = acquireRelockWakelock()
             try {
-                notifyNotLocked(initial)
+                unconfirmedAlert = null
+                notifyNotLocked(initial, id)
                 _state.value = _state.value.copy(
                     lastAction = "$reason · not locked (${initial.openParts.joinToString().ifEmpty { "retrying" }})")
                 val deadline = System.currentTimeMillis() + RELOCK_WATCH_MS
                 var since = sentAt
                 var st: LockState? = initial
                 while (isActive && System.currentTimeMillis() < deadline) {
-                    if (!lockEnabled(vin)) return@launch
+                    if (!lockEnabled(vin)) { clearLockAlert(); return@launch }
                     val retry = st?.anyOpen == false
                     if (retry) since = System.currentTimeMillis()
                     if (skipForExclusionZone("$reason relock") || (retry && !relock(reason, vin))) {
-                        notifyLockAlert("Auto-lock paused", "Lock the car manually if needed.", false)
+                        notifyLockAlert("Auto-lock paused", "Lock the car manually if needed.", null)
                         return@launch
                     }
                     delay(RELOCK_POLL_MS)
                     st = cloudLockState(vin, since)
                     ensureActive()
-                    if (!lockEnabled(vin)) return@launch
+                    if (!lockEnabled(vin)) { clearLockAlert(); return@launch }
                     if (st == null) continue
                     if (st.locked) {
                         Logx.d("prox", "$reason: car now LOCKED (watch) - done")
@@ -983,7 +1008,7 @@ class ProximityController(
                         fireWalkAwayLocked(reason, vin)
                         return@launch
                     }
-                    notifyNotLocked(st)   // update which parts are still open
+                    notifyNotLocked(st, id)   // update which parts are still open
                 }
                 Logx.w("prox", "$reason: still not locked after ${RELOCK_WATCH_MS / 60_000} min - giving up")
                 if (st == null) {
@@ -996,8 +1021,14 @@ class ProximityController(
                     lastAction = "$reason · NOT LOCKED (${st.openParts.joinToString().ifEmpty { "open" }}) ✗")
             } finally {
                 releaseSafetyWakelock(wl)
+                if (relockWatch?.id == id) {
+                    relockWatch = null
+                    if (!isActive) clearLockAlert()
+                }
             }
         }
+        relockWatch = RelockWatch(id, vin, retryJob)
+        retryJob.start()
     }
 
     /** Try BLE and then cloud. Return false if an exclusion zone stops the retry. */
@@ -1035,23 +1066,21 @@ class ProximityController(
 
     private fun showUnconfirmedLock(vin: String, since: Long) {
         unconfirmedAlert = vin to since
-        notifyLockAlert("Lock unconfirmed", "Check the car’s lock status.", false)
+        notifyLockAlert("Lock unconfirmed", "Check the car’s lock status.", null)
     }
 
-    private fun notifyNotLocked(st: LockState) {
+    private fun notifyNotLocked(st: LockState, id: String) {
         val parts = st.openParts.joinToString(", ")
-        if (st.openParts.isEmpty()) {
-            notifyLockAlert("Car not locked", "The car didn't lock - retrying.", true)
-        } else {
-            notifyLockAlert("Car not locked", "Close the $parts - the car can't lock while it's open.", true)
-        }
+        val message = if (st.openParts.isEmpty()) "Trying to lock the car again."
+            else "Close the $parts. ZeekrMate will try to lock the car again."
+        notifyLockAlert("Car not locked", message, id)
     }
 
-    private fun notifyLocked() = notifyLockAlert("Car locked", "The car is now locked.", false)
+    private fun notifyLocked() = notifyLockAlert("Car locked", "The car is now locked.", null)
 
     private fun notifyGaveUp(st: LockState) {
         val parts = st.openParts.joinToString(", ").ifEmpty { "it's still open" }
-        notifyLockAlert("Car still not locked", "Gave up after ${RELOCK_WATCH_MS / 60_000} min - $parts. Please lock it manually.", false)
+        notifyLockAlert("Car still not locked", "Gave up after ${RELOCK_WATCH_MS / 60_000} min - $parts. Please lock it manually.", null)
     }
 
     /** A longer self-releasing wakelock than [acquireSafetyWakelock], so the bounded watch-and-relock polls

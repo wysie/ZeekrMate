@@ -13,7 +13,10 @@ import android.media.AudioManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
-import com.openzeekr.app.config.ConfigStore
+import com.openzeekr.app.DepsHolder
+import com.openzeekr.app.ble.PassiveKeyTarget
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import com.openzeekr.app.util.Logx
 import com.openzeekr.core.R
 
@@ -32,9 +35,7 @@ import com.openzeekr.core.R
  * locked). If the phone is already unlocked there is nothing to force - the user can just use the app. The
  * activity owns the rest (the ~4 s listen window, the double-volume gesture, and the BLE lock/unlock).
  *
- * Self-contained on purpose: its own notification channel so it never borrows the car-alert channels, and
- * it reads [ConfigStore] directly rather than pulling in Deps (the unlock itself, which DOES need Deps, is
- * the activity's job).
+ * A live session or a matching advertisement must identify the selected car first.
  */
 object ForceUnlockManager {
 
@@ -44,6 +45,14 @@ object ForceUnlockManager {
     private const val NOTIF_ID = 0x0ED9
 
     @Volatile private var registered = false
+    private var rangeCheck: Job? = null
+    private var nearby: PassiveKeyTarget? = null
+    private const val EXTRA_DETECTED_AT = "detectedAt"
+
+    internal fun target(intent: Intent): PassiveKeyTarget? {
+        val at = intent.getLongExtra(EXTRA_DETECTED_AT, -1L)
+        return nearby?.takeIf { at >= 0 && android.os.SystemClock.elapsedRealtime() - at in 0L..LISTEN_WINDOW_MS }
+    }
 
     /**
      * Register the runtime `ACTION_SCREEN_ON` receiver. Idempotent and safe to call unconditionally on
@@ -55,7 +64,10 @@ object ForceUnlockManager {
         if (registered) return
         registered = true
         ensureChannel(app)
-        val filter = IntentFilter(Intent.ACTION_SCREEN_ON)
+        val filter = IntentFilter(Intent.ACTION_SCREEN_ON).apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
         // SCREEN_ON is a protected system broadcast, so no exported/NOT_EXPORTED choice matters, but keep
         // the modern overload's flag explicit for lint on API 33+.
         runCatching {
@@ -69,33 +81,32 @@ object ForceUnlockManager {
 
     private val screenOnReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
-            if (ctx == null || intent?.action != Intent.ACTION_SCREEN_ON) return
-            onScreenOn(ctx.applicationContext)
+            if (ctx == null) return
+            rangeCheck?.cancel()
+            nearby = null
+            if (intent?.action == Intent.ACTION_SCREEN_ON) onScreenOn(ctx.applicationContext)
+            else clearNotification(ctx)
         }
     }
 
     private fun onScreenOn(ctx: Context) {
-        // 1) feature flag
-        if (!ConfigStore.get(ctx).current().forceUnlockKeyCombo) return
+        val deps = (ctx.applicationContext as? DepsHolder)?.deps ?: return
         val keyguard = ctx.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager ?: return
-        // 2) a secure lock MUST exist (never arm on a phone anyone can just swipe into)
-        if (!keyguard.isDeviceSecure) {
-            Logx.d("forceunlock", "screen-on: no secure lock set - combo force-unlock stays off")
-            return
+        val audio = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        fun currentTarget(): PassiveKeyTarget? {
+            val cfg = deps.config.current()
+            if (!cfg.forceUnlockKeyCombo || !keyguard.isDeviceSecure || !keyguard.isDeviceLocked) return null
+            // Leave the volume buttons alone during calls, screening and ringing.
+            if (audio?.mode != AudioManager.MODE_NORMAL) return null
+            return deps.ble.passiveKeyTarget(cfg)
         }
-        // 3) phone must still be LOCKED right now (nothing to force if it's already unlocked)
-        if (!keyguard.isDeviceLocked) return
-        // 4) Don't hijack a screen that an incoming/active CALL woke - the call screen should show, not ours.
-        //    There's no API for WHY the screen turned on, so use the audio mode as a permission-free proxy
-        //    for ringing / in a call. This keeps the panel to power-button-style wakes (lift/tap-to-wake
-        //    still fire SCREEN_ON, but those are deliberate user wakes, so showing it there is fine).
-        val mode = (ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.mode ?: AudioManager.MODE_NORMAL
-        if (mode == AudioManager.MODE_RINGTONE || mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION) {
-            Logx.d("forceunlock", "screen-on during a call (audio mode=$mode) - not showing the panel")
-            return
+        val selected = currentTarget() ?: return
+        rangeCheck = deps.appScope.launch {
+            if (deps.ble.isCarPresent(selected.vin) && currentTarget() == selected) {
+                nearby = selected
+                launchViaFullScreenIntent(ctx)
+            }
         }
-        Logx.d("forceunlock", "screen-on while locked - opening the force-unlock listen window")
-        launchViaFullScreenIntent(ctx)
     }
 
     /**
@@ -109,6 +120,7 @@ object ForceUnlockManager {
      */
     private fun launchViaFullScreenIntent(ctx: Context) {
         val activityIntent = Intent(ctx, ForceUnlockActivity::class.java)
+            .putExtra(EXTRA_DETECTED_AT, android.os.SystemClock.elapsedRealtime())
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_HISTORY)
         val fullScreenPi = PendingIntent.getActivity(
             ctx, NOTIF_ID, activityIntent,
@@ -143,7 +155,6 @@ object ForceUnlockManager {
     }
 
     private fun ensureChannel(ctx: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val mgr = ctx.getSystemService(NotificationManager::class.java) ?: return
         if (mgr.getNotificationChannel(CHANNEL_ID) != null) return
         val channel = NotificationChannel(

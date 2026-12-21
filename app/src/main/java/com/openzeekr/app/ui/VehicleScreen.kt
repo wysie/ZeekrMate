@@ -1387,7 +1387,11 @@ internal fun ClimateSheet(
     val orderedSeats = (if (rightHandDrive) listOf(passenger, driver) else listOf(driver, passenger)) +
         listOf(rearLeft, rearRight, thirdLeft, thirdRight)
     val defrostOn = climate?.defrostOn == true
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet,
+    // Flush only on user dismissal. A vehicle switch or sign-out must discard pending edits.
+    ModalBottomSheet(onDismissRequest = {
+        orderedSeats.forEach { it.control.flush() }
+        onDismiss()
+    }, sheetState = sheet,
         containerColor = if (Brand.isStudio) Brand.bg else MaterialTheme.colorScheme.surface) {
         feedback()
         if (Brand.isStudio) {
@@ -1792,6 +1796,7 @@ internal class SeatControl(
     val heat: Int?, val cool: Int?,
     val heatRequested: Boolean, val coolRequested: Boolean,
     val cycleHeat: () -> Unit, val cycleCool: () -> Unit,
+    val flush: () -> Unit,
 )
 
 /** The level state and debounced commands of one seat; see [SeatCabinTile] for the rules. Shared by both looks. */
@@ -1808,10 +1813,10 @@ private fun rememberSeatControl(
     var heat by remember { mutableStateOf(seedHeat) }
     var cool by remember { mutableStateOf(seedCool) }
     var lastTouchMs by remember { mutableStateOf(0L) }
-    // Debounced target level: a burst of taps collapses to ONE command (the final level), sent after
-    // the taps settle - so cycling low/med/high/off sends just "off", not four queued commands.
-    var heatPending by remember { mutableStateOf<Int?>(null) }
-    var coolPending by remember { mutableStateOf<Int?>(null) }
+    val scope = rememberCoroutineScope()
+    val pending = remember(pos, scope) { PendingSeatChange(scope) }
+    val heatAllowed by rememberUpdatedState(showHeat)
+    val coolAllowed by rememberUpdatedState(showCool)
 
     LaunchedEffect(seedHeat, seedCool, lastTouchMs) {
         if (lastTouchMs != 0L) {
@@ -1828,7 +1833,7 @@ private fun rememberSeatControl(
             add(ServiceParameter("SH.$pos", "true"))
             add(ServiceParameter("SH.$pos.level", n.toString()))
             add(ServiceParameter("SH.$pos.duration", "15"))
-            if (showCool) add(ServiceParameter("SV.$pos", "false"))
+            if (coolAllowed) add(ServiceParameter("SV.$pos", "false"))
         },
     )
     fun sendCool(n: Int) = onCmd(
@@ -1838,42 +1843,23 @@ private fun rememberSeatControl(
             add(ServiceParameter("SV.$pos", "true"))
             add(ServiceParameter("SV.$pos.level", n.toString()))
             add(ServiceParameter("SV.$pos.duration", "15"))
-            if (showHeat) add(ServiceParameter("SH.$pos", "false"))
+            if (heatAllowed) add(ServiceParameter("SH.$pos", "false"))
         },
     )
-
-    // Each key change (a tap) cancels the previous delay, so only the settled final level is sent.
-    LaunchedEffect(heatPending, showHeat, showCool) {
-        val n = heatPending ?: return@LaunchedEffect
-        if (showHeat) {
-            delay(SEAT_DEBOUNCE_MS)
-            sendHeat(n)
-        }
-        heatPending = null
-    }
-    LaunchedEffect(coolPending, showHeat, showCool) {
-        val n = coolPending ?: return@LaunchedEffect
-        if (showCool) {
-            delay(SEAT_DEBOUNCE_MS)
-            sendCool(n)
-        }
-        coolPending = null
-    }
 
     return SeatControl(
         heat, cool, heat != seedHeat, cool != seedCool,
         cycleHeat = {
             val n = ((heat ?: 0) + 1) % 4; heat = n; if (n > 0 && showCool) cool = 0
             lastTouchMs = android.os.SystemClock.elapsedRealtime()
-            coolPending = null   // heat wins; sendHeat>0 also turns cooling off at the car
-            heatPending = n
+            pending.submit { if (heatAllowed) sendHeat(n) }
         },
         cycleCool = {
             val n = ((cool ?: 0) + 1) % 4; cool = n; if (n > 0 && showHeat) heat = 0
             lastTouchMs = android.os.SystemClock.elapsedRealtime()
-            heatPending = null
-            coolPending = n
+            pending.submit { if (coolAllowed) sendCool(n) }
         },
+        flush = pending::flush,
     )
 }
 
@@ -2099,10 +2085,8 @@ private fun writeTargetTemp(ctx: android.content.Context, selection: WidgetSelec
     }
 }
 
-// Seat heat/vent: how long after a tap we trust the UI over the (lagging) status readback, and how
-// long we wait for a burst of taps to settle before sending the single final level.
+// Hold the chosen seat level briefly while waiting for the car's report to catch up.
 private const val SEAT_OWN_WINDOW_MS = 6_000L
-private const val SEAT_DEBOUNCE_MS = 500L
 
 // Remembered fridge (ZAE) target temperature (°C). Like the A/C setpoint, the car doesn't report it,
 // so keep the last value. Default 5.0 (a normal fridge temp; the box also heats above the setpoint).

@@ -62,6 +62,7 @@ class RealDkSession(
     @Volatile override var establishedVin: String? = null
         private set
 
+    @Volatile private var frameVersion = DkProtocol.VER_ZEEKR
     @Volatile private var establishedCloudKeyId: String? = null
 
     private class SessionKeys(private val key: ByteArray, private val iv: ByteArray) {
@@ -117,6 +118,7 @@ class RealDkSession(
         if (isEstablished) return
         val cred = credentialProvider()
             ?: throw IllegalStateException("no DK credential provisioned (enrol + key-info first)")
+        frameVersion = DkProtocol.versionForVin(cred.vin)
         DkPayload.resetSeq()
         keys?.entryProbe?.close()
         keys = null
@@ -286,7 +288,7 @@ class RealDkSession(
      * or null if it couldn't be read. Throws only if 0x0102 fails to decrypt (wrong key).
      */
     private suspend fun connectConfirm(cred: DkCredential, rnd: ByteArray, connectKey: ByteArray, initState: Int): Int? {
-        val confirm = buildConfirmCodeNew(cred, rnd, initState)          // 47B plaintext
+        val confirm = buildConfirmCodeNew(cred, rnd, initState)
         val body = DkCrypto.aesCbcEncryptPkcs7(connectKey, DkCrypto.CBC_IV, confirm)
         val rx = exchangeRaw(DkProtocol.CMD_A2V_CONNECT_CONFIRM, body, false, DkProtocol.CMD_V2A_DK_STATUS)
         val status = try {
@@ -300,7 +302,7 @@ class RealDkSession(
     }
 
     /**
-     * Build the 43-byte `ConfirmCodePayloadNew` plaintext for 0x0101 (byte-exact per `p0/n` +
+     * Build the 43-byte (27-byte on Zeekr X) `ConfirmCodePayloadNew` plaintext for 0x0101 (byte-exact per `p0/n` +
      * `ConfirmCodePayloadNew.toBin`, VERIFIED by decrypting the stock 0x0101):
      *   nSeq(2) ‖ ts(4) ‖ initState(1) ‖ dkID(4) ‖ sha(8) ‖ phoneId(8) ‖
      *   phoneType(3) ‖ bigCalibHash(4) ‖ smallCalibHash(4) ‖ selfCalibHash(4) ‖ calibType(1)
@@ -309,16 +311,18 @@ class RealDkSession(
      *       phoneType = mobileCode bytes, big/smallCalibHash = SHA256(coef*Param)[0:4].
      * [initState] 0 = verify existing bond, 1 = first-time init / create bond.
      */
-    private fun buildConfirmCodeNew(cred: DkCredential, rnd: ByteArray, initState: Int): ByteArray {
+    internal fun buildConfirmCodeNew(cred: DkCredential, rnd: ByteArray, initState: Int): ByteArray {
         val nSeq = DkPayload.nextSeq(); val ts = DkPayload.timestamp()
         val digest = DkCrypto.sha256(rnd)
         val idx = digest[0].toInt() and 0x0f
         val sha = digest.copyOfRange(idx, idx + 8)
-        return DkPayload.wrap(nSeq, ts,
-            byteArrayOf((initState and 0xFF).toByte()) +   // initState
+        val head = byteArrayOf((initState and 0xFF).toByte()) +   // initState
             cred.dkIdBytes +           // dkID = hexToBytes(bookId) (4B, e.g. 8000a6af) — NOT numeric dkId
             sha +                      // sha (8B)
-            cred.phoneId8 +            // phoneId = deviceId[0:8]
+            cred.phoneId8              // phoneId = deviceId[0:8]
+        // BX1E uses a separate calibration exchange and omits the v3 calibration fields.
+        if (DkProtocol.isZeekrX(cred.vin)) return DkPayload.wrap(nSeq, ts, head)
+        return DkPayload.wrap(nSeq, ts, head +
             cred.phoneType3 +          // phoneType(3) = mobileCode bytes (stock p0/n)
             cred.bigCalibHash4 +       // bigCalibrationDataHash(4) = SHA256(coefBigParam)[0:4]
             cred.smallCalibHash4 +     // smallCalibrationDataHash(4) = SHA256(coefSmallParam)[0:4]
@@ -448,6 +452,7 @@ class RealDkSession(
      */
     fun reset() {
         ackScope.coroutineContext.cancelChildren()
+        frameVersion = DkProtocol.VER_ZEEKR
         establishedCloudKeyId = null
         establishedVin = null
         traffic?.close()
@@ -630,7 +635,7 @@ class RealDkSession(
         val plain = DkPayload.wrap(nSeq, ts, fullTail)
         Logx.d("dkframe", "-> ${hex(cmdId)} ${plain.size} bytes")
         val body = if (DkProtocol.isEncrypted(cmdId)) checkNotNull(keys).encrypt(plain) else plain
-        val frame = DkFrame(cmdId, instTypeFor(cmdId), body).encode()
+        val frame = DkFrame(cmdId, instTypeFor(cmdId), body).encode(frameVersion)
         return transport.write(cmdId, frame)
     }
 
@@ -666,7 +671,7 @@ class RealDkSession(
         try {
             Logx.d("dkframe", "-> ${hex(cmdId)} ${plainBody.size} bytes")
             val body = if (encrypt) checkNotNull(keys).encrypt(plainBody) else plainBody
-            val frame = DkFrame(cmdId, instTypeFor(cmdId), body).encode()
+            val frame = DkFrame(cmdId, instTypeFor(cmdId), body).encode(frameVersion)
             if (!transport.write(cmdId, frame)) throw IllegalStateException("write failed for cmd ${hex(cmdId)}")
             // Name the stalled step in the error so a tester's screenshot alone tells us WHERE the
             // handshake died (e.g. "sent 0x103, no 0x104" = cert exchange never came back).
@@ -758,7 +763,7 @@ class RealDkSession(
             0x10, 0x00,   // status 0x1000 = OK, as stock sends
         )
         val plain = nSeqTs + tail                    // plaintext (0xFFFE is not in the GCM set)
-        val frame = DkFrame(DkProtocol.CMD_A2V_ACK, DkProtocol.INST_ACK, plain).encode()
+        val frame = DkFrame(DkProtocol.CMD_A2V_ACK, DkProtocol.INST_ACK, plain).encode(frameVersion)
         transport.write(DkProtocol.CMD_A2V_ACK, frame)
     }
 

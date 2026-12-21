@@ -281,6 +281,8 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
     // mid-setup disconnect can CANCEL it — otherwise it blocks ~4 s on the notify-enable timeout and
     // then runs the DK handshake on an already-dead GATT ("write failed for 0x0101").
     @Volatile private var setupJob: Job? = null
+    // Guarded by the manager lock, including the requestMtu(false) fallback.
+    private var discoveryRequested = false
 
     // Bound fast retries to unexpected setup drops on this encounter.
     private var retryJob: Job? = null
@@ -476,6 +478,43 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         }
         Logx.d("ble", stats.summary())
         return null
+    }
+
+    /** Read-only range check for the volume shortcut. Never connect, arm proximity or
+     * replace a cached advertisement. The hardware filter alone only checks the VIN suffix. */
+    @SuppressLint("MissingPermission")
+    suspend fun isCarPresent(vin: String): Boolean {
+        if (vin.length != 17 || !hasKeyFor(vin) || !bluetoothAvailable) return false
+        fun connected() = state.value == State.SESSION_READY && session.establishedVin == vin
+        if (connected()) return true
+        val scanner = runCatching { adapter?.bluetoothLeScanner }.getOrNull() ?: return false
+        val seen = CompletableDeferred<Boolean>()
+        val stats = DiscoveryStats("volume")
+        val callback = object : ScanCallback() {
+            override fun onScanResult(callbackType: Int, result: ScanResult) {
+                if (!seen.isCompleted && candidate(result, stats)?.vin == vin) seen.complete(true)
+            }
+
+            override fun onBatchScanResults(results: MutableList<ScanResult>) {
+                results.forEach { onScanResult(ScanSettings.CALLBACK_TYPE_ALL_MATCHES, it) }
+            }
+
+            override fun onScanFailed(errorCode: Int) { seen.complete(false) }
+        }
+        return try {
+            val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
+            scanner.startScan(carScanFilters(), settings, callback)
+            val found = withTimeoutOrNull(2_000L) { seen.await() } == true
+            hasKeyFor(vin) && (found || connected())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: RuntimeException) {
+            Logx.w("ble", "Volume shortcut range check unavailable (${e.javaClass.simpleName})")
+            false
+        } finally {
+            seen.cancel()
+            runCatching { scanner.stopScan(callback) }
+        }
     }
 
     /** Search once alongside the offloaded listener. Only that listener receives MATCH_LOST,
@@ -814,6 +853,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         connectWatchdog = null
         setupJob?.cancel()
         setupJob = null
+        discoveryRequested = false
         notifyStep?.complete(false)
         notifyStep = null
         writeAck?.complete(false)
@@ -926,6 +966,8 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
 
         @SuppressLint("MissingPermission")
         private fun discover(g: BluetoothGatt) {
+            if (discoveryRequested) return
+            discoveryRequested = true
             if (!runCatching { g.discoverServices() }.getOrDefault(false)) {
                 failSetup(g, "Bluetooth service discovery could not start")
             }
@@ -933,7 +975,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
 
         override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
             synchronized(this@DkBleManager) {
-                if (g !== gatt || _state.value != State.CONNECTED || setupJob != null) return
+                if (g !== gatt || _state.value != State.CONNECTED || discoveryRequested || setupJob != null) return
                 if (status == BluetoothGatt.GATT_SUCCESS) maxChunk = (mtu - 3).coerceAtLeast(20)
                 discover(g)
             }
@@ -1141,7 +1183,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
 
     private fun onNotify(uuid: UUID, bytes: ByteArray) {
         val reasm = if (uuid.toString().equals(DkProtocol.CHAR_CH2_NOTIFY, true)) reasm2 else reasm1
-        val frameBytes = reasm.feed(bytes) ?: return
+        val frameBytes = reasm.feed(bytes, zeekrX = DkProtocol.isZeekrX(credential?.vin)) ?: return
         try {
             val f = DkFrame.decode(frameBytes)
             lastInboundMs = System.currentTimeMillis() // the car is talking = activity
@@ -1160,13 +1202,19 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         val g = gatt ?: return false
         val ch = (if (DkProtocol.isChannel2(cmd)) chWrite2 else chWrite1) ?: return false
         Logx.d("ble", "-> frame cmd=0x${cmd.toString(16)} ${DkProtocol.name(cmd)} ${framed.size}B")
-        for (chunk in DkFragmenter.split(framed, maxChunk)) {
+        // Keep writes paced by the local callback even for BX1E's write-without-response.
+        val isX = framed.getOrNull(1) == DkProtocol.VER_ZEEKR_X
+        val writeType = if (isX) BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+        val chunkSize = if (isX) minOf(maxChunk, DkProtocol.X_MAX_CHUNK) else maxChunk
+        for (chunk in DkFragmenter.split(framed, chunkSize)) {
+            if (g !== gatt) return false
             val ack = CompletableDeferred<Boolean>(); writeAck = ack
             val ok = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                g.writeCharacteristic(ch, chunk, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == android.bluetooth.BluetoothStatusCodes.SUCCESS
+                g.writeCharacteristic(ch, chunk, writeType) == android.bluetooth.BluetoothStatusCodes.SUCCESS
             } else {
                 @Suppress("DEPRECATION") run {
-                    ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                    ch.writeType = writeType
                     ch.value = chunk
                     g.writeCharacteristic(ch)
                 }

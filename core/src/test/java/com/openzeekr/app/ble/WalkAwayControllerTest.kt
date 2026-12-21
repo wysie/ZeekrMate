@@ -34,6 +34,8 @@ class WalkAwayControllerTest {
     private var cloud: ProximityController.LockState? = null
     private var checkDelayMs = 0L
     private var excluded = false
+    private var stopId: String? = null
+    private var alert = ""
 
     private fun exercise(block: TestScope.(ProximityController) -> Unit) = runTest {
         val key = PassiveKeyTarget(cfg.userId, cfg.accountUuid, cfg.baseUrl, cfg.vin, "phone", "key")
@@ -65,6 +67,8 @@ class WalkAwayControllerTest {
                 true
             },
             cloudLockState = { _, _ -> cloudReads++; cloud },
+            notifyLockAlert = { title, _, id -> alert = title; stopId = id },
+            clearLockAlert = { alert = ""; stopId = null },
             parkedZone = { excluded }, proximitySnapshot = snapshot,
             refreshForWalkAway = { checks++; delay(checkDelayMs); snapshot.value = parked; parked })
         mockStatic(SystemClock::class.java).use { clock ->
@@ -72,6 +76,53 @@ class WalkAwayControllerTest {
             controller.start()
             try { block(controller) } finally { controller.stop() }
         }
+    }
+
+    private fun TestScope.walkAwayWithOpenDoor(controller: ProximityController): String {
+        val now = System.currentTimeMillis()
+        controller.onVehicleLocked(cfg.vin, now - 90_000, manual = true)
+        readings.record(BluetoothLockReading(false, now - 4_000))
+        cloud = ProximityController.LockState(false, listOf("rear door"))
+        rssi = -56
+        runCurrent()
+        rssi = -81
+        advanceTimeBy(4_000)
+        assertEquals("Car not locked", alert)
+        return requireNotNull(stopId)
+    }
+
+    @Test fun stoppingDoorRetryAlsoSurvivesTheLinkDropping() = exercise { controller ->
+        val id = walkAwayWithOpenDoor(controller)
+        assertTrue(controller.stopRelockWatch(id))
+        assertFalse(controller.stopRelockWatch(id))
+        assertEquals("Auto-lock stopped", alert)
+        assertNull(stopId)
+        cloud = ProximityController.LockState(false, emptyList())
+        link.value = DkBleManager.State.IDLE
+        advanceTimeBy(60_000)
+        assertEquals(1, bluetoothLocks)
+        assertEquals(0, cloudLocks)
+        assertEquals(1, cloudReads)
+    }
+
+    @Test fun staleStopCannotCancelTheNextRetry() = exercise { controller ->
+        val id = walkAwayWithOpenDoor(controller)
+        controller.stop()
+        assertNull(stopId)
+        advanceTimeBy(6_000) // A new walk, beyond the existing five-second action cooldown.
+        controller.start()
+        val next = walkAwayWithOpenDoor(controller)
+        assertNotEquals(id, next)
+        assertFalse(controller.stopRelockWatch(id))
+        assertEquals(next, stopId)
+        cloud = ProximityController.LockState(false, emptyList())
+        advanceTimeBy(26_000)
+        assertEquals(3, bluetoothLocks)
+        cloud = ProximityController.LockState(true, emptyList())
+        advanceTimeBy(26_000)
+        assertEquals("Car locked", alert)
+        assertNull(stopId)
+        assertFalse(controller.stopRelockWatch(next))
     }
 
     @Test fun laterUnlockRestoresTheConnectedCheckAndLocksOnce() = exercise { controller ->

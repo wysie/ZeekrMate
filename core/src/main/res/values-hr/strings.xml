@@ -23,4 +23,5 @@
     <string name="proximity_notif_text">Održava vaš ključ povezanim za zaključavanje/otključavanje</string>
     <string name="proximity_channel_name">Digitalni ključ</string>
     <string name="walk_away_sentry_on">Sentry se uključio nakon zaključavanja pri udaljavanju</string>
+    <string name="notification_stop_auto_lock">Zaustavi automatsko zaključavanje</string>
 </resources>

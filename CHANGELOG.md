@@ -3,6 +3,16 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate · Unreleased
+
+- Bluetooth setup now ignores duplicate discovery callbacks. The digital key accepts only vehicle certificates signed by a trusted ECU issuer and keeps the existing per-car certificate checks.
+- Added experimental Bluetooth key support for Zeekr X vehicles with the BX platform code. Other cars, including the 009, keep their existing protocol.
+- The lock-screen volume shortcut appears only when the selected car is nearby. **Stop auto-lock** in a door-open warning ends retries for that departure.
+- Closing Climate now sends your last seat heating or ventilation choice even if you close the sheet immediately.
+- Physical activity permission is deferred until you have a digital key. The optional Android Auto bridge no longer needs permission to display over other apps.
+
+Adapted from [OpenZeekr 0.3.2](https://github.com/borconi/openzeekr/commit/437148a60f5e5fdc0fa9ac9c24ef69584b94ec9b), [Adam Reis’s certificate checks](https://github.com/borconi/openzeekr/pull/55) and [flatline-84’s stop action](https://github.com/borconi/openzeekr/pull/113).
+
 ## ZeekrMate 0.4.45
 
 - **Approach unlock in Phone mode.** When the Bluetooth lock reading expires, ZeekrMate can use a newer dashboard report to confirm the car is stationary, powered off and locked with all four doors closed. The report must be no more than 60 seconds old. This adds no polling.

@@ -18,11 +18,7 @@
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Wake + show the Wi-Fi enabler activity over the lock screen when the BT
-         handshake happens while the phone is locked and backgrounded. -->
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- Android 12+ -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
@@ -46,16 +42,6 @@
                 <action android:name="android.bluetooth.device.action.UUID" />
             </intent-filter>
         </receiver>
-
-        <activity
-            android:name="io.aawireless.wirelessaamanipulator.helpers.wifi.WifiEnableActivity"
-            android:exported="false"
-            android:excludeFromRecents="true"
-            android:noHistory="true"
-            android:showWhenLocked="true"
-            android:turnScreenOn="true"
-            android:launchMode="singleInstance"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <!-- Plain (non-foreground) started service. OpenZeekr already runs ONE foreground
              service (com.openzeekr.app.ble.ProximityService in :core) that keeps the app

@@ -23,4 +23,5 @@
     <string name="proximity_notif_text">Mantendo sua chave conectada para trancar/destrancar</string>
     <string name="proximity_channel_name">Chave digital</string>
     <string name="walk_away_sentry_on">O Sentry foi ativado após o travamento ao se afastar</string>
+    <string name="notification_stop_auto_lock">Parar o travamento automático</string>
 </resources>

@@ -23,4 +23,5 @@
     <string name="proximity_notif_text">Pitää avaimesi yhdistettynä lukitusta/avausta varten</string>
     <string name="proximity_channel_name">Digitaalinen avain</string>
     <string name="walk_away_sentry_on">Sentry käynnistyi auton lukkiuduttua poistuessasi</string>
+    <string name="notification_stop_auto_lock">Keskeytä automaattilukitus</string>
 </resources>

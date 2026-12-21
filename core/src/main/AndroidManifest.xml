@@ -59,6 +59,10 @@
             android:name="com.openzeekr.app.ble.BleScanReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name="com.openzeekr.app.ble.RelockStopReceiver"
+            android:exported="false" />
+
         <!-- Receives Activity Recognition transition updates (our own PendingIntent) → feeds the
              MotionMonitor still/moving state when there's no hardware motion sensor. -->
         <receiver

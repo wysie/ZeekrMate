@@ -23,4 +23,5 @@
     <string name="proximity_notif_text">Hoiab su võtit lukustamiseks/avamiseks ühendatuna</string>
     <string name="proximity_channel_name">Digivõti</string>
     <string name="walk_away_sentry_on">Sentry lülitus sisse pärast auto lukustumist eemaldumisel</string>
+    <string name="notification_stop_auto_lock">Peata automaatne lukustamine</string>
 </resources>

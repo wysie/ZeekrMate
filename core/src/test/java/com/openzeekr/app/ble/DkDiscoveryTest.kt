@@ -11,6 +11,10 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runTest
 import android.bluetooth.le.ScanRecord
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
@@ -190,6 +194,19 @@ class DkDiscoveryTest {
         verify(current, never()).close()
     }
 
+    @Test fun duplicateMtuCannotStartDiscoveryTwiceAndTheNextConnectionGetsItsOwnAttempt() {
+        repeat(2) {
+            radio.primeFromPresence(listOf(car))
+            val (gatt, callback) = openLink()
+            doReturn(true).`when`(gatt).discoverServices()
+            callback.onMtuChanged(gatt, 247, BluetoothGatt.GATT_SUCCESS)
+            callback.onMtuChanged(gatt, 517, BluetoothGatt.GATT_SUCCESS)
+            verify(gatt, times(1)).discoverServices()
+            assertEquals(State.CONNECTED, radio.state.value)
+            radio.disconnect()
+        }
+    }
+
     @Test fun discoveryRefusedReleasesClientEvenIfDisconnectThrows() {
         radio.primeFromPresence(listOf(car))
         val (gatt, callback) = openLink()
@@ -207,6 +224,34 @@ class DkDiscoveryTest {
         assertFalse(radio.reconnectLast())
         assertEquals(State.ERROR, radio.state.value)
         assertFalse(radio.reconnectLast())
+    }
+
+    @Test fun volumeShortcutChecksOnlyOurCarAndNeverStartsAConnection() = runTest {
+        mockConstruction(ScanSettings.Builder::class.java) { builder, _ ->
+            doReturn(builder).`when`(builder).setScanMode(anyInt())
+            doReturn(mock(ScanSettings::class.java)).`when`(builder).build()
+        }.use {
+            mockConstruction(ScanFilter.Builder::class.java) { builder, _ ->
+                doReturn(builder).`when`(builder).setManufacturerData(anyInt(), any(), any())
+                doReturn(mock(ScanFilter::class.java)).`when`(builder).build()
+            }.use {
+                assertFalse(radio.isCarPresent(TestCar.OTHER_VIN))
+                verifyNoInteractions(scanner)
+                val check = async(start = CoroutineStart.UNDISPATCHED) { radio.isCarPresent(TestCar.VIN) }
+                val callback = ArgumentCaptor.forClass(ScanCallback::class.java)
+                verify(scanner).startScan(anyList(), any(ScanSettings::class.java), callback.capture())
+                callback.value.onScanResult(1, other)
+                assertFalse(check.isCompleted)
+                callback.value.onScanResult(1, car)
+                assertTrue(check.await())
+                verify(scanner).stopScan(callback.value)
+                assertEquals(State.IDLE, radio.state.value)
+                assertFalse(radio.carInRange)
+                assertFalse(radio.reconnectLast())
+                assertFalse(radio.isCarPresent(TestCar.VIN)) // timeout without a fresh advert
+                verify(scanner, times(2)).stopScan(any(ScanCallback::class.java))
+            }
+        }
     }
 
     @Test fun foregroundScanSkipsWrongCarAndIgnoresLateScanErrors() {

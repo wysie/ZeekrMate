@@ -666,9 +666,9 @@
     <string name="setup_force_title">Lock-screen volume shortcut</string>
     <string name="setup_force_subtitle">Double-press volume up to unlock the car, volume down to lock it - from the lock screen.</string>
     <string name="setup_force_needs_secure">Needs a secure screen lock (PIN, pattern or password). Set one in system settings to use this.</string>
-    <string name="setup_force_explain">For ~4 s after the screen turns on while locked, a double-press of volume up unlocks (or volume down locks) the car over the BLE key - without unlocking the phone.</string>
+    <string name="setup_force_explain">When you wake your locked phone near the car, the shortcut appears for about 4 seconds. Double-press volume up to unlock the car or volume down to lock it.</string>
     <string name="setup_force_dialog_title">Enable lock-screen car control?</string>
-    <string name="setup_force_dialog_body">Anyone who is holding this phone while it is locked, and who knows the gesture (double-press volume up to unlock, volume down to lock), can control the car WITHOUT unlocking the phone.\n\nThe window is only open for about 4 seconds each time the screen turns on while locked, and it closes the moment you unlock the phone or the screen turns off. Only enable this if you accept that trade-off.</string>
+    <string name="setup_force_dialog_body">Anyone who is holding this phone while it is locked, and who knows the gesture (double-press volume up to unlock, volume down to lock), can control the car WITHOUT unlocking the phone.\n\nThe window opens for about 4 seconds when your locked phone detects the car nearby, and it closes the moment you unlock the phone or the screen turns off. Only enable this if you accept that trade-off.</string>
     <string name="setup_force_enabled_snack">Enabled - double-press volume up to unlock, down to lock</string>
     <string name="setup_enable">Enable</string>
     <string name="setup_cancel">Cancel</string>

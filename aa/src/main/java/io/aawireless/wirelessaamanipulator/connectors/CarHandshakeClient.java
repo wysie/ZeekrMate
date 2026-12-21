@@ -172,12 +172,21 @@ public class CarHandshakeClient extends Thread {
     @Override
     public void run() {
 
-        // The BT handshake exists to hand off to the car's Wi-Fi hotspot, so Wi-Fi must
-        // be on. Turn it on now if the user has it off (silent pre-Q; prompts on 10+).
+        // Avoid opening the car's projection channel until the Wi-Fi handoff is possible.
         try {
-            io.aawireless.wirelessaamanipulator.helpers.wifi.WifiEnabler.ensureEnabled(mContext);
-        } catch (Exception e) {
-            Log.w(TAG, "WifiEnabler.ensureEnabled failed", e);
+            if (!io.aawireless.wirelessaamanipulator.helpers.wifi.WifiEnabler.awaitEnabled(mContext)) {
+                if (!stop) AppStatus.setAdvice("Turn on Wi-Fi and reconnect Android Auto.");
+                closeCurrentSocketQuietly();
+                return;
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            closeCurrentSocketQuietly();
+            return;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Unable to check Wi-Fi", e);
+            closeCurrentSocketQuietly();
+            return;
         }
 
         long backoff = BACKOFF_START_MS;

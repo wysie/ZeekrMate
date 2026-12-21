@@ -23,4 +23,5 @@
     <string name="proximity_notif_text">Udržuje váš klíč připojený pro zamykání/odemykání</string>
     <string name="proximity_channel_name">Digitální klíč</string>
     <string name="walk_away_sentry_on">Režim Sentry se zapnul po zamknutí při odchodu</string>
+    <string name="notification_stop_auto_lock">Zastavit automatické zamykání</string>
 </resources>

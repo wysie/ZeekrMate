@@ -23,4 +23,5 @@
     <string name="proximity_notif_text">Qed iżomm iċ-ċavetta tiegħek konnessa għas-sakkar/ftuħ</string>
     <string name="proximity_channel_name">Ċavetta diġitali</string>
     <string name="walk_away_sentry_on">Sentry nxtegħel wara li l-karozza ssakkret meta tbegħedt</string>
+    <string name="notification_stop_auto_lock">Waqqaf l-illokkjar awtomatiku</string>
 </resources>
