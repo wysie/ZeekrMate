@@ -57,6 +57,7 @@ class WalkAwayControllerTest {
         val parked = VehicleSnapshot(cfg.vin, VehicleStatusBean(updateTime = System.currentTimeMillis(),
             basicVehicleStatus = BasicVehicleStatusVo(speed = 0, engineStatus = "engine-off"),
             additionalVehicleStatus = AdditionalStatusVo(drivingSafetyStatus = DrivingSafetyStatusVo(centralLockingStatus = "0"))))
+        val snapshot = MutableStateFlow<VehicleSnapshot?>(null)
         val controller = ProximityController(mock(Context::class.java), store, mock(DkLockController::class.java),
             radio, motion, this, cloudLock = {
                 cloudLocks++
@@ -64,8 +65,8 @@ class WalkAwayControllerTest {
                 true
             },
             cloudLockState = { _, _ -> cloudReads++; cloud },
-            parkedZone = { excluded }, proximitySnapshot = { if (checks > 0) parked else null },
-            refreshForWalkAway = { checks++; delay(checkDelayMs); parked })
+            parkedZone = { excluded }, proximitySnapshot = snapshot,
+            refreshForWalkAway = { checks++; delay(checkDelayMs); snapshot.value = parked; parked })
         mockStatic(SystemClock::class.java).use { clock ->
             clock.`when`<Long> { SystemClock.elapsedRealtime() }.thenAnswer { currentTime + 10_000L }
             controller.start()

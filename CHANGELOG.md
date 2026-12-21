@@ -3,6 +3,12 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.44
+
+- **Approach unlock in Phone mode.** If you walk up and stop at the door after the Bluetooth lock reading expires, ZeekrMate now waits up to 10 seconds for a fresh report from the same key. A current reading adds no delay.
+- **A final distance check.** After a delayed report, your phone checks that you’re still close and the doors are locked and closed. Walking away, disconnecting or opening a door cancels the attempt. If the checks time out, you can still unlock manually.
+- **No extra cloud polling.** While you stand still, the phone listens for the car’s next Bluetooth report. BLE logs now show when the wait starts and how it ends.
+
 ## ZeekrMate 0.4.43
 
 - **Walk-away locking in Phone mode.** If the car locks while you’re nearby and then reports a fresh unlock over Bluetooth, ZeekrMate checks again when you walk away. Approach unlock stays paused until you leave.

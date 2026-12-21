@@ -136,8 +136,11 @@ internal class BluetoothEntryProbe {
     private fun publish(report: BluetoothEntryReport) {
         walkAway.record(report.lock)
         val previous = latest.value
+        // The 009 can stay silent for minutes while locked. Preserve the identity of
+        // the observed sequence across silence, never the age of the lock reading.
+        // An unlocked, mixed, missing or out-of-order report breaks the sequence.
         latest.value = if (report.lock?.locked == true && previous?.lock?.locked == true &&
-            previous.lock.freshAt(report.receivedAtMs) && report.lock.reportedAtMs >= previous.lock.reportedAtMs
+            report.lock.reportedAtMs >= previous.lock.reportedAtMs
         ) report.copy(firstLockedReading = previous.firstLockedReading) else report
         if (!Logx.isBleEnabled) return
         with(report) {

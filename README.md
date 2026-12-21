@@ -264,6 +264,12 @@ distant reading. It checks motion when available and rechecks the lock just
 before sending. A reconnect, door opening, unlock or inconsistent lock report
 breaks the sequence. The phone makes one unlock attempt per approach.
 
+If you walk up and stop at the door after the Bluetooth lock reading expires,
+the phone waits up to 10 seconds for the same key to report the car locked
+again. While you stand still, it listens for that report without polling.
+It checks that you’re still close before unlocking. Walking away cancels the
+wait. If the checks time out, use manual unlock or approach again.
+
 Bluetooth signal strength cannot establish whether you are inside the car.
 If the key first connects at the door or the car gives no usable lock report,
 use manual Bluetooth unlock. The next approach needs new evidence of movement

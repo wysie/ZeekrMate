@@ -1,9 +1,12 @@
 package com.openzeekr.app.ble
 
+import com.openzeekr.app.ble.ApproachVehicleCheck.State
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
@@ -12,6 +15,8 @@ import kotlinx.coroutines.launch
 internal class ApproachUnlock {
     private var job: Job? = null
     val active get() = job?.isActive == true
+    var waitingForReport = false
+        private set
     var wanted = false
         private set
 
@@ -24,12 +29,30 @@ internal class ApproachUnlock {
         else range.value = if (ready && near) Range.NEAR else Range.WAITING
     }
 
-    suspend fun awaitReturnSignal(timeoutMs: Long): Boolean {
-        if (!wanted) return false
-        // Wait for another reading after the signal left the near range.
-        range.value = Range.WAITING
-        return withTimeoutOrNull(timeoutMs) { range.first { it != Range.WAITING } } == Range.NEAR && wanted
+    /** Listen to the existing key and safety signals. A stationary phone can idle
+     * until the report arrives. Leaving range ends this attempt immediately. */
+    suspend fun awaitLock(timeoutMs: Long, checks: Flow<State>): State {
+        waitingForReport = true
+        try {
+            return withTimeoutOrNull(timeoutMs) {
+                combine(checks, range) { state, signal ->
+                    if (signal == Range.LEFT) State.NO_APPROACH else state
+                }.first { it != State.WAITING_FOR_LOCK }
+            } ?: State.STALE
+        } finally {
+            waitingForReport = false
+        }
     }
+
+    suspend fun awaitReturnSignal(timeoutMs: Long, samples: Int = 1): Boolean =
+        withTimeoutOrNull(timeoutMs) {
+            repeat(samples) {
+                if (!wanted) return@withTimeoutOrNull false
+                range.value = Range.WAITING
+                if (range.first { it != Range.WAITING } != Range.NEAR) return@withTimeoutOrNull false
+            }
+            wanted
+        } == true
 
     val stillNear get() = wanted && range.value == Range.NEAR
 

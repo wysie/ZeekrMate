@@ -234,7 +234,7 @@ class Deps(context: Context) {
         clearLockAlert = {
             com.openzeekr.app.util.CarNotifier.cancelAlert(appCtx, com.openzeekr.app.util.CarNotifier.LOCK_ALERT_ID)
         },
-        proximitySnapshot = { vehicleState.snapshot.value },
+        proximitySnapshot = vehicleState.snapshot,
         refreshForWalkAway = { vin ->
             if (config.current().vin == vin) encounterZoneRead.result(recheckParkingOnEncounter(walkAway = true))
             else null

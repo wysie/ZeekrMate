@@ -12,6 +12,9 @@ internal class ApproachPath {
     private var evidence: Evidence? = null
 
     class Evidence(private val period: BluetoothLockReading, private val lastFar: Long) {
+        var reachedDoor = false
+            internal set
+
         fun matches(report: BluetoothEntryReport, tick: Long) =
             report.firstLockedReading === period && tick - lastFar in 0L..20_000L
     }
@@ -22,9 +25,11 @@ internal class ApproachPath {
         distant.reset()
     }
 
-    fun observe(tick: Long, now: Long, report: BluetoothEntryReport?, far: Boolean, moving: Boolean) {
+    fun observe(tick: Long, now: Long, report: BluetoothEntryReport?, far: Boolean, moving: Boolean,
+                near: Boolean = false, still: Boolean = false) {
         val first = report?.firstLockedReading
-        if (first == null || !moving || report.lock?.freshAt(now) != true || !report.lock.locked) {
+        // An expired report can anchor the walk, but can never authorize an unlock.
+        if (first == null || report.lock?.locked != true || report.lock.reportedAtMs !in 1L..now) {
             reset()
             return
         }
@@ -32,7 +37,13 @@ internal class ApproachPath {
             reset()
             period = first
         }
+        // Stopping is allowed only after walking all the way into the close range.
+        if (!moving && !(still && near && evidence?.reachedDoor == true)) {
+            reset()
+            return
+        }
         if (distant.sample(tick, far)) evidence = Evidence(first, tick)
+        evidence?.reachedDoor = near
     }
 
     fun take(): Evidence? = evidence.also { reset() }
@@ -44,11 +55,11 @@ internal class ApproachVehicleCheck(
     private val vin: String,
     private val evidence: ApproachPath.Evidence?,
 ) {
-    enum class State { BLE_LOCKED, NO_APPROACH, MOTION_BLOCKED, DOOR_OPEN, PARKED_LOCKED, UNLOCKED, IN_USE, INCOMPLETE, STALE, UNAVAILABLE }
-    enum class Stage { CHECK, BEFORE_SEND }
+    enum class State { BLE_LOCKED, WAITING_FOR_LOCK, NO_APPROACH, MOTION_BLOCKED, DOOR_OPEN, PARKED_LOCKED, UNLOCKED, IN_USE, INCOMPLETE, STALE, UNAVAILABLE }
+    enum class Stage { CHECK, RECHECK, BEFORE_SEND }
 
     fun state(stage: Stage, entry: BluetoothEntryReport?, snapshot: VehicleSnapshot?,
-              moving: Boolean, now: Long, tick: Long): State {
+              moving: Boolean, now: Long, tick: Long, waitingSince: Long? = null): State {
         val lock = entry?.lock
         val cached = snapshot?.takeIf { it.vin == vin && it.error == null }
         val status = cached?.status
@@ -57,10 +68,17 @@ internal class ApproachVehicleCheck(
         val basic = status?.basicVehicleStatus
         val safety = status?.additionalVehicleStatus?.drivingSafetyStatus
         val checkDoors = recent && lock != null && at / 1000 >= lock.reportedAtMs / 1000
+        val approach = entry != null && evidence?.matches(entry, tick) == true
+        val canWait = stage != Stage.BEFORE_SEND && approach && evidence?.reachedDoor == true &&
+            lock?.locked == true && lock.reportedAtMs in 1L..now
+        // A delayed packet from before the wait cannot finish it. Vehicle times
+        // have one-second resolution, so include the second the wait began.
+        val fresh = lock != null && lock.freshAt(now) &&
+            (waitingSince == null || lock.reportedAtMs / 1000 >= waitingSince / 1000)
         val result = when {
             entry == null -> State.UNAVAILABLE
             lock == null -> State.INCOMPLETE
-            !lock.freshAt(now) -> State.STALE
+            !fresh && !canWait -> State.STALE
             !lock.locked -> State.UNLOCKED
             !moving -> State.MOTION_BLOCKED
             recent && inUseTrigger(basic?.speed, basic?.engineStatus) != null -> State.IN_USE
@@ -69,7 +87,8 @@ internal class ApproachVehicleCheck(
             checkDoors && safety != null && listOf(safety.doorOpenStatusDriver, safety.doorOpenStatusPassenger,
                 safety.doorOpenStatusDriverRear, safety.doorOpenStatusPassengerRear).any { reportedPanelOpen(it) == true } ->
                 State.DOOR_OPEN
-            evidence?.matches(entry, tick) != true -> State.NO_APPROACH
+            !approach -> State.NO_APPROACH
+            !fresh -> State.WAITING_FOR_LOCK
             else -> State.BLE_LOCKED
         }
         if (Logx.isBleEnabled) ProximityDiagnostics.approach(vin, snapshot, now, stage, result, lock)

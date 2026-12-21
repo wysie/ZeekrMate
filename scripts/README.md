@@ -29,8 +29,9 @@ To check Camp Mode, refresh the vehicle before and after switching it on while p
 
 For a missed unlock, look for `event=APPROACH_CHECK`. The phone checks the connected key at `CHECK` and again at `BEFORE_SEND` if the approach qualifies. `BLE_LOCKED` means the lock and approach checks passed. Only the subsequent command receipt can confirm that the car acknowledged an unlock.
 
-- `NO_APPROACH` means the phone could not establish a recent distant-to-close sequence while the car stayed locked on the same Bluetooth connection.
-- `MOTION_BLOCKED` means the phone detected vehicle travel or its available motion sensor did not indicate movement.
+- `WAITING_FOR_LOCK` means the walk qualified but the last Bluetooth lock reading expired. The phone allows up to 10 seconds for a new locked report on the same connection and another proximity check. Look for `RECHECK`, the elapsed wait in `D/prox`, and finally `BEFORE_SEND`. Timing out skips this approach.
+- `NO_APPROACH` means the phone could not establish or reconfirm a recent distant-to-close sequence while the car stayed locked on the same Bluetooth connection.
+- `MOTION_BLOCKED` means the phone detected vehicle travel or its available motion sensor did not indicate movement. You can stop once you reach the close range on foot.
 - `UNAVAILABLE`, `INCOMPLETE` and `STALE` describe missing, ambiguous or expired Bluetooth data.
 - `IN_USE` includes a `trigger` for speed, engine status or both. `DOOR_OPEN` and `UNLOCKED` also stop the attempt. The phone can use an existing dashboard reading to stop an unlock. `reportAgeMs` measures the age of that vehicle report and `checkAgeMs` measures time since the phone checked.
 
@@ -40,6 +41,6 @@ While BLE logging is on, ZeekrMate checks the selected key’s settings when a s
 
 **Bluetooth report** in **Digital key → Car** shows the last report received for the connected key. Each feature reads On when both its switch and its automatic setting are on. Disconnecting clears the panel. **Refresh cloud** checks the cloud key list. Bluetooth updates arrive independently.
 
-With BLE logging enabled, `source=bluetooth` records the four settings flags and the lock summary. Both these entries and `APPROACH_CHECK` include `bleLocked` and `bleReportAgeMs`, measured from the car’s Bluetooth timestamp. At an approach, compare them with the separate cloud fields `locked` and `reportAgeMs`. A lock reading older than 60 seconds is diagnostic only. Mixed or unsupported door readings appear as `unknown`. A lock change alone cannot identify who initiated it.
+With BLE logging enabled, `source=bluetooth` records the four settings flags and the lock summary. Both these entries and `APPROACH_CHECK` include `bleLocked` and `bleReportAgeMs`, measured from the car’s Bluetooth timestamp. At an approach, compare them with the separate cloud fields `locked` and `reportAgeMs`. A lock reading older than 60 seconds cannot authorize an unlock. Mixed or unsupported door readings appear as `unknown`. A lock change alone cannot identify who initiated it.
 
 Opening the panel leaves the active mode unchanged. Tapping **Use car control** accepts a single report from the same connected key with all four flags on and an age under 60 seconds. An explicit cloud switch conflict blocks activation. Without a recent report, the app rechecks both cloud switches before activating Car mode.
