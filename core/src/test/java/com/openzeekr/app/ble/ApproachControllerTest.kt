@@ -154,6 +154,160 @@ class ApproachControllerTest {
         assertEquals(0, statusReads)
     }
 
+    private fun TestScope.resumeWalking() {
+        motion.value = Motion.MOVING
+        checkNotNull(onStep).invoke()
+        runCurrent()
+    }
+
+    @Test fun replay009At185634AfterAnIdleBluetoothConnection() = exercise(initialAge = 291_325) { controller ->
+        dashboard.value = parkedReport(age = 329_906)
+        motion.value = Motion.STILL
+        advanceTimeBy(50_000)
+        // The first value on wake belongs to the previous asynchronous read.
+        // Hold each subsequent measurement until the next one in the trace.
+        signal = -95
+        resumeWalking()
+        signal = -72
+        advanceTimeBy(3_001)
+        signal = -74
+        advanceTimeBy(1_997)
+        motion.value = Motion.STILL // 18:56:32.323 to 18:56:32.801
+        advanceTimeBy(478)
+        resumeWalking()
+        advanceTimeBy(518)
+        reading(age = 1_319)
+        advanceTimeBy(210)
+        signal = -56
+        advanceTimeBy(392)
+        reading(age = 921)
+        for (level in listOf(-59, -59, -58, -57, -59, -60, -63, -62)) {
+            signal = level
+            advanceTimeBy(202)
+        }
+        assertEquals(1, writes.size)
+        assertTrue(writes.single() in 57_204L..58_210L)
+        assertTrue(controller.isUnlocked)
+        assertEquals(1, zoneChecks)
+        assertEquals(0, statusReads)
+        advanceTimeBy(6_000)
+        assertEquals(1, writes.size)
+    }
+
+    @Test fun oneCachedDistantSampleBeforeSleepCannotUnlockInside() = exercise(initialAge = 2_000) { controller ->
+        motion.value = Motion.STILL
+        advanceTimeBy(50_000)
+        signal = -95
+        resumeWalking()
+        assertNull(controller.state.value.rawRssi)
+        signal = -55
+        advanceTimeBy(5_000)
+        assertTrue(writes.isEmpty())
+        assertEquals(0, zoneChecks)
+    }
+
+    @Test fun movingFromTheEdgeRequiresTheFullSignalGainAtTheDoor() = exercise(initialAge = 2_000) {
+        signal = -72
+        advanceTimeBy(3_000)
+        signal = -65
+        advanceTimeBy(2_000)
+        assertTrue(writes.isEmpty())
+        signal = -56
+        advanceTimeBy(600)
+        signal = -65
+        advanceTimeBy(2_000)
+        assertTrue(writes.isEmpty())
+        signal = -56
+        advanceTimeBy(2_000)
+        assertEquals(1, writes.size)
+    }
+
+    @Test fun cabinSignalFluctuationsWithoutADistantWalkDoNotUnlock() = exercise(initialAge = 2_000) {
+        signal = -69
+        advanceTimeBy(3_000)
+        signal = -74
+        advanceTimeBy(400)
+        signal = -55
+        advanceTimeBy(4_000)
+        assertTrue(writes.isEmpty())
+        assertEquals(0, zoneChecks)
+    }
+
+    @Test fun strongerDoorSignalStillRequiredAfterWaitingForLock() = exercise {
+        signal = -72
+        advanceTimeBy(2_000)
+        signal = -56
+        advanceTimeBy(2_000)
+        assertEquals(1, statusReads)
+        signal = -65
+        advanceTimeBy(600)
+        reading()
+        advanceTimeBy(1_000)
+        assertTrue(writes.isEmpty())
+        signal = -56
+        advanceTimeBy(1_000)
+        assertEquals(1, writes.size)
+    }
+
+    @Test fun manualUnlockSupersedesWalkFromTheEdge() = exercise { controller ->
+        signal = -72
+        advanceTimeBy(2_000)
+        signal = -56
+        advanceTimeBy(2_000)
+        assertEquals(1, statusReads)
+        controller.onManualDoorCommand(cfg.vin)
+        reading()
+        advanceTimeBy(2_000)
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun enteringAndRelockingAfterAnEdgeReadingCancelsTheApproach() = exercise(initialAge = 2_000) {
+        signal = -72
+        advanceTimeBy(2_000)
+        reading(locks = 0x55)
+        reading()
+        signal = -55
+        advanceTimeBy(4_000)
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun vehicleMotionAtTheDoorBlocksAnEdgeApproach() = exercise(initialAge = 2_000) {
+        signal = -72
+        advanceTimeBy(2_000)
+        inVehicle.value = true
+        signal = -55
+        advanceTimeBy(2_000)
+        inVehicle.value = false
+        advanceTimeBy(2_000)
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun idleBreaksTheWalkBeforeResumingInside() = exercise(initialAge = 2_000) {
+        signal = -72
+        advanceTimeBy(3_000)
+        motion.value = Motion.STILL
+        advanceTimeBy(5_000)
+        val idleSamples = samples
+        advanceTimeBy(5_000)
+        assertEquals(idleSamples, samples)
+        signal = -57
+        resumeWalking()
+        advanceTimeBy(3_000)
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun collectFreshDistantReadingsQuicklyThenEaseOff() = exercise(initialAge = 2_000) {
+        signal = -89
+        advanceTimeBy(1_501)
+        assertTrue(samples >= 3)
+        advanceTimeBy(4_500)
+        val afterBurst = samples
+        advanceTimeBy(30_000)
+        assertTrue(samples - afterBurst <= 11)
+        assertTrue(writes.isEmpty())
+        assertEquals(0, statusReads)
+    }
+
     @Test fun replay009At180139GetsOneStatusReadWhileTheKeyIsSilent() = exercise(initialAge = 90_029) {
         // The last walk-away was verified 87.5 s earlier. Neither cached lock can authorize entry.
         dashboard.value = parkedReport(age = 88_703)

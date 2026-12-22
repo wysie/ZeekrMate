@@ -15,6 +15,8 @@ import kotlinx.coroutines.launch
 internal class ApproachUnlock {
     private var job: Job? = null
     val active get() = job?.isActive == true
+    var doorOffsetDb = 0
+        private set
     var waitingForReport = false
         private set
     var wanted = false
@@ -56,8 +58,9 @@ internal class ApproachUnlock {
 
     val stillNear get() = wanted && range.value == Range.NEAR
 
-    fun start(scope: CoroutineScope, attempts: suspend CoroutineScope.() -> Unit) {
+    fun start(scope: CoroutineScope, doorOffsetDb: Int = 0, attempts: suspend CoroutineScope.() -> Unit) {
         if (active) return
+        this.doorOffsetDb = doorOffsetDb
         range.value = Range.NEAR
         wanted = true
         val next = scope.launch(start = CoroutineStart.LAZY, block = attempts)

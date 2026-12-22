@@ -155,6 +155,40 @@ class ApproachVehicleCheckTest {
         assertNull(path.take())
     }
 
+    @Test fun replay009At185634WithOnlyTheRecordedSamples() {
+        // Elapsed ms from motion wake, raw RSSI and filtered RSSI. Omit the
+        // cached -95 on wake. There are just two live readings before the door.
+        val trace = listOf(
+            Triple(3001, -72, -80), Triple(6002, -74, -76), Triple(6204, -56, -64),
+            Triple(6406, -56, -59), Triple(6607, -59, -59), Triple(6809, -59, -59),
+            Triple(7012, -58, -58), Triple(7214, -57, -57), Triple(7416, -59, -58),
+        )
+        val first = bluetooth(age = 291_325)
+        val cloud = report(at = now - 322_690)
+        for (samples in listOf(trace, trace.drop(1))) {
+            val path = ApproachPath()
+            val arrival = ApproachArrival()
+            val permitted = mutableListOf<Int>()
+            for ((time, raw, filtered) in samples) {
+                val tick = time.toLong()
+                val entry = if (time < 5994) first else first.copy(
+                    receivedAtMs = now + if (time < 6596) 5994 else 6596,
+                    lock = BluetoothLockReading(true, now + if (time < 6596) 4675 else 5675),
+                )
+                val far = maxOf(raw, filtered) <= -75
+                val near = minOf(raw, filtered) >= -65 + path.doorOffsetDb
+                path.observe(tick, now + tick, entry, far, moving = true, near = near,
+                    withinEdge = maxOf(raw, filtered) <= -75 + ApproachPath.EDGE_DB)
+                if (arrival.sample(tick, near, far, eligible = true, blocked = false)) {
+                    val check = ApproachVehicleCheck(vin, path.take())
+                    val state = check.state(Stage.CHECK, entry, cloud, true, now + tick, tick)
+                    if (arrival.permitsUnlock(vin, state)) permitted += time
+                }
+            }
+            assertEquals(if (samples == trace) listOf(7416) else emptyList<Int>(), permitted)
+        }
+    }
+
     @Test fun replay009ApproachWithChangeOnlyStatusAndOlderCloudReport() {
         // Measured raw and smoothed pairs with elapsed times. This log predates
         // Bluetooth lock logging, so exercise each possible lock interpretation.

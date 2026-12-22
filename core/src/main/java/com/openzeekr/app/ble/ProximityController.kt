@@ -40,8 +40,8 @@ import kotlin.math.pow
  *  - **Hysteresis**: a walk-away needs sustained far readings. After an automatic lock decision,
  *    a return needs repeated near readings before it can supersede the departure.
  *  - **Cooldown**: after any action, ignore new triggers for [ACTION_COOLDOWN_MS].
- *  - **Adaptive cadence**: briefly sample at least every 500 ms for a possible walk-away
- *    on an active connection. Motion and distance otherwise determine the interval.
+ *  - **Adaptive cadence**: briefly sample at least every 500 ms at the start of a walk
+ *    or for a possible departure. Motion and distance otherwise determine the interval.
  *
  * A sustained link loss follows the separate walk-away fallback after its reconnect grace period.
  *
@@ -349,7 +349,8 @@ class ProximityController(
                 pendingDepartureVin = null
             }
             if (dropped == null && stillIdle()) { idleUntilWalking(linkState); continue }
-            if (stillIdling) {
+            val resuming = stillIdling
+            if (resuming) {
                 stillIdling = false
                 _wakeLockNeeded.value = true   // walking again: bring-up needs the CPU; onSample re-decides
                 Logx.d("prox", "walking - tracking resumed")
@@ -361,6 +362,15 @@ class ProximityController(
                     // wakelock: this is the at-the-car case and the inbound-frame wake needs the CPU.
                     if (armedUnlocked) { _wakeLockNeeded.value = true; armedWatch(); continue }
                     val rssi = ble.pollRemoteRssi()
+                    // pollRemoteRssi starts a read and returns the PREVIOUS callback.
+                    // After idle, prime it without treating an old value as a step.
+                    // A pending unlock already discards its first sample after waiting.
+                    if (resuming && !approachUnlock.active) {
+                        gattEma = null
+                        nextIntervalMs = MONITOR_FAST_MS
+                        delay(nextIntervalMs)
+                        continue
+                    }
                     if (rssi != null) { rssiNullStreak = 0; onSample(rssi) }
                     else {
                         approachUnlock.observeSignal(near = false, far = false, ready = false)
@@ -401,7 +411,7 @@ class ProximityController(
     private suspend fun idleUntilWalking(linkState: DkBleManager.State) {
         val linkUp = linkState == DkBleManager.State.SESSION_READY || linkState == DkBleManager.State.CONNECTED
         if (!stillIdling) {
-            approachPath.reset()
+            approachPath.pause()
             stillIdling = true
             Logx.d("prox", "still - idle (no polling, pings or wakelock) until you walk" +
                 if (linkUp) " or the link drops" else "")
@@ -569,7 +579,7 @@ class ProximityController(
         val smoothed = smoothedD.toInt()
         val dist = rssiToDistance(smoothed)
 
-        // Signal trend is diagnostic only. Stable near/far readings drive the decisions.
+        // A single jump cannot establish an approach.
         val trend = if (prev != null) smoothedD - prev else 0.0
 
         val prevZone = _state.value.zone
@@ -634,20 +644,6 @@ class ProximityController(
                 }
             }
         }
-        val cadence = when {
-            near     -> "near-${nextIntervalMs}ms"
-            farAsleep -> "far-sleep"
-            else     -> "far-approach-${nextIntervalMs}ms"
-        }
-        if (cadence != lastCadence) {
-            lastCadence = cadence
-            Logx.d("prox", "cadence -> $cadence (~${"%.1f".format(dist)}m rssi=$smoothed motion=${motion.state.value} wl=${_wakeLockNeeded.value})")
-        }
-
-        Logx.d("prox", "rssi=$rssi ema=$smoothed ~${"%.1f".format(dist)}m " +
-            "trend=${"%+.1f".format(trend)} zone=$zone armed=$armedUnlocked " +
-            "thr(u/l)=$unlockThresh/$lockThresh motion=${motion.state.value} base=${nextIntervalMs}ms")
-
         val nearForZone = cfg.proximityExclusionZones.isNotEmpty() && smoothed >= unlockThresh &&
             ble.state.value == DkBleManager.State.SESSION_READY
         if (!nearForZone) {
@@ -670,21 +666,45 @@ class ProximityController(
         val rawFar = rssi <= lockThresh
         val far = rawFar && smoothed <= lockThresh
         if (!far || blocked || !cfg.phoneLockEnabled) departureCheck?.cancel()
-        val close = rssi >= unlockThresh && smoothed >= unlockThresh
+        val weaker = minOf(rssi, smoothed)
+        val close = weaker >= unlockThresh
         if (ready) {
             val vin = ble.session.establishedVin
             if (vin != null) observeSeparateUnlock(vin, walkAwaySession.sample(vin, far), now)
         }
-        approachUnlock.observeSignal(ready = ready, far = smoothed <= lockThresh, near = close)
+        val offset = if (approachUnlock.active) approachUnlock.doorOffsetDb else approachPath.doorOffsetDb
+        val atDoor = weaker >= unlockThresh + offset
+        approachUnlock.observeSignal(ready = ready, far = smoothed <= lockThresh, near = atDoor)
         val eligible = cfg.phoneUnlockEnabled && !armedUnlocked && !approachUnlock.active
-        if (ready && eligible && !blocked) {
+        if (eligible && !blocked) {
             val entry = ble.passiveKeyTarget(cfg)?.let { ble.entryReportsFor(it, cfg)?.value }
-            approachPath.observe(tick, now, entry, far, moving = approachMotion(), near = close,
-                still = !motion.inVehicle.value && motion.state.value == MotionMonitor.Motion.STILL)
+            val walking = motion.hasSource && motion.state.value == MotionMonitor.Motion.MOVING && !motion.inVehicle.value
+            approachPath.observe(tick, now, entry, far, moving = approachMotion(), near = atDoor,
+                still = !motion.inVehicle.value && motion.state.value == MotionMonitor.Motion.STILL,
+                withinEdge = walking && maxOf(rssi, smoothed) <= lockThresh + ApproachPath.EDGE_DB)
+            // Gather the start of a walk before the next distant poll would normally run.
+            if (walking && approachPath.samplingStart(tick)) {
+                nextIntervalMs = minOf(nextIntervalMs, MONITOR_NEAR_MID_MS)
+            }
         } else approachPath.reset()
-        if (arrival.sample(tick, near = close, far = far, eligible = eligible, blocked = blocked || cooling)) {
-            Logx.d("prox", "approach-unlock check (rssi=$smoothed ~${"%.1f".format(dist)}m prevZone=$prevZone)")
-            startApproachUnlock(approachPath.take())
+        val cadence = when {
+            near -> "near-${nextIntervalMs}ms"
+            farAsleep -> "far-sleep"
+            else -> "far-approach-${nextIntervalMs}ms"
+        }
+        if (cadence != lastCadence) {
+            lastCadence = cadence
+            Logx.d("prox", "cadence -> $cadence (~${"%.1f".format(dist)}m rssi=$smoothed motion=${motion.state.value} wl=${_wakeLockNeeded.value})")
+        }
+        if (Logx.isBleEnabled) Logx.d("prox", "rssi=$rssi ema=$smoothed ~${"%.1f".format(dist)}m " +
+            "trend=${"%+.1f".format(trend)} zone=$zone armed=$armedUnlocked " +
+            "thr(u/l)=$unlockThresh/$lockThresh motion=${motion.state.value} base=${nextIntervalMs}ms door=${unlockThresh + offset}")
+
+        if (arrival.sample(tick, near = atDoor, far = far, eligible = eligible, blocked = blocked || cooling)) {
+            val path = approachPath.take()
+            Logx.d("prox", "approach-unlock check (rssi=$smoothed door=${unlockThresh + offset} " +
+                "lastFarMs=${path?.let { tick - it.lastFar } ?: "none"} prevZone=$prevZone)")
+            startApproachUnlock(path)
             return
         }
         if (arrival.awaitingSample(tick) || approachUnlock.active || departureCheck?.isActive == true) {
@@ -761,7 +781,7 @@ class ProximityController(
         val key = ble.passiveKeyTarget(owner) ?: return
         val reports = ble.entryReportsFor(key, owner) ?: return
         val session = ble.session as? RealDkSession ?: return
-        approachUnlock.start(scope) {
+        approachUnlock.start(scope, doorOffsetDb = evidence?.doorOffsetDb ?: 0) {
             val vehicle = ApproachVehicleCheck(targetVin, evidence)
             val started = android.os.SystemClock.elapsedRealtime()
             val startedAt = System.currentTimeMillis()
