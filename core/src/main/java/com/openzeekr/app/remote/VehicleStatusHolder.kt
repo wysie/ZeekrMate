@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -103,6 +104,7 @@ class VehicleStatusHolder(
     private var prevTrunk: String? = null
 
     /** Entering the foreground or switching vehicles starts fresh, event-driven readers. */
+    @Synchronized
     fun start() {
         if (job?.isActive == true) return
         job = scope.launch {
@@ -133,7 +135,15 @@ class VehicleStatusHolder(
         }
     }
 
-    fun stop() { job?.cancel(); job = null; burstJob?.cancel(); burstJob = null }
+    @Synchronized
+    fun stop() {
+        job?.cancel()
+        job = null
+        burstJob?.cancel()
+        burstJob = null
+        approachRead?.cancel()
+        approachRead = null
+    }
 
     @Volatile private var lastWatchAttempt: Pair<String, Long>? = null
 
@@ -240,6 +250,7 @@ class VehicleStatusHolder(
 
     /** A Bluetooth acknowledgement triggers a read, never an optimistic lock-state change.
      * Stop as soon as a vehicle report from this approach confirms the new state. */
+    @Synchronized
     internal fun onApproachUnlock(vin: String, sentAt: Long) {
         if (!isSelected(vin) || store.current().accessToken.isBlank()) return
         approachRead?.cancel()
@@ -268,8 +279,11 @@ class VehicleStatusHolder(
     private suspend fun readChargeLimit(vin: String): Int? {
         val result = control.chargeLimit(vin)
         if (!isSelected(vin) || result !is CallResult.Ok) return null
-        val previous = _chargeLimit.value?.takeIf { it.vin == vin } ?: ChargeLimitReading(vin)
-        _chargeLimit.value = previous.copy(tenths = result.value, checkedAt = System.currentTimeMillis())
+        val checkedAt = System.currentTimeMillis()
+        _chargeLimit.update { current ->
+            if (!isSelected(vin)) current else (current?.takeIf { it.vin == vin } ?: ChargeLimitReading(vin))
+                .copy(tenths = result.value, checkedAt = checkedAt)
+        }
         return result.value
     }
 
@@ -278,9 +292,11 @@ class VehicleStatusHolder(
         if (!commandMutex.tryLock()) return CallResult.Err("A charge-limit change is already pending")
         try {
             if (!isSelected(vin)) return CallResult.Err("Selected vehicle changed")
-            val previous = _chargeLimit.value?.takeIf { it.vin == vin } ?: ChargeLimitReading(vin)
             val target = percent * 10
-            _chargeLimit.value = previous.copy(pendingPercent = percent)
+            _chargeLimit.update { current ->
+                if (!isSelected(vin)) current else (current?.takeIf { it.vin == vin } ?: ChargeLimitReading(vin))
+                    .copy(pendingPercent = percent)
+            }
             return chargeMutex.withLock {
                 if (!isSelected(vin)) return@withLock CallResult.Err("Selected vehicle changed")
                 val result = control.send(
@@ -297,8 +313,7 @@ class VehicleStatusHolder(
                 CallResult.Err("The vehicle service hasn’t confirmed the new charge limit yet")
             }
         } finally {
-            val value = _chargeLimit.value
-            if (value?.vin == vin) _chargeLimit.value = value.copy(pendingPercent = null)
+            _chargeLimit.update { if (it?.vin == vin) it.copy(pendingPercent = null) else it }
             commandMutex.unlock()
         }
     }
@@ -328,6 +343,7 @@ class VehicleStatusHolder(
     }
 
     /** Retry after a command as the vehicle may report the new state after the cloud accepts it. */
+    @Synchronized
     fun refreshAfterCommand() {
         burstJob?.cancel()
         val vin = store.current().vin

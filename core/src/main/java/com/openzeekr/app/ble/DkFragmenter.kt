@@ -18,8 +18,11 @@ class DkReassembler {
     private var expected = -1
 
     /** Feed one GATT notification; returns a complete frame's bytes when ready, else null. */
+    @Synchronized
     fun feed(chunk: ByteArray, zeekrX: Boolean = false): ByteArray? {
         if (chunk.isEmpty()) return null
+        if (chunk.size > 65535) { reset(); return null }
+        if (chunk.first() == DkProtocol.MAGIC) reset()
         if (buf.isEmpty()) {
             // The X can reply with v6 status and a v2 certificate in the same session.
             if (chunk.size < 2 || chunk[0] != DkProtocol.MAGIC) return null
@@ -35,18 +38,23 @@ class DkReassembler {
             }
         } else {
             // continuation: strip 4-byte fragIdx/total header if present
-            val slice = if (chunk.size > 4) chunk.copyOfRange(4, chunk.size) else ByteArray(0)
-            buf += slice
+            if (chunk.size <= 4 || buf.size + chunk.size - 4 > 65535) { reset(); return null }
+            buf += chunk.copyOfRange(4, chunk.size)
             if (expected < 0 && buf.size >= 4)
                 expected = ((buf[2].toInt() and 0xFF) shl 8) or (buf[3].toInt() and 0xFF)
         }
-        return if (expected in 1..buf.size) {
+        if (expected >= 0 && (expected < DkProtocol.HEADER_LEN + DkProtocol.CRC_LEN || buf.size > expected)) {
+            reset()
+            return null
+        }
+        return if (expected == buf.size) {
             val frame = buf.copyOfRange(0, expected)
             buf = ByteArray(0); expected = -1
             frame
         } else null
     }
 
+    @Synchronized
     fun reset() { buf = ByteArray(0); expected = -1 }
 }
 

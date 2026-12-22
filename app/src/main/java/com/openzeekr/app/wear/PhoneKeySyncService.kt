@@ -10,7 +10,6 @@ import com.openzeekr.app.ui.ActionSource
 import com.openzeekr.app.ui.runVehicleAction
 import com.openzeekr.app.DepsHolder
 import com.openzeekr.app.ble.DkBleManager
-import com.openzeekr.app.ble.DkIdentity
 import com.openzeekr.app.net.model.CabinSetpoint
 import com.openzeekr.app.net.model.ServiceParameter
 import com.openzeekr.app.remote.CallResult
@@ -27,10 +26,7 @@ private const val TAG = "OZWearKey"
 /**
  * Phone side of the watch companion. Handles two Data-Layer conversations:
  *
- *  - **Key clone** ([WearKeyProtocol.PATH_REQUEST]): sends this phone's provisioned DK
- *    credential so the watch can lock/unlock the car itself. The Data Layer only connects
- *    the user's own paired devices (same signing key) and the channel is encrypted; the
- *    credential is a transient MessageClient message, never persisted as a DataItem.
+ *  - A watch request cannot retrieve a key. Sharing requires phone-side confirmation.
  *
  *  - **BLE-link arbitration** (status / pause / resume): the car allows only ONE BLE peer, so
  *    before the watch touches the car it checks with the phone. On PAUSE the phone releases
@@ -45,7 +41,6 @@ class PhoneKeySyncService : WearableListenerService() {
 
 private class WatchMessages(private val context: android.content.Context) {
     fun handle(event: MessageEvent) {
-        Log.i(TAG, "phone got message path=${event.path} from ${event.sourceNodeId}")
         when (event.path) {
             WearKeyProtocol.PATH_REQUEST -> sendKey(event.sourceNodeId)
             WearKeyProtocol.PATH_STATUS_QUERY -> sendStatus(event.sourceNodeId)
@@ -166,11 +161,8 @@ private class WatchMessages(private val context: android.content.Context) {
     }
 
     private fun sendKey(nodeId: String) {
-        val blob = DkIdentity.get(context).exportCredentialBlob()
-        if (blob == null) Log.w(TAG, "phone has no provisioned key to share")
-        else Log.i(TAG, "phone sharing key (${blob.size} fields)")
-        val json = if (blob != null) Json.encodeToString(blob) else "{}"
-        send(nodeId, WearKeyProtocol.PATH_KEY, json.toByteArray(Charsets.UTF_8))
+        // Legacy pulls receive no credential. Use Digital key on the phone.
+        send(nodeId, WearKeyProtocol.PATH_KEY, "{}".toByteArray())
     }
 
     /** Tell the watch whether we're holding the car link and whether proximity is running. */
@@ -209,7 +201,6 @@ private class WatchMessages(private val context: android.content.Context) {
 
     private fun send(nodeId: String, path: String, data: ByteArray) {
         Wearable.getMessageClient(context).sendMessage(nodeId, path, data)
-            .addOnSuccessListener { Log.i(TAG, "sent $path (${data.size}B) to $nodeId") }
             .addOnFailureListener { e -> Log.w(TAG, "send $path failed", e) }
     }
 

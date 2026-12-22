@@ -79,6 +79,7 @@ android {
     ndkVersion = providers.gradleProperty("openzeekr.ndkVersion").get()
 
     defaultConfig {
+        consumerProguardFiles("consumer-rules.pro")
         minSdk = 26
         val logPublicKey = providers.fileContents(rootProject.layout.projectDirectory.file("tools/log-decrypt/public_key.pem"))
             .asText.get().lineSequence().filterNot { it.startsWith("-----") }.joinToString("").trim()

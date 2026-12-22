@@ -42,11 +42,11 @@ Emil developed OpenZeekr by studying his own vehicle and app for interoperabilit
 > account in OpenZeekr. That way the official app stays logged in on your main account and
 > the two don't keep kicking each other out.
 
-> ⌚ **The Wear OS companion copies the digital key onto your watch.** That means
-> **anyone with access to your watch has a working key to your car** — it can unlock and
-> use the car. If you're not comfortable with that, **don't install the watch companion.**
-> If your watch is lost or stolen, you can **revoke the key from the phone app**, which
-> kills it with the car and renders the watch useless.
+> **Sharing your digital key with a watch is optional.** On the phone, open
+> **Digital key → Share key with a watch** and select the nearby watch you trust.
+> Anyone who can use that watch may now be able to unlock and use the car.
+> If you lose the watch, revoke the shared digital key from the phone. An offline
+> watch can receive the removal message when it reconnects.
 
 ## Credits & thanks 🙏
 
@@ -84,7 +84,7 @@ Legend: ✅ working & verified · 🟡 built but **unverified** (may or may not 
 | **SIM data balance (ZeekrMate)** | The Sevenfold SIM Store (`rf-mall-h5.sf-universe.com`) provides the combined allowance, remaining data, and active plans, including paid plans, when Zeekr returns an authenticated store session. Other providers show basic vehicle-reported data usage when available. |
 | **Sentry footage / live view** | 🔴 **CN-only — not available on EU (or any overseas) gateway.** `sentinel-monitoring-service` is unrouted (gateway 404 `00A01`); our request is byte-identical to stock, so it's a server-side regional gap, not a client bug. **Hidden in the app for now; back-burner** — see below |
 | **Remote parking (RPA/RSPA)** | 🔴 **Not working — gated by the car.** The full schema is reverse-engineered and implemented (flow, opcodes, 500 ms dead-man heartbeat, challenge auto-answer, RSSI stream, AES-CMAC frame trailer + ECIES `cmacKey` unwrap). But at the car every request is NAK'd (`0x100a`) even with an owner key, armed on the head unit — the car only authorizes RPA for a **DK 3.0 / Secure-Element key**, which a software key can't be. Schema is available; actuation is not reachable. **Breaktrough** on talking to car, **DK 3.0** might not be needed, but to early to conclude.  |
-| **Wear OS companion** (standalone watch app) | ✅ **Working at the car.** Pulls the phone's DK key over the Wear Data Layer (no separate sign-in — same `applicationId` + signing key), then locks/unlocks the car **directly over BLE from the watch**. Arbitrates the car's single BLE peer slot with the phone: stands down while phone Lock-on-approach is on, otherwise runs a pause → act → resume handover so the two never fight for the radio. Hero-style watch face (car render + one-tap lock/unlock) |
+| **Wear OS companion** (standalone watch app) | After you share the digital key from your phone, the watch can lock and unlock the car directly over Bluetooth. The watch yields to the phone when phone proximity control is active. Otherwise it can borrow the connection for a manual action. |
 
 The digital-key handshake and lock/unlock are real and verified. RPA rides the same
 `DkSession` and is byte-complete — flow, opcodes and CMAC crypto are all
@@ -112,7 +112,7 @@ either restricts or doesn't offer at all:
    has no export.
 5. **Standalone Wear OS companion.** A watch app that locks/unlocks the car **directly
    over BLE from the wrist** (one tap — no proximity), usable on its own once it has
-   borrowed the key from the phone. The stock app has no equivalent.
+   received the key you shared from the phone. The stock app has no equivalent.
 
 ## 🔑 Getting your own keys (required — none are shipped)
 
@@ -307,6 +307,13 @@ lock while that Bluetooth reading is fresh. A newer unlock takes precedence.
 A brief dip in signal alone won’t enable another approach unlock after a drive
 or a manual lock at the door. Both automatic actions pause when the car is
 parked in an exclusion zone. The car’s own passive entry settings are separate.
+
+Phone control can remember a confirmed distant reading through a brief pause in
+motion sensing. You still need to walk through intermediate range toward the
+same locked car. Waking up already close to the car does not qualify. A brief
+signal dip can interrupt the walk without restarting it. After a status refresh,
+the phone discards the buffered sample and requires a new close reading.
+A deliberate handover to a watch ends the phone’s current approach or departure.
 
 When Bluetooth is already connected or waiting for the car to come into range,
 the reconnect service waits for changes. It uses an eight-second retry delay

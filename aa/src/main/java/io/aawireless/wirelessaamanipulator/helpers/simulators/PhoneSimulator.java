@@ -42,7 +42,6 @@ public class PhoneSimulator extends AASimulator{
 
     @Override
     public void run() {
-        super.run();
         try {
             //Need to do phone handshake and polling.
 
@@ -129,10 +128,7 @@ public class PhoneSimulator extends AASimulator{
             // remove the authComplete write entirely
             ready=true;
 
-            while (!other.isCarready())
-            {
-                Thread.sleep(50);
-            }
+            awaitPeer(other::isCarready);
             other.handshakeready();
             Log.d(TAG,"Phone connected to CAR, starting reading data from car");
             while (other.isProjectionRunning()  && !isInterrupted()) {
@@ -160,6 +156,7 @@ public class PhoneSimulator extends AASimulator{
             // end; previously this rethrew as RuntimeException -> uncaught FATAL.
             Log.w(TAG, "PhoneSimulator terminating due to: " + e, e);
         } finally {
+            stopWriter();
             ready = false;
             try { if (inoutstream != null) inoutstream.close(); } catch (Exception ignored) {}
             other.onSimulatorEnded(this);   // car side gone -> ByeBye gearhead's head unit server

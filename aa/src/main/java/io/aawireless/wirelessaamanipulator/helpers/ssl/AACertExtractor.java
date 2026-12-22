@@ -78,7 +78,7 @@ public final class AACertExtractor {
     /** @return the installed gearhead versionCode, or -1 if AA isn't installed. */
     public static long getGearheadVersionCode(Context ctx) {
         try {
-            return ctx.getPackageManager().getPackageInfo(GEARHEAD_PKG, 0).getLongVersionCode();
+            return androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(ctx.getPackageManager().getPackageInfo(GEARHEAD_PKG, 0));
         } catch (Exception e) {
             return -1L;
         }
@@ -90,10 +90,11 @@ public final class AACertExtractor {
      *
      * @throws Exception if AA is not installed or the cert class can't be located.
      */
-    public static Result extract(Context ctx) throws Exception {
+    static Result extract(Context ctx) throws Exception {
+        if (!CertProvider.trustedPackage(ctx)) throw new SecurityException("Untrusted Android Auto package");
         PackageManager pm = ctx.getPackageManager();
         ApplicationInfo ai = pm.getApplicationInfo(GEARHEAD_PKG, 0);
-        long versionCode = pm.getPackageInfo(GEARHEAD_PKG, 0).getLongVersionCode();
+        long versionCode = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(pm.getPackageInfo(GEARHEAD_PKG, 0));
 
         List<String> apks = new ArrayList<>();
         if (ai.sourceDir != null) apks.add(ai.sourceDir);
@@ -381,6 +382,10 @@ public final class AACertExtractor {
             return true;
         }
 
+        private static boolean validTable(int length, int count, int offset, int width) {
+            return offset >= 0 && offset <= length && count >= 0 && count <= (length - offset) / width;
+        }
+
         static void collectCandidates(byte[] dex, List<String> out) {
             try {
                 ByteBuffer bb = ByteBuffer.wrap(dex).order(ByteOrder.LITTLE_ENDIAN);
@@ -393,6 +398,11 @@ public final class AACertExtractor {
                 int fieldIdsOff   = bb.getInt(84);
                 int classDefsSize = bb.getInt(96);
                 int classDefsOff  = bb.getInt(100);
+
+                if (!validTable(dex.length, stringIdsSize, stringIdsOff, 4) ||
+                        !validTable(dex.length, typeIdsSize, typeIdsOff, 4) ||
+                        !validTable(dex.length, fieldIdsSize, fieldIdsOff, 8) ||
+                        !validTable(dex.length, classDefsSize, classDefsOff, 32)) return;
 
                 // string_ids -> data offsets
                 int[] stringDataOff = new int[stringIdsSize];

@@ -171,7 +171,7 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
                 val cfg = store.current()
                 require(cfg.vin.isNotBlank()) { "Select a vehicle and try again." }
                 require(vehicle == null || vehicle.vin == cfg.vin) { "Selected vehicle changed" }
-                val target = if (cmd.securityControl != null || cmd == Command.SET_CHARGE_CURRENT) VehicleRequest(cfg.vin) else vehicle
+                val target = vehicle ?: VehicleRequest(cfg.vin)
                 if (cmd == Command.SET_CHARGE_CURRENT) {
                     val amps = cmd.toRequest(extraParams = extraParams).setting.serviceParameters
                         .singleOrNull { it.key == "rcs.ac.current" }?.value?.toIntOrNull()
@@ -211,7 +211,7 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
                     resp.commandAcknowledgement(cmd.serviceId)
                 } else if (cmd.usesSystemB) {
                     // Flat body, PUT /remote-control/vehicle/telematics/{vin}, ecarx success sentinel.
-                    val resp = client.api.ecarxControl(cfg.vin, cmd.toEcarxRequest(cfg.userId, extraParams), vehicle)
+                    val resp = client.api.ecarxControl(cfg.vin, cmd.toEcarxRequest(cfg.userId, extraParams), target)
                     if (!resp.ok || resp.data?.isRejected == true) {
                         error(vehicleRejection(resp.code?.toString(), resp.msg, resp.message))
                     }

@@ -15,6 +15,12 @@ internal class ApproachPath {
     private var evidence: Evidence? = null
     private var startedAt = 0L
     private var paused = false
+    private var resumedFromDistance = false
+    private val closing = SignalDwell(1_000, 500)
+    private val finalSteps = SignalDwell(600, 500)
+    val hasWalk get() = evidence != null
+    var resumedAtDoor = false
+        private set
 
     class Evidence(private val period: BluetoothLockReading, val lastFar: Long, val doorOffsetDb: Int) {
         var reachedDoor = false
@@ -26,6 +32,10 @@ internal class ApproachPath {
 
     fun reset() {
         period = null
+        resumedFromDistance = false
+        resumedAtDoor = false
+        closing.reset()
+        finalSteps.reset()
         evidence = null
         paused = false
         distant.reset()
@@ -37,6 +47,9 @@ internal class ApproachPath {
     fun pause() {
         distant.reset()
         edge.reset()
+        closing.reset()
+        finalSteps.reset()
+        resumedAtDoor = false
         paused = true
     }
 
@@ -44,14 +57,20 @@ internal class ApproachPath {
     fun samplingStart(tick: Long) = period != null && tick - startedAt in 0L until 3_000L
 
     fun observe(tick: Long, now: Long, report: BluetoothEntryReport?, far: Boolean, moving: Boolean,
-                near: Boolean = false, still: Boolean = false, withinEdge: Boolean = false) {
+                near: Boolean = false, still: Boolean = false, withinEdge: Boolean = false, doorMargin: Int = Int.MIN_VALUE) {
         val first = report?.firstLockedReading
         // An expired report can anchor the walk, but can never authorize an unlock.
         if (first == null || report.lock?.locked != true || report.lock.reportedAtMs !in 1L..now) {
             reset()
             return
         }
-        val sameWalk = !paused || evidence?.let { tick - it.lastFar in 0L..MAX_PAUSE_MS } == true
+        // A wake at the door could be a phone inside the cabin. Bridge a sensor
+        // gap only from a completed far dwell to a new, intermediate walking
+        // reading on the same lock period. Sleep contributes no arrival time.
+        if (paused) resumedFromDistance = moving && doorMargin in -5..-3 &&
+            evidence?.let { it.doorOffsetDb == 0 && !it.reachedDoor && tick - it.lastFar in 0L..12_000L } == true
+        val sameWalk = !paused || resumedFromDistance ||
+            evidence?.let { tick - it.lastFar in 0L..MAX_PAUSE_MS } == true
         if (period !== first || !sameWalk) {
             reset()
             period = first
@@ -67,10 +86,14 @@ internal class ApproachPath {
         // Keep a normal approach when the driver walks through the edge band.
         val normal = evidence?.let { it.doorOffsetDb == 0 && it.matches(report, tick) } == true
         if (distant.sample(tick, far)) {
+            resumedFromDistance = false
             evidence = Evidence(first, tick, 0)
         } else if (edgeHeld && !normal) {
             evidence = Evidence(first, tick, EDGE_DB)
         }
+        val comingCloser = closing.sample(tick, resumedFromDistance && moving && doorMargin >= -5)
+        val atThreshold = finalSteps.sample(tick, resumedFromDistance && moving && doorMargin >= -2)
+        resumedAtDoor = near && comingCloser && atThreshold && evidence?.matches(report, tick) == true
         evidence?.reachedDoor = near
     }
 

@@ -167,7 +167,8 @@ internal fun StudioAndroidAuto(s: StudioAaState, a: StudioAaActions, modifier: M
                 StudioSwitchRow(stringResource(R.string.aa_replace_maps), s.replaceMaps, subtitle = stringResource(R.string.aa_replace_maps_desc),
                     onCheckedChange = a.onReplaceMaps)
                 StudioDivider()
-                StudioTextField(s.wazeKey, a.onWazeKey, stringResource(R.string.aa_waze_api_key_label))
+                StudioTextField(s.wazeKey, a.onWazeKey, stringResource(R.string.aa_waze_api_key_label),
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
                 Text(stringResource(R.string.aa_waze_api_help), fontSize = 12.5.sp, color = Brand.muted, modifier = Modifier.padding(horizontal = 4.dp))
                 LinkRow(stringResource(R.string.aa_get_api_key), a.onGetApiKey)
                 StudioTextField(s.wazeInterval, a.onWazeInterval, stringResource(R.string.aa_poll_interval_label),

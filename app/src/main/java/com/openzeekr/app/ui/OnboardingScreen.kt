@@ -72,6 +72,7 @@ fun OnboardingScreen(deps: Deps, onDone: () -> Unit) {
     var idx by remember { mutableIntStateOf(0) }
     val safeIdx = idx.coerceIn(0, steps.lastIndex)
     val step = steps[safeIdx]
+    val keyProgress by deps.provisioning.state.collectAsState()
     val loggedIn = cfg.accessToken.isNotBlank()
 
     fun next() { if (safeIdx < steps.lastIndex) idx = safeIdx + 1 else onDone() }
@@ -133,7 +134,7 @@ fun OnboardingScreen(deps: Deps, onDone: () -> Unit) {
                     OnbStep.KEY -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = onDone) { Text(stringResource(R.string.onb_skip_for_now)) }
                         Button(onClick = onDone, enabled = deps.dkIdentity.isProvisioned ||
-                            deps.provisioning.state.value.step == DkProvisioning.Step.DONE) { Text(stringResource(R.string.onb_finish)) }
+                            keyProgress.step == DkProvisioning.Step.DONE) { Text(stringResource(R.string.onb_finish)) }
                     }
                 }
             }
@@ -274,7 +275,7 @@ private fun LoginStep(deps: Deps, studio: OnbStudioNav? = null) {
         busy = true; status = ctx.getString(R.string.onb_login_logging_in)
         scope.launch {
             try {
-                store.update { it.copy(email = email, password = password) }
+                store.update { it.copy(email = email.trim(), password = password) }
                 status = when (val r = deps.auth.login()) {
                     is CallResult.Ok -> { runCatching { autofillManager?.commit() }; loginFailed = false; ctx.getString(R.string.onb_login_ok) }
                     is CallResult.Err -> { loginFailed = true; ctx.getString(R.string.onb_login_err, r.message) }

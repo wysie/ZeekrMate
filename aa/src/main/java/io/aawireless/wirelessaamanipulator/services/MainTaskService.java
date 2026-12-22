@@ -472,36 +472,21 @@ public class MainTaskService extends Service implements ServiceThreadPair {
         io.aawireless.wirelessaamanipulator.status.AppStatus.setConnectionStage(text);
     }
 
-    private void updateLocation() throws SecurityException{
-        FusedLocationProviderClient fused =
-                LocationServices.getFusedLocationProviderClient(this);
-
-        fused.getLastLocation()
-                .addOnSuccessListener(location -> {
-                    Log.d(TAG,"Last know loccation: "+location);
-                    if (location != null) {
-                        double lat = location.getLatitude();
-                        double lon = location.getLongitude();
-
-
-                                try {
-                                    Log.d(TAG,"Trying to get weather data");
-                                    synchronized (linksLock) {
-                                        if (!shuttingDown) OutsideTempService.start(MainTaskService.this,lat,lon);
-                                    }
-                                } catch (Exception e) {
-                                    // Weather is best-effort; never crash the app for it.
-                                    Log.w(TAG, "Failed to get weather data", e);
-                                }
-
-                    } else {
-                        // No cached location available
-                    }
-                })
-                .addOnFailureListener(e -> {
-                    // Handle error
-                    e.printStackTrace();
-                });
+    private void updateLocation() {
+        if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
+                checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return;
+        try {
+            LocationServices.getFusedLocationProviderClient(this).getLastLocation()
+                    .addOnSuccessListener(location -> {
+                        if (location == null) return;
+                        synchronized (linksLock) {
+                            if (!shuttingDown) OutsideTempService.start(this, location.getLatitude(), location.getLongitude());
+                        }
+                    })
+                    .addOnFailureListener(e -> Log.d(TAG, "Weather location unavailable"));
+        } catch (RuntimeException denied) {
+            Log.d(TAG, "Weather location unavailable");
+        }
     }
 
     @Override
@@ -722,7 +707,7 @@ public class MainTaskService extends Service implements ServiceThreadPair {
         }
 
         // Waze API key comes from settings; fall back to the build-time key if present.
-        String key = prefs.getString("waze_api_key", "");
+        String key = io.aawireless.wirelessaamanipulator.hud.waze.WazeKey.read(this);
         if (key == null || key.trim().isEmpty()) {
             key = io.aawireless.wirelessaamanipulator.BuildConfig.WAZE_API_KEY;
         }

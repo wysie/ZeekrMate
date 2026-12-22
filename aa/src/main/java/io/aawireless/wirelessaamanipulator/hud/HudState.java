@@ -60,7 +60,8 @@ public final class HudState {
         inRadar.clear();
     }
 
-    private void tick() {
+    private synchronized void tick() {
+        if (sched == null) return;
         try {
             List<HudMarker> merged = new ArrayList<>();
             if (poller != null) {

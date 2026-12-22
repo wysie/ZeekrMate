@@ -163,12 +163,7 @@ internal fun AppRoot(
         }
     }
 
-    // The moment a key is provisioned, push it to any paired watch so it's armed without the
-    // user opening the watch app (the watch caches it; it also pulls on open as a fallback).
     val pushCtx = androidx.compose.ui.platform.LocalContext.current
-    LaunchedEffect(prov.step) {
-        if (prov.step == DkProvisioning.Step.DONE) com.openzeekr.app.wear.PhoneKeyPush.pushToWatches(pushCtx)
-    }
 
     // New-version prompt. The Settings "update available" row is easy to miss, so surface a dialog when
     // a newer GitHub release than the installed build is found (deps.checkForUpdate runs at startup).
@@ -271,14 +266,6 @@ internal fun AppRoot(
     // screen and after closing the inbox), so an invite that arrives after login still surfaces.
     LaunchedEffect(loggedIn) { deps.refreshInvites() }
 
-    if (showInbox) {
-        Box(Modifier.fillMaxSize()) {
-            InboxScreen(deps, onBack = { showInbox = false; refreshUnread() }, snackbar = snackbar)
-            ThemedSnackbarHost(snackbarHost, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
-        }
-        return
-    }
-
     var selectedTab by rememberSaveable(loggedIn) { mutableStateOf(if (loggedIn) Tab.VEHICLE else Tab.SETTINGS) }
     // The cloud only allows the owner to check or start vehicle updates.
     val canOpenVehicleUpdates = loggedIn && cfg.isOwner
@@ -316,6 +303,14 @@ internal fun AppRoot(
         selectedTab = Tab.LOCATIONS
     }
     val backTo = if (page == Tab.LOCATIONS) locationsFrom else parent
+    if (showInbox) {
+        Box(Modifier.fillMaxSize()) {
+            InboxScreen(deps, onBack = { showInbox = false; refreshUnread() }, snackbar = snackbar)
+            ThemedSnackbarHost(snackbarHost, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
+        }
+        return
+    }
+
     BackHandler(enabled = backTo != null) { backTo?.let { selectedTab = it } }
 
     BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
@@ -490,7 +485,7 @@ internal fun AppRoot(
                                     calib = deps.calibTest,
                                     onOpenLocations = openLocations,
                                     isProvisioned = { deps.dkIdentity.isProvisioned },
-                                    dkId = remember(provisioned) { runCatching { deps.dkIdentity.credential()?.dkId }.getOrNull() },
+                                    dkId = remember(provisioned, prov.step, cfg.vin) { runCatching { deps.dkIdentity.credential()?.dkId }.getOrNull() },
                                     onRemoveKey = {
                                         // Revoke cloud-side (car forgets it) + wipe ALL local material + purge the watch.
                                         scope.launch {

@@ -18,9 +18,15 @@
         tools:targetApi="s"
         tools:node="replace" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-    <!-- The watch never uses location (no proximity/RSSI ranging here); drop the one :core injects
-         so it can't contradict neverForLocation or prompt for a location grant on the watch. -->
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" tools:node="remove" />
+    <!-- Android 11 and earlier require fine location for BLE discovery. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" tools:node="replace" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" android:maxSdkVersion="30" tools:node="replace" />
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" tools:node="remove" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" tools:node="remove" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.ACTIVITY_RECOGNITION" tools:node="remove" />
     <!-- No wakelock on the watch: it runs only when actively opened (the keep-alive/proximity
          service is removed below). Drop the one :core injects. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" tools:node="remove" />

@@ -88,8 +88,9 @@ public final class ClusterVideoSession {
 
     private int configurationIndex = 0;
     private volatile int sessionId = 1;   // bumped on each focus regain (see rearmStream)
-    private int maxUnacked = 4;
-    private volatile int unacked = 0;
+    private volatile int maxUnacked = 4;
+    private final java.util.concurrent.atomic.AtomicInteger unacked = new java.util.concurrent.atomic.AtomicInteger();
+    private Thread focusFallback;
     private volatile long lastAckMs = 0;
     private volatile long handshakeStartedMs = 0;
     private volatile long lastFrameSentMs = 0;
@@ -125,13 +126,14 @@ public final class ClusterVideoSession {
 
     public synchronized void stop() {
         running = false;
+        cancelFocusFallback();
         Thread t = supervisor; supervisor = null;
         if (t != null) t.interrupt();
         if (encoder != null) { encoder.stop(); encoder = null; }
         channelOpenSent = inputOpenSent = focusRequested = started = false;
         triggerChannelOpened = false;
         readySinceMs = lastOpenRespMs = 0;
-        unacked = 0;
+        unacked.set(0);
     }
 
     private int channel() { return ClusterInfo.getVideoClusterServiceId(); }
@@ -215,10 +217,11 @@ public final class ClusterVideoSession {
     /** Drop handshake progress so the next supervise tick re-opens from scratch.
      *  Keeps triggerChannelOpened - gearhead only opens its channels once. */
     private synchronized void resetHandshake() {
+        cancelFocusFallback();
         channelOpenSent = false;
         inputOpenSent = false;
         focusRequested = false;
-        unacked = 0;
+        unacked.set(0);
     }
 
     /** Tear down encoder + handshake so the supervisor rebuilds the whole session. */
@@ -247,7 +250,7 @@ public final class ClusterVideoSession {
             service.sendToCarFragmented(channel(), MediaMessageId.MEDIA_MESSAGE_CODEC_CONFIG_VALUE,
                     codecConfigBytes, false);
         }
-        unacked = 0;
+        unacked.set(0);
         lastAckMs = System.currentTimeMillis();
         lastFrameSentMs = System.currentTimeMillis();
         requestKeyframe();   // next DATA is a self-decodable IDR for the new session
@@ -337,7 +340,7 @@ public final class ClusterVideoSession {
                 }
             } else if (id == MSG_ACK) {
                 lastAckMs = System.currentTimeMillis();
-                unacked = 0;
+                unacked.set(0);
                 acksReceived++;
                 if (!loggedFirstAck) {
                     loggedFirstAck = true;
@@ -361,8 +364,14 @@ public final class ClusterVideoSession {
         service.sendToCarFragmented(channel(), MediaMessageId.MEDIA_MESSAGE_SETUP_VALUE, setup.toByteArray(), false);
     }
 
-    private void sendVideoFocusRequest() {
-        if (focusRequested) return;
+    private synchronized void cancelFocusFallback() {
+        if (focusFallback != null && focusFallback != Thread.currentThread()) focusFallback.interrupt();
+        focusFallback = null;
+    }
+
+    private synchronized void sendVideoFocusRequest() {
+        if (!running || focusRequested) return;
+        cancelFocusFallback();
         focusRequested = true;
         VideoFocusRequestNotification req = VideoFocusRequestNotification.newBuilder()
                 .setMode(VideoFocusMode.VIDEO_FOCUS_PROJECTED).build();
@@ -372,17 +381,18 @@ public final class ClusterVideoSession {
         // Fallback: some HUs grant focus without an explicit notification.
         Thread t = new Thread(() -> {
             try { Thread.sleep(FOCUS_GRANT_FALLBACK_MS); } catch (InterruptedException e) { return; }
-            if (running && !started) {
-                Log.d(TAG, "   no VideoFocusNotification within " + FOCUS_GRANT_FALLBACK_MS + "ms -> Start anyway");
-                sendStartAndStream();
+            synchronized (ClusterVideoSession.this) {
+                if (Thread.currentThread() == focusFallback && running && !started) sendStartAndStream();
             }
         }, "cluster-focus-fallback");
+        focusFallback = t;
         t.setDaemon(true);
         t.start();
     }
 
     private synchronized void sendStartAndStream() {
-        if (started) return;
+        cancelFocusFallback();
+        if (!running || started) return;
         started = true;
         lastAckMs = System.currentTimeMillis();
         lastFrameSentMs = System.currentTimeMillis();   // grace before the stall watchdog arms
@@ -441,10 +451,10 @@ public final class ClusterVideoSession {
         }
         // Flow control: only ever drop P-frames. Keyframes ALWAYS go through - dropping an
         // IDR is exactly what leaves the cluster black until the next one.
-        if (!keyframe && unacked >= maxUnacked) {
+        if (!keyframe && unacked.get() >= maxUnacked) {
             if (System.currentTimeMillis() - lastAckMs < ACK_STALL_MS) return; // wait within window
             Log.d(TAG, "acks stalled -> resume + keyframe");
-            unacked = 0;
+            unacked.set(0);
             lastAckMs = System.currentTimeMillis();
             requestKeyframe();  // re-sync the decoder cleanly after the gap
         }
@@ -452,7 +462,7 @@ public final class ClusterVideoSession {
         buf.putLong(ptsUs);
         buf.put(data);
         service.sendToCarFragmented(channel(), MediaMessageId.MEDIA_MESSAGE_DATA_VALUE, buf.array(), false);
-        unacked++;
+        unacked.incrementAndGet();
         framesSent++;
         lastFrameSentMs = System.currentTimeMillis();
         if (keyframe && !loggedFirstKeyframe) {

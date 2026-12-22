@@ -22,7 +22,12 @@ IV_LEN = 12
 
 
 def _unwrap_aes_key(wrapped: bytes, private_key_pem: bytes) -> bytes:
-    private_key = serialization.load_pem_private_key(private_key_pem, password=None)
+    try:
+        private_key = serialization.load_pem_private_key(private_key_pem, password=None)
+    except TypeError:
+        from getpass import getpass
+        password = getpass("Log key passphrase: ").encode("utf-8")
+        private_key = serialization.load_pem_private_key(private_key_pem, password=password)
     return private_key.decrypt(
         wrapped,
         padding.OAEP(

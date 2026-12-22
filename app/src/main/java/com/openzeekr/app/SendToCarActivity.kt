@@ -19,8 +19,7 @@ import kotlinx.coroutines.withContext
  * map pin's share sheet, a `geo:` link, or a "navigate with" chooser, we parse the destination
  * and push it to the car's built-in nav (cloud [com.openzeekr.app.remote.NavRepository.sendToCar]).
  *
- * No UI: it parses, fires the (application-scoped) send so it survives this Activity finishing,
- * shows a toast, and closes immediately. Coordinates are raw WGS-84 — the server converts for the
+ * Confirm the destination and the selected vehicle before sending. Coordinates are raw WGS-84 — the server converts for the
  * car, so we never shift to GCJ02 here.
  */
 class SendToCarActivity : Activity() {
@@ -34,12 +33,10 @@ class SendToCarActivity : Activity() {
         // Parse first, then ALWAYS ask for confirmation before pushing anything to the car — this
         // activity is exported, so without a prompt any app could fire a POI at the car silently.
         deps.appScope.launch {
-            val dest = withContext(Dispatchers.IO) { parseDestination(intent) }
+            val dest = withContext(Dispatchers.IO) { runCatching { parseDestination(intent) }.getOrNull() }
             withContext(Dispatchers.Main) {
                 if (dest == null) {
-                    val preview = (intent.getStringExtra(Intent.EXTRA_TEXT) ?: intent.dataString ?: "").take(48)
-                    Toast.makeText(applicationContext,
-                        if (preview.isBlank()) "Couldn't read a location to send" else "Couldn't read location from: $preview",
+                    Toast.makeText(applicationContext, "Couldn’t read a shared location.",
                         Toast.LENGTH_SHORT).show()
                     finish(); return@withContext
                 }
@@ -50,7 +47,7 @@ class SendToCarActivity : Activity() {
                 val target = cfg.carNickname.ifBlank { "Zeekr" } + " · " + vin.takeLast(4)
                 android.app.AlertDialog.Builder(this@SendToCarActivity)
                     .setTitle("Send to $target?")
-                    .setMessage("Send “${dest.name}” to the car's navigation?")
+                    .setMessage("${dest.name.take(100)}\n${dest.address.take(180)}\n${dest.lat}, ${dest.lon}")
                     .setPositiveButton("Send") { _, _ ->
                         deps.appScope.launch {
                             when (val r = deps.nav.sendToCar(dest.lat, dest.lon, dest.name, dest.address, dest.city, vin)) {
@@ -79,6 +76,12 @@ class SendToCarActivity : Activity() {
         // Gather every text blob the picker might carry: the URI (geo:/google.navigation:/https),
         // the shared EXTRA_TEXT, the EXTRA_SUBJECT (often the place name), and ClipData items — some
         // Maps/share flows put the payload in ClipData, not EXTRA_TEXT.
+        when (intent.action) {
+            Intent.ACTION_VIEW -> if (intent.scheme !in setOf("geo", "google.navigation")) return null
+            Intent.ACTION_SEND -> if (intent.type != "text/plain") return null
+            else -> return null
+        }
+        if ((intent.dataString?.length ?: 0) > 8192) return null
         val blobs = buildList {
             intent.data?.let { uri ->
                 // Android only exposes query parameters on hierarchical URIs. For navigation
@@ -101,9 +104,14 @@ class SendToCarActivity : Activity() {
             intent.getStringExtra(Intent.EXTRA_TEXT)?.let { add(it) }
             intent.getStringExtra(Intent.EXTRA_SUBJECT)?.let { add(it) }
             intent.clipData?.let { cd ->
-                for (i in 0 until cd.itemCount) cd.getItemAt(i)?.coerceToText(this@SendToCarActivity)?.toString()?.let { add(it) }
+                if (cd.itemCount > 8) return null
+                for (i in 0 until cd.itemCount) cd.getItemAt(i)?.text?.let {
+                    if (it.length > 8192) return null
+                    add(it.toString())
+                }
             }
         }
+        if (blobs.sumOf { it.length } > 32_768) return null
         Logx.d("sendToCar", "Received shared location input (" + blobs.size + " items).")
         // Explode each blob into whole lines (place-name line survives for labelling) + whitespace
         // tokens (an embedded URL gets isolated for expansion).

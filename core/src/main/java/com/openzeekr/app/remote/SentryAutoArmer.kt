@@ -138,7 +138,12 @@ class SentryAutoArmer(
                     .setPriority(Priority.PRIORITY_BALANCED_POWER_ACCURACY)
                     .setMaxUpdateAgeMillis(LOCATION_MAX_AGE_MS)
                     .build()
-                awaitLocation { client.getCurrentLocation(req, null) }
+                val token = CancellationTokenSource()
+                try {
+                    awaitLocation { client.getCurrentLocation(req, token.token) }
+                } finally {
+                    token.cancel()
+                }
             }.getOrNull()
             fresh ?: catchingFailure { awaitLocation { client.lastLocation } }.getOrNull()
         }

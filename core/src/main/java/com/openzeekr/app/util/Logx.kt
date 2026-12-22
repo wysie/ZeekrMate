@@ -1,6 +1,5 @@
 package com.openzeekr.app.util
 
-import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -86,21 +85,21 @@ object Logx {
 
     /** Verbose. Fully gated on the area's category - nothing (not even logcat) unless that
      *  category is ON. An unknown/general area logs if EITHER category is on. */
-    fun d(area: String, msg: String) {
-        val on = when {
-            area in HTTP_TAGS -> httpOn
-            area in BLE_TAGS -> bleOn
+    fun d(area: String, msg: String) = record('D', area, msg)
+    fun w(area: String, msg: String) = record('W', area, msg)
+    fun e(area: String, msg: String, t: Throwable? = null) =
+        record('E', area, msg + (t?.let { " (${it.javaClass.simpleName})" } ?: ""))
+
+    private fun record(level: Char, area: String, message: String) {
+        val enabled = when (area) {
+            in HTTP_TAGS -> httpOn
+            in BLE_TAGS -> bleOn
             else -> anyOn
         }
-        if (!on) return
-        emit('D', area, msg); Log.d(TAG, "[$area] $msg")
-    }
-    /** Warning - always to logcat (low-volume, no HTTP bodies); buffered only when a category is ON. */
-    fun w(area: String, msg: String) = emit('W', area, msg).also { Log.w(TAG, "[$area] $msg") }
-    /** Error - always to logcat; buffered only when a category is ON. */
-    fun e(area: String, msg: String, t: Throwable? = null) {
-        emit('E', area, msg + (t?.let { " :: ${it.javaClass.simpleName}: ${it.message}" } ?: ""))
-        Log.e(TAG, "[$area] $msg", t)
+        if (!enabled) return
+        // Diagnostics live only in the opt-in, in-memory buffer. Never send
+        // vehicle events, server messages or stack traces to system logcat.
+        emit(level, area, com.openzeekr.app.net.HttpLog.scrub(message))
     }
 
     @Synchronized

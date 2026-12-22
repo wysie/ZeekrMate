@@ -24,6 +24,7 @@ internal class ApproachArrival {
     // Consumed by one status check. The trip guard can outlive that check.
     private var checkOnDepartureVin: String? = null
     private var reconnectUntil: Long? = null
+    private var lastClose: Long? = null
     private var acted = false
     private var retryUntil = 0L
 
@@ -184,17 +185,24 @@ internal class ApproachArrival {
 
     fun cancelRetry() {
         retryUntil = 0L
+        lastClose = null
         returnSignal.reset()
     }
 
     fun awaitingSample(now: Long) = now < retryUntil
 
-    fun sample(now: Long, near: Boolean, far: Boolean, eligible: Boolean, blocked: Boolean): Boolean {
+    fun sample(now: Long, near: Boolean, far: Boolean, eligible: Boolean, blocked: Boolean,
+               minorDip: Boolean = false, resumedAtDoor: Boolean = false): Boolean {
         if (far) {
             acted = false
             cancelRetry()
         }
-        if (!near) returnSignal.reset()
+        // One noisy raw sample may interrupt a walk while the filtered value
+        // stays close. A dip never authorizes a command or extends the window.
+        if (!near && !(minorDip && lastClose?.let { now - it in 0..300L } == true)) {
+            returnSignal.reset()
+            lastClose = null
+        }
         if (waitingForDeparture || ridingVin != null || !eligible || acted) {
             cancelRetry()
             return false
@@ -202,7 +210,8 @@ internal class ApproachArrival {
         // A sample between thresholds is neither an arrival nor a departure.
         // Preserve the existing sampling deadline until a fresh near or far reading.
         if (!near) return false
-        val stable = returnSignal.sample(now, matches = true)
+        lastClose = now
+        val stable = returnSignal.sample(now, matches = true) || resumedAtDoor
         if (blocked || !stable) {
             if (retryUntil == 0L) retryUntil = now + 15_000L
             return false

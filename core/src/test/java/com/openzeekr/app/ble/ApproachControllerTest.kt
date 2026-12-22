@@ -27,7 +27,8 @@ class ApproachControllerTest {
     private val dashboard = MutableStateFlow<VehicleSnapshot?>(null)
     private var onStep: (() -> Unit)? = null
     private var probe = BluetoothEntryProbe().apply { authenticated() }
-    private var signal = -81
+    private var signal: Int? = -81
+    private var resets = 0
     private var samples = 0
     private var zoneDelay = 0L
     private var zoneChecks = 0
@@ -56,6 +57,7 @@ class ApproachControllerTest {
         val radio = mock(DkBleManager::class.java)
         val session = mock(RealDkSession::class.java)
         doReturn(link).`when`(radio).state
+        doAnswer { resets++; link.value = DkBleManager.State.IDLE; Unit }.`when`(radio).disconnect()
         doReturn(session).`when`(radio).session
         doReturn(MutableStateFlow(true)).`when`(radio).adapterEnabled
         doReturn(key).`when`(radio).passiveKeyTarget(cfg)
@@ -191,6 +193,72 @@ class ApproachControllerTest {
         assertEquals(1, zoneChecks)
         assertEquals(0, statusReads)
         advanceTimeBy(6_000)
+        assertEquals(1, writes.size)
+    }
+
+    private fun TestScope.replayDecember22IdleWalk() {
+        signal = -79
+        advanceTimeBy(3_001)
+        motion.value = Motion.STILL
+        advanceTimeBy(10_773)
+        resumeWalking()
+        for ((index, db) in listOf(-68,-70,-69,-70,-68,-69,-69,-70,-69,-67,-66,-67,-65,-66,-67,-69,-72,-73,
+            -74,-73,-70,-69,-70,-67,-64,-66,-70,-70,-72,-73,-75,-77).withIndex()) {
+            if (index == 24) motion.value = Motion.STILL // stopped at the door
+            signal = db
+            advanceTimeBy(200)
+            runCurrent()
+        }
+    }
+
+    @Test fun december22At1718ResumesInTheMiddleOfTheWalk() = exercise {
+        readStatus = { delay(500); parkedReport(age = 500) }
+        replayDecember22IdleWalk()
+        assertEquals(1, statusReads)
+        assertEquals(1, writes.size)
+    }
+
+    @Test fun reportAfterLastCloseReadingCannotAuthorizeTheEarlierApproach() = exercise {
+        readStatus = { delay(3_000); parkedReport(age = 500) }
+        replayDecember22IdleWalk()
+        advanceTimeBy(10_000)
+        assertEquals(1, statusReads)
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun december22At1718WithCurrentParkedReportUnlocksOnce() = exercise(initialAge = 1000) {
+        replayDecember22IdleWalk()
+        assertEquals(1, writes.size)
+        assertEquals(0, statusReads)
+    }
+
+    @Test fun december22At1727DipBeforeOneSecondDoesNotRestartWalk() = exercise {
+        dashboard.value = parkedReport(age = 1_000)
+        advanceTimeBy(6_000)
+        for (db in listOf(-72,-63,-63,-64,-65,-65,-63,-67,-65,-65,-66,-69,-68,-66,-63,-63,-64,-65,-62)) {
+            signal = db
+            advanceTimeBy(200)
+        }
+        assertEquals(1, writes.size)
+        assertTrue(writes.single() < 8_200L)
+        assertEquals(0, statusReads)
+    }
+
+    @Test fun wakingAlreadyInsideAfterStrongFarReadingsIsNotAWalk() = exercise(initialAge = 1200) {
+        advanceTimeBy(3_001)
+        motion.value = Motion.STILL
+        advanceTimeBy(10_773)
+        signal = -55
+        resumeWalking()
+        advanceTimeBy(4_000)
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun silentArmedLinkRecyclesOnceWithoutLeavingTheCar() = exercise(initialAge = 1200) {
+        walkToDoor(stop = false)
+        signal = null
+        advanceTimeBy(31_500)
+        assertEquals(1, resets)
         assertEquals(1, writes.size)
     }
 
@@ -390,7 +458,8 @@ class ApproachControllerTest {
             signal = level
             advanceTimeBy(200)
         }
-        assertEquals(listOf(11_200L), writes)
+        // The shallow dip at index 20 no longer erases close readings 18 and 19.
+        assertEquals(listOf(10_600L), writes)
         assertEquals(1, zoneChecks)
         dashboard.value = parkedReport(age = 3_181)
         advanceTimeBy(12_000)

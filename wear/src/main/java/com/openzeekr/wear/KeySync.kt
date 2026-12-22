@@ -1,16 +1,11 @@
 package com.openzeekr.wear
 
-import android.content.Context
-import android.util.Log
 import com.google.android.gms.wearable.MessageEvent
-import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
 import com.openzeekr.app.ble.DkIdentity
 import com.openzeekr.app.wear.WearKeyProtocol
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
-
-private const val TAG = "OZWearKey"
 
 /**
  * Receives the phone's cloned DK credential over the Wear Data Layer and stores it locally,
@@ -44,7 +39,12 @@ class KeySyncService : WearableListenerService() {
         }
     }
 
+    private val revocations by lazy { getSharedPreferences("revoked-watch-keys", MODE_PRIVATE) }
+
+    @Synchronized
     private fun purgeIfMatching(path: String) {
+        if (!path.startsWith(WearKeyProtocol.REVOKED_KEY_PREFIX)) return
+        revocations.edit().putBoolean(path, true).apply()
         val key = DkIdentity.get(this).credential() ?: return
         if (path == WearKeyProtocol.revocationPath(key.dkId)) purgeKey()
     }
@@ -58,49 +58,25 @@ class KeySyncService : WearableListenerService() {
         WearKeyState.refresh(this)
     }
 
+    @Synchronized
     private fun importKey(event: MessageEvent) {
         val raw = String(event.data, Charsets.UTF_8)
-        Log.i(TAG, "watch received key reply, ${event.data.size} bytes")
         val blob = runCatching {
             Json.decodeFromString<Map<String, String>>(raw)
         }.getOrNull()
         if (blob.isNullOrEmpty()) {
-            Log.w(TAG, "reply had no key — phone is not provisioned")
-            WearKeyState.status.value = getString(R.string.wear_key_none_yet)
+            if (DkIdentity.get(this).isProvisioned) return
+            WearKeyState.status.value = null
             return
         }
-        DkIdentity.get(this).importCredentialBlob(blob)
+        val id = blob["book_id"] ?: return
+        if (revocations.getBoolean(WearKeyProtocol.revocationPath(id), false)) return
+        if (runCatching { DkIdentity.get(this).importCredentialBlob(blob) }.isFailure) {
+            WearKeyState.status.value = "Incomplete key. Send it again from your phone."
+            return
+        }
+        com.openzeekr.app.ble.DkBleManager.get(this).disconnect()
         WearKeyState.status.value = null
         WearKeyState.refresh(this)
-        Log.i(TAG, "watch imported key (${blob.size} fields), provisioned=${WearKeyState.provisioned.value}")
-    }
-}
-
-/** Asks the paired phone (running OpenZeekr) to send its digital key. */
-object KeySyncClient {
-    fun requestKey(context: Context) {
-        val ctx = context.applicationContext
-        Wearable.getNodeClient(ctx).connectedNodes
-            .addOnSuccessListener { nodes ->
-                Log.i(TAG, "connectedNodes=${nodes.size} ${nodes.joinToString { it.displayName }}")
-                if (nodes.isEmpty()) {
-                    WearKeyState.status.value = ctx.getString(R.string.wear_key_phone_not_connected)
-                    return@addOnSuccessListener
-                }
-                WearKeyState.status.value = ctx.getString(R.string.wear_key_asking)
-                val mc = Wearable.getMessageClient(ctx)
-                nodes.forEach { node ->
-                    mc.sendMessage(node.id, WearKeyProtocol.PATH_REQUEST, ByteArray(0))
-                        .addOnSuccessListener { Log.i(TAG, "request sent to ${node.displayName}") }
-                        .addOnFailureListener { e ->
-                            Log.w(TAG, "send to ${node.displayName} failed", e)
-                            WearKeyState.status.value = ctx.getString(R.string.wear_key_unreachable_app)
-                        }
-                }
-            }
-            .addOnFailureListener { e ->
-                Log.w(TAG, "connectedNodes failed", e)
-                WearKeyState.status.value = ctx.getString(R.string.wear_key_unreachable)
-            }
     }
 }

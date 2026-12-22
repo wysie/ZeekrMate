@@ -13,9 +13,9 @@ import javax.net.ssl.TrustManager;
 public final class sslEngineBuilder {
     private sslEngineBuilder() {}
 
-    public static SSLEngine localPhoneEngine(Context context, String resource) throws Exception {
+    public static SSLEngine localPhoneEngine(Context context) throws Exception {
         KeyStore identity = KeyStore.getInstance("PKCS12");
-        int id = context.getResources().getIdentifier(resource, "raw", context.getPackageName());
+        int id = io.aawireless.wirelessaamanipulator.R.raw.keystore;
         try (InputStream input = context.getResources().openRawResource(id)) {
             identity.load(input, "aa".toCharArray());
         }

@@ -10,7 +10,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DiagnosticPrivacyTest {
-    @Test fun digitalKeyFramesLogMetadataOnlyInBothDestinations() {
+    @Test fun digitalKeyMetadataStaysInOptInBufferAndOutOfSystemLogs() {
         val marker = UUID.randomUUID().toString()
         val payload = "fixture-data-$marker".toByteArray()
         val payloadHex = payload.joinToString("") { "%02x".format(it) }
@@ -22,7 +22,7 @@ class DiagnosticPrivacyTest {
             override fun close() = Unit
         }
         val session = RealDkSession(transport, { null })
-        val tag = "diagnostic-$marker"
+        val tag = "diagnostic-" + marker.take(8)
         val frames = "<- 0x0000 ${payload.size} bytes"
         val wasHttp = Logx.isHttpEnabled
         val wasBle = Logx.isBleEnabled
@@ -38,7 +38,11 @@ class DiagnosticPrivacyTest {
             val descriptor = InstrumentationRegistry.getInstrumentation().uiAutomation
                 .executeShellCommand("logcat -d -s openzeekr:D")
             val logcat = ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().use { it.readText() }
-            for (log in listOf(Logx.dump(), logcat)) {
+            assertFalse(logcat.contains(tag))
+            assertFalse(logcat.contains(payloadHex, ignoreCase = true))
+            assertFalse(logcat.contains(String(payload)))
+            val log = Logx.dump()
+            run {
                 assertTrue(log.contains("$tag end"))
                 val trace = log.substringAfter("$tag begin").substringBefore("$tag end")
                 assertFalse(trace.substringBefore("$tag enable").contains(frames))

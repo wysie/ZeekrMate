@@ -202,6 +202,13 @@ object Hero3dAssets {
     private var cacheKey: String? = null
     private var cached: H3Pack? = null
 
+    @Synchronized
+    fun trimMemory() {
+        cacheKey = null
+        cached = null
+        thumbnails.evictAll()
+    }
+
     /** Asset-pack folder name for a catalogue model key, e.g. "7GT" -> "7gt". */
     fun packKey(modelKey: String): String = modelKey.lowercase()
 
@@ -382,7 +389,8 @@ object Hero3dAssets {
                         source?.let { painted(ctx, it, layer, tint, curve) }
                     }
                 },
-                spinCount = spinJ?.length() ?: 0,
+                // The bundled turntables contain 30 or 36 frames. Skip malformed packs.
+                spinCount = spinJ?.length()?.takeIf { it in 2..48 } ?: 0,
                 spinFrame = { i -> painted(ctx, dir, spinJ?.optJSONObject(i), tint, curve) },
             )
         }.getOrNull()
@@ -497,9 +505,9 @@ private fun Hero3dCanvas(p: H3Pack, status: Hero3dStatus, fx: Hero3dFx, spin: Li
 
     // Charging: a neon outline that fills from the rear up to the state of charge, with a band sweeping through it.
     val charge by animateFloatAsState(if (status.charging) status.soc.coerceIn(0f, 1f) else 0f, tween(1200), label = "charge")
-    val loop = rememberInfiniteTransition(label = "charge-loop")
-    val sweep by loop.animateFloat(0f, 1f, infiniteRepeatable(tween(1900, easing = LinearEasing), RepeatMode.Restart), label = "sweep")
-    val pulse by loop.animateFloat(0.55f, 1f, infiniteRepeatable(tween(1300), RepeatMode.Reverse), label = "pulse")
+    val loop = if (status.charging) rememberInfiniteTransition(label = "charge-loop") else null
+    val sweep = loop?.animateFloat(0f, 1f, infiniteRepeatable(tween(1900, easing = LinearEasing), RepeatMode.Restart), label = "sweep")
+    val pulse = loop?.animateFloat(0.55f, 1f, infiniteRepeatable(tween(1300), RepeatMode.Reverse), label = "pulse")
     val streak = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.13f)
     // Every car stands in a soft pool of light, behind and under it: on the dark app background a dark car
     // (and any car's black roof and sills) would otherwise lose its outline. Only a light background skips it.
@@ -600,16 +608,16 @@ private fun Hero3dCanvas(p: H3Pack, status: Hero3dStatus, fx: Hero3dFx, spin: Li
 
             var doorsShut = true
             for (name in p.partOrder) {
-                val frames = p.parts[name] ?: continue
+                val frames = p.parts[name]?.takeIf { it.isNotEmpty() } ?: continue
                 val idx = ((amounts[name] ?: 0f) * p.steps).roundToInt().coerceIn(0, frames.size - 1)
                 // A closed far-side door is already part of the body layer; only its open frames are separate.
                 if (idx == 0 && name.startsWith("door_far")) continue
                 if (idx > 0 && name.startsWith("door")) doorsShut = false
                 layer(frames[idx])
                 // The glass of a shut near door is its own layer so that the windows can slide down.
-                if (idx == 0) p.glass[name]?.let { g -> layer(g[(window * p.steps).roundToInt().coerceIn(0, g.size - 1)]) }
+                if (idx == 0) p.glass[name]?.takeIf { it.isNotEmpty() }?.let { g -> layer(g[(window * p.steps).roundToInt().coerceIn(0, g.size - 1)]) }
             }
-            if (doorsShut) p.glass["all"]?.let { g -> layer(g[(window * p.steps).roundToInt().coerceIn(0, g.size - 1)]) }
+            if (doorsShut) p.glass["all"]?.takeIf { it.isNotEmpty() }?.let { g -> layer(g[(window * p.steps).roundToInt().coerceIn(0, g.size - 1)]) }
 
             layer(p.lights, alpha = flash.value, blend = BlendMode.Plus)
 
@@ -637,9 +645,9 @@ private fun Hero3dCanvas(p: H3Pack, status: Hero3dStatus, fx: Hero3dFx, spin: Li
                 }
                 val x0 = p.carLeft
                 val x1 = x0 + (p.carRight - p.carLeft) * charge
-                neon(x0, x1, 0f, if (charge < 0.995f) 90f else 0f, 0.5f * pulse, 0.85f, Brand.neon)
+                neon(x0, x1, 0f, if (charge < 0.995f) 90f else 0f, 0.5f * (pulse?.value ?: 1f), 0.85f, Brand.neon)
                 val band = 170f
-                val bx = x0 - band + (x1 - x0 + band) * sweep
+                val bx = x0 - band + (x1 - x0 + band) * (sweep?.value ?: 0f)
                 neon(max(x0, bx), min(x1, bx + band), 70f, 70f, 0.85f, 1f, Color.White)
             }
         }

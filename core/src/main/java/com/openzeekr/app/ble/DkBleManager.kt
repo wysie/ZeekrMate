@@ -327,7 +327,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
     @Volatile private var handshakeBackoffUntilMs = 0L
 
     private fun inHandshakeBackoff(): Boolean {
-        val left = handshakeBackoffUntilMs - System.currentTimeMillis()
+        val left = handshakeBackoffUntilMs - android.os.SystemClock.elapsedRealtime()
         if (left > 0) { Logx.d("ble", "handshake backoff active (${left / 1000}s left) - not auto-connecting"); return true }
         return false
     }
@@ -843,6 +843,17 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         } else fail(reason)
     }
 
+    private fun recordHandshakeFailure() {
+        // Preserve the battery-saving backoff for repeated failures of the actual car.
+        handshakeFailStreak = (handshakeFailStreak + 1).coerceAtMost(HANDSHAKE_FAIL_THRESHOLD + 2)
+        if (handshakeFailStreak >= HANDSHAKE_FAIL_THRESHOLD) {
+            val backoff = (HANDSHAKE_BACKOFF_BASE_MS shl (handshakeFailStreak - HANDSHAKE_FAIL_THRESHOLD))
+                .coerceAtMost(HANDSHAKE_BACKOFF_MAX_MS)
+            handshakeBackoffUntilMs = android.os.SystemClock.elapsedRealtime() + backoff
+            Logx.w("ble", "DK handshake failed ${handshakeFailStreak}x - backing off auto-reconnect ${backoff / 1000}s")
+        }
+    }
+
     /** Detach first so callbacks from a retired client cannot affect a replacement.
      * Called under the manager lock, before publishing any retryable state. */
     @SuppressLint("MissingPermission")
@@ -956,6 +967,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
                             else -> {
                                 setupRetries = 0
                                 cached = null
+                                recordHandshakeFailure()
                                 fail("disconnected (status=$status)")
                             }
                         }
@@ -1021,12 +1033,12 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         @Deprecated("Deprecated in API 33")
         override fun onCharacteristicChanged(g: BluetoothGatt, ch: BluetoothGattCharacteristic) {
             if (g !== gatt) return
-            @Suppress("DEPRECATION") onNotify(ch.uuid, ch.value ?: ByteArray(0))
+            @Suppress("DEPRECATION") onNotify(g, ch.uuid, ch.value ?: ByteArray(0))
         }
         // API >= 33
         override fun onCharacteristicChanged(g: BluetoothGatt, ch: BluetoothGattCharacteristic, value: ByteArray) {
             if (g !== gatt) return
-            onNotify(ch.uuid, value)
+            onNotify(g, ch.uuid, value)
         }
     }
 
@@ -1057,14 +1069,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         } catch (e: Exception) {
             synchronized(this) {
                 if (g !== gatt) return
-                // Preserve the battery-saving backoff for repeated failures of the actual car.
-                handshakeFailStreak = (handshakeFailStreak + 1).coerceAtMost(HANDSHAKE_FAIL_THRESHOLD + 2)
-                if (handshakeFailStreak >= HANDSHAKE_FAIL_THRESHOLD) {
-                    val backoff = (HANDSHAKE_BACKOFF_BASE_MS shl (handshakeFailStreak - HANDSHAKE_FAIL_THRESHOLD))
-                        .coerceAtMost(HANDSHAKE_BACKOFF_MAX_MS)
-                    handshakeBackoffUntilMs = System.currentTimeMillis() + backoff
-                    Logx.w("ble", "DK handshake failed ${handshakeFailStreak}x - backing off auto-reconnect ${backoff / 1000}s")
-                }
+                recordHandshakeFailure()
                 failSetup(g, "DK handshake: ${e.message}")
             }
         }
@@ -1133,15 +1138,15 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
                 val state = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE)
                 Logx.d("ble", "bond state -> $state for ${device.address}")
                 when (state) {
-                    BluetoothDevice.BOND_BONDED -> done.complete(true)
+                    BluetoothDevice.BOND_BONDED -> done.complete(device.bondState == BluetoothDevice.BOND_BONDED)
                     BluetoothDevice.BOND_NONE -> done.complete(false)   // BONDING -> NONE = pairing failed
                 }
             }
         }
         val filter = IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
-            appContext.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        else appContext.registerReceiver(receiver, filter)
+            appContext.registerReceiver(receiver, filter, android.Manifest.permission.BLUETOOTH_PRIVILEGED, null, Context.RECEIVER_EXPORTED)
+        else appContext.registerReceiver(receiver, filter, android.Manifest.permission.BLUETOOTH_PRIVILEGED, null)
         return try {
             // Force LE transport. Plain createBond() uses TRANSPORT_AUTO, which on a dual-mode device can
             // pick BR/EDR (classic) pairing - the wrong stack for a BLE key and a likely source of the odd
@@ -1181,7 +1186,9 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         return withTimeoutOrNull(4000) { step.await() } ?: false
     }
 
-    private fun onNotify(uuid: UUID, bytes: ByteArray) {
+    @Synchronized
+    private fun onNotify(g: BluetoothGatt, uuid: UUID, bytes: ByteArray) {
+        if (g !== gatt) return
         val reasm = if (uuid.toString().equals(DkProtocol.CHAR_CH2_NOTIFY, true)) reasm2 else reasm1
         val frameBytes = reasm.feed(bytes, zeekrX = DkProtocol.isZeekrX(credential?.vin)) ?: return
         try {
@@ -1208,19 +1215,21 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
             else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
         val chunkSize = if (isX) minOf(maxChunk, DkProtocol.X_MAX_CHUNK) else maxChunk
         for (chunk in DkFragmenter.split(framed, chunkSize)) {
-            if (g !== gatt) return false
-            val ack = CompletableDeferred<Boolean>(); writeAck = ack
-            val ok = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                g.writeCharacteristic(ch, chunk, writeType) == android.bluetooth.BluetoothStatusCodes.SUCCESS
-            } else {
-                @Suppress("DEPRECATION") run {
-                    ch.writeType = writeType
-                    ch.value = chunk
-                    g.writeCharacteristic(ch)
+            val ack = CompletableDeferred<Boolean>()
+            val ok = synchronized(this) {
+                if (g !== gatt) return false
+                writeAck = ack
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    g.writeCharacteristic(ch, chunk, writeType) == android.bluetooth.BluetoothStatusCodes.SUCCESS
+                } else {
+                    @Suppress("DEPRECATION") run {
+                        ch.writeType = writeType
+                        ch.value = chunk
+                        g.writeCharacteristic(ch)
+                    }
                 }
             }
-            if (!ok) return false
-            if (withTimeoutOrNull(4000) { ack.await() } != true) return false
+            if (!ok || withTimeoutOrNull(4000) { ack.await() } != true || g !== gatt) return false
         }
         return true
     }
@@ -1237,12 +1246,14 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
     // (NOT per-position). VERIFIED 2026-09-25: the whole stock app has ZERO startAdvertisingSet /
     // AdvertisingSetParameters; the startAdvertisingSet seen in Frida captures was Android's own internal
     // emulation of the legacy call (API 26+), not stock behaviour. So we mirror LEGACY ONLY.
+    // Session reset can enter from a GATT callback with the manager lock already held.
+    // Beacon lifecycle must never acquire that lock while holding the session lock.
+    private val beaconLock = Any()
     private var beaconAdvertiser: BluetoothLeAdvertiser? = null
     private var beaconCallback: AdvertiseCallback? = null
 
     @SuppressLint("MissingPermission")
-    @Synchronized
-    override fun startPositioningBeacon() {
+    override fun startPositioningBeacon(): Unit = synchronized(beaconLock) {
         if (!parkedKey.allowBeacon) return
         if (beaconCallback != null) return                                    // already advertising
         val a = adapter ?: run { Logx.w("ble", "beacon: no BT adapter"); return }
@@ -1268,7 +1279,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
                     BEACON_MFR_ID, BEACON_MFR_DATA.joinToString("") { "%02x".format(it) }))
             }
             override fun onStartFailure(errorCode: Int) {
-                synchronized(this@DkBleManager) {
+                synchronized(beaconLock) {
                     if (beaconCallback === this) { beaconCallback = null; beaconAdvertiser = null }
                 }
                 Logx.w("ble", "beacon: start failed err=$errorCode")
@@ -1278,11 +1289,11 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         beaconCallback = cb
         runCatching { adv.startAdvertising(settings, data, scanResp, cb) }
             .onFailure { Logx.w("ble", "beacon: startAdvertising threw ${it.message}"); beaconCallback = null; beaconAdvertiser = null }
+        Unit
     }
 
     @SuppressLint("MissingPermission")
-    @Synchronized
-    override fun stopPositioningBeacon() {
+    override fun stopPositioningBeacon(): Unit = synchronized(beaconLock) {
         val adv = beaconAdvertiser; val cb = beaconCallback
         if (adv != null && cb != null) { runCatching { adv.stopAdvertising(cb) }; Logx.d("ble", "beacon: stopped") }
         beaconAdvertiser = null; beaconCallback = null

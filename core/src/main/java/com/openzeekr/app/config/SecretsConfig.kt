@@ -322,6 +322,8 @@ data class SecretsConfig(
 
     /** Validates constraints on the configuration. Returns a list of error messages (empty if valid). */
     fun validate(): List<String> = buildList {
+        if (listOf(baseUrl, azureHost, xchangerHost).any { !validGateway(it) })
+            add("Service addresses must be HTTPS origins")
         // Mandatory fields
         if (hmacAccessKey.isBlank()) add("hmac_access_key is required")
         if (hmacSecretKey.isBlank()) add("hmac_secret_key is required")
@@ -537,3 +539,9 @@ data class SecretsConfig(
         )
     }
 }
+
+internal fun validGateway(value: String): Boolean = runCatching {
+    val url = java.net.URI(value)
+    url.scheme == "https" && !url.host.isNullOrEmpty() && url.rawUserInfo == null &&
+        url.rawQuery == null && url.rawFragment == null && url.path in listOf("", "/")
+}.getOrDefault(false)

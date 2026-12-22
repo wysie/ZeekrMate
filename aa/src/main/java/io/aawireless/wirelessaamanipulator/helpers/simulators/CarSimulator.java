@@ -194,7 +194,6 @@ public class CarSimulator extends AASimulator{
 
     @Override
     public void run() {
-        super.run();
 
         serverSocket = null;
         // Declared OUTSIDE the try so the finally can GUARANTEE this socket is fully closed on every
@@ -232,7 +231,7 @@ public class CarSimulator extends AASimulator{
             inoutstream=new InOutStream(socket);
             inoutstream.setNamedstring(TAG);
 
-            SSLEngine engine = sslEngineBuilder.localPhoneEngine(other.getContext(), "keystore");
+            SSLEngine engine = sslEngineBuilder.localPhoneEngine(other.getContext());
             Log.w(TAG, "Send Car hello: ");
             inoutstream.write(new byte[]{0, 3, 0, 6, 0, 1, 0, 4, 0, 1}, 500);
             //00 03 00 06 00 01 00 04 00 01
@@ -249,10 +248,7 @@ public class CarSimulator extends AASimulator{
             //inoutstream.write(new byte[]{0, 3, 0, 4, 0, 4, 8, 0}); // Auth Complete, must be sent in plaintext
             ready=true;
 
-            while (!other.isPhoneready())
-            {
-                Thread.sleep(50);
-            }
+            awaitPeer(other::isPhoneready);
             Log.d(TAG,"Phone connected to AA, starting reading data from AA");
             while (other.isProjectionRunning()  && !isInterrupted()) {
                 AAMessage message = new AAMessage(inoutstream.readraw(), ssl);
@@ -297,7 +293,7 @@ public class CarSimulator extends AASimulator{
                         sb.addFuelData(FuelData.newBuilder().setFuelLevel(100).setRange(500).setLowFuelWarning(false).build());
                         SensorBatch sbb=sb.build();
                         dummy.setData(sbb.toByteArray());
-                        inoutstream.write(dummy.getFormated(ssl));
+                        synchronized (ssl) { inoutstream.write(dummy.getFormated(ssl)); }
 
 
                     }
@@ -322,6 +318,7 @@ public class CarSimulator extends AASimulator{
             // became an uncaught FATAL exception.
             Log.w(TAG, "CarSimulator terminating due to: " + e, e);
         } finally {
+            stopWriter();
             // Mark not-ready so the peer simulator's isCarready() spin-wait can't
             // latch onto a dead link.
             ready = false;
@@ -349,7 +346,7 @@ public class CarSimulator extends AASimulator{
         sb.addEnergyModel(EnergyModelFromJson.create(bat));
         SensorBatch sbb=sb.build();
         dummy.setData(sbb.toByteArray());
-        send(dummy.getFormated(ssl));
+        synchronized (ssl) { send(dummy.getFormated(ssl)); }
         Log.d(TAG,"EnergyModel reported battery: "+sb.getEnergyModelList().get(0).getVehicleInfo().getBatteryLevelWh());
     }
 

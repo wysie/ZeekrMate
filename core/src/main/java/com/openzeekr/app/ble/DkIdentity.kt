@@ -147,8 +147,13 @@ class DkIdentity private constructor(private val prefs: android.content.SharedPr
      * becomes a clone of the phone's key — same cert/dkId/deviceId — so the car authenticates
      * it as the same digital key (used one device at a time).
      */
+    @Synchronized
     fun importCredentialBlob(blob: Map<String, String>) {
-        prefs.edit().apply { CLONE_KEYS.forEach { k -> blob[k]?.let { putString(k, it) } } }.apply()
+        require(listOf(K_DEVICE_ID, K_PRIV, K_PUB, K_CERT, K_DKID, K_BOOKID, K_DIGKEY, K_VIN)
+            .all { !blob[it].isNullOrBlank() }) { "Incomplete watch key" }
+        prefs.edit().apply {
+            CLONE_KEYS.forEach { k -> putString(k, blob[k]) }
+        }.apply()
     }
 
     companion object {

@@ -26,8 +26,6 @@ class MainActivity : ComponentActivity() {
                 .setPositiveButton(android.R.string.ok) { _, _ -> recovery.acknowledge(this) }
                 .show()
         }
-        // Extension of the phone app — pull the key automatically, never ask the user to sign in.
-        if (!WearKeyState.provisioned.value) KeySyncClient.requestKey(this)
         ensureBlePermissions()
         setContent { OzWearTheme { WearApp() } }
     }
@@ -36,7 +34,6 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // The key may have arrived from the phone while we were backgrounded.
         WearKeyState.refresh(this)
-        if (!WearKeyState.provisioned.value) KeySyncClient.requestKey(this)
     }
 
     private fun ensureBlePermissions() {

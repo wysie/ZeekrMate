@@ -100,7 +100,8 @@ internal fun AppUpdateDialog(installed: String, release: ReleaseInfo, onDismiss:
         },
         confirmButton = {
             if (apk != null && active == null && !verifying) TextButton(onClick = {
-                if (verifiedFile == null) {
+                if (verifiedFile == null || !verifiedFile.isFile) {
+                    file = null
                     installMessage = 0
                     AppUpdateWorker.enqueue(ctx, release)
                 } else try {

@@ -214,11 +214,10 @@ fun SettingsScreen(
             deps.provisioning.fetchCccPairingCode()
                 .onSuccess { pw ->
                     val btnfc = "https://wallet.apple.com/setup/carkey-pairing?brand=ZKR1&supportedRadioTechnologies=BT,NFC#$pw"
-                    val uwb = "https://wallet.apple.com/setup/carkey-pairing?brand=ZKR1&supportedRadioTechnologies=BT,NFC,UWB#$pw"
                     // The password enrols an owner key: never log it, and flag the clip sensitive.
                     SensitiveClipboard.copy(ctx, ctx.getString(R.string.settings_clip_ccc), btnfc)
                     Logx.d("ccc", "pairing code fetched (${pw.length} chars); wallet URL copied")
-                    say(SettingsStatusArea.Diagnostics, ctx.getString(R.string.settings_ccc_result, pw, btnfc, uwb))
+                    say(SettingsStatusArea.Diagnostics, ctx.getString(R.string.settings_wallet_copied))
                 }
                 .onFailure { say(SettingsStatusArea.Diagnostics, ctx.getString(R.string.settings_ccc_failed, it.message)) }
         }
@@ -696,8 +695,7 @@ private fun importExport(store: com.openzeekr.app.config.ConfigStore, onChanged:
             // Gate it behind a confirmation so the user knows the clipboard now holds plaintext secrets.
             OutlinedButton(onClick = { confirmExport = true }) { Text(stringResource(R.string.settings_export_btn)) }
         }
-        // Account password + session tokens are left OUT of the export unless this is ticked, so the
-        // default clipboard copy never carries a working login (the app keys are always included).
+        // Default to the support allow-list, even after using full export once.
         Row(verticalAlignment = Alignment.CenterVertically) {
             androidx.compose.material3.Checkbox(checked = includeCredentials, onCheckedChange = { includeCredentials = it })
             Text(stringResource(R.string.settings_export_include_credentials), fontSize = 13.sp)
@@ -707,13 +705,14 @@ private fun importExport(store: com.openzeekr.app.config.ConfigStore, onChanged:
     if (confirmExport) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { confirmExport = false },
-            title = { Text(stringResource(R.string.settings_export_confirm_title)) },
-            text = { Text(stringResource(R.string.settings_export_confirm_body)) },
+            title = { Text(stringResource(if (includeCredentials) R.string.settings_export_confirm_title else R.string.settings_export_btn)) },
+            text = { Text(stringResource(if (includeCredentials) R.string.settings_export_confirm_body else R.string.settings_support_copy)) },
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = {
                     confirmExport = false
                     SensitiveClipboard.copy(ctx, ctx.getString(R.string.settings_clip_config), store.exportJson(includeAccountCredentials = includeCredentials))
-                    msg = ctx.getString(if (includeCredentials) R.string.settings_export_copied else R.string.settings_export_copied_no_credentials)
+                    msg = ctx.getString(if (includeCredentials) R.string.settings_export_copied else R.string.settings_support_copied)
+                    includeCredentials = false
                 }) { Text(stringResource(R.string.settings_export_btn), color = Brand.crit) }
             },
             dismissButton = {

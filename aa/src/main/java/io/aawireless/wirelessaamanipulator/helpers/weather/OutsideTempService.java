@@ -79,7 +79,7 @@ public final class OutsideTempService {
     }
 
     /** Call once from MainTaskService (e.g., onCreate). Safe to call multiple times. */
-    public static void start(MainTaskService svc, Double lat, Double lon) {
+    public static synchronized void start(MainTaskService svc, Double lat, Double lon) {
 
         if (svc == null) return;
 
@@ -127,10 +127,12 @@ public final class OutsideTempService {
 
                         // Optional smoothing
 
-                        sTempC = fetchTemperatureC(sLat, sLon);
+                        float current = fetchTemperatureC(sLat, sLon);
+                        if (service != sServiceRef.get() || STOPPED.get()) return;
+                        sTempC = current;
                         airpressure=computeAirDensity();
-                        Log.d(TAG,"Calculated air pressure: "+airpressure);
                         sTempUpdatedAtMs = System.currentTimeMillis();
+                        saveToPrefs(service.getApplicationContext());
                         sLastError = null;
 
                     } catch (Exception e) {
@@ -168,7 +170,7 @@ public final class OutsideTempService {
     }
 
     /** Optional: call from MainTaskService.onDestroy() */
-    public static void stop() {
+    public static synchronized void stop() {
         if (STOPPED.getAndSet(true)) return;
 
         ScheduledExecutorService exec = sExec;
@@ -208,43 +210,43 @@ public final class OutsideTempService {
     // ===== Network call =====
 
     public static float fetchTemperatureC(double lat, double lon) throws Exception {
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-
-            }
-        }).start();
         String urlStr = String.format(
                 Locale.US,
-                "https://api.open-meteo.com/v1/forecast?latitude=%.7f&longitude=%.7f&current=temperature_2m,relative_humidity_2m,surface_pressure",
+                "https://api.open-meteo.com/v1/forecast?latitude=%.2f&longitude=%.2f&current=temperature_2m,relative_humidity_2m,surface_pressure",
                 lat, lon
         );
 
-        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        MainTaskService owner = sServiceRef.get();
+        if (owner == null) throw new java.io.IOException("Projection ended");
+        HttpURLConnection conn = io.aawireless.wirelessaamanipulator.hud.Net.open(owner, urlStr);
         conn.setRequestMethod("GET");
         conn.setConnectTimeout(3500);
         conn.setReadTimeout(3500);
         conn.setRequestProperty("Accept", "application/json");
 
-        int code = conn.getResponseCode();
-        if (code != 200) throw new RuntimeException("HTTP " + code);
-
         StringBuilder sb = new StringBuilder(256);
-        try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()))) {
-            String line;
-            while ((line = br.readLine()) != null) sb.append(line);
+        try {
+            conn.setInstanceFollowRedirects(false);
+            int code = conn.getResponseCode();
+            if (code != 200) throw new java.io.IOException("HTTP " + code);
+            try (InputStreamReader reader = new InputStreamReader(conn.getInputStream(), java.nio.charset.StandardCharsets.UTF_8)) {
+                char[] part = new char[1024];
+                for (int n; (n = reader.read(part)) != -1;) {
+                    if (sb.length() + n > 65536) throw new java.io.IOException("Weather report too large");
+                    sb.append(part, 0, n);
+                }
+            }
         } finally {
             conn.disconnect();
         }
 
-        Log.d(TAG,"Weather service response: "+sb.toString());
         JSONObject root = new JSONObject(sb.toString());
         JSONObject current = root.getJSONObject("current");
 
         relative_humidity_2m=current.getDouble("relative_humidity_2m");
         surface_pressure= current.getDouble("surface_pressure");
 
-        saveToPrefs(sServiceRef.get().getApplicationContext());
+
 
         return (float) current.getDouble("temperature_2m");
     }

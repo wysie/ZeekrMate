@@ -13,6 +13,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -916,8 +917,8 @@ private fun Hero(
     model: CarModel, paint: PaintColor, charging: Boolean, soc: Float?, powerKw: Double?,
     driving: Boolean = false, speedNum: Int? = null, speedUnit: String = "km/h", loading: Boolean = false,
 ) {
-    val trans = rememberInfiniteTransition(label = "charge")
-    val breathe by trans.animateFloat(0.04f, 0.24f, infiniteRepeatable(tween(2400), RepeatMode.Reverse), label = "breathe")
+    val trans = if (charging && !loading) rememberInfiniteTransition(label = "charge") else null
+    val breathe = trans?.animateFloat(0.04f, 0.24f, infiniteRepeatable(tween(2400), RepeatMode.Reverse), label = "breathe")
     Box(
         Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)
             .height(196.dp).clip(RoundedCornerShape(22.dp))
@@ -930,13 +931,13 @@ private fun Hero(
             }
             return@Box
         }
-        if (charging) Box(Modifier.matchParentSize().background(Brand.energy.copy(alpha = breathe)))
+        if (charging) Box(Modifier.matchParentSize().background(Brand.energy.copy(alpha = breathe?.value ?: 0f)))
         // Stock press render (white car) on the paint-tinted card.
         StaticVehicleArtwork(model, Modifier.fillMaxWidth().align(Alignment.Center).padding(horizontal = 4.dp).aspectRatio(2f))
         // Being driven: a live-speed badge in the top-right corner (falls back to a "Driving" chip when the
         // car is on but not reporting a road speed). Distinguishes an in-use car from a parked/idle one.
         if (driving) HeroSpeedBadge(speedNum, speedUnit, Modifier.align(Alignment.TopEnd).padding(12.dp))
-        if (charging && soc != null) {
+        if (trans != null && soc != null) {
             val phase by trans.animateFloat(0f, 1f, infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart), label = "soc")
             val shimmer = Brush.linearGradient(
                 0f to Brand.energy.copy(alpha = .55f), 0.5f to Color.White.copy(alpha = .85f), 1f to Brand.energy.copy(alpha = .55f),
@@ -1047,9 +1048,19 @@ private fun ChargeCtl(
 @Composable
 internal fun chargeCountdown(totalMinutes: Int?): String? {
     if (totalMinutes == null || totalMinutes <= 0) return null
-    val anchorMs = remember(totalMinutes) { System.currentTimeMillis() }
-    var now by remember(totalMinutes) { mutableStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(totalMinutes) { while (true) { delay(1000); now = System.currentTimeMillis() } }
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val anchorMs = remember(totalMinutes) { android.os.SystemClock.elapsedRealtime() }
+    var now by remember(totalMinutes) { mutableStateOf(anchorMs) }
+    LaunchedEffect(totalMinutes, owner) {
+        owner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) {
+                now = android.os.SystemClock.elapsedRealtime()
+                val left = totalMinutes * 60_000L - (now - anchorMs)
+                if (left <= 0) break
+                delay(if (left > 3_600_000L) (left - 1) % 60_000L + 1 else (left - 1) % 1000L + 1)
+            }
+        }
+    }
     val remaining = (totalMinutes * 60L - (now - anchorMs) / 1000L).coerceAtLeast(0L)
     val h = remaining / 3600; val m = (remaining % 3600) / 60; val s = remaining % 60
     return if (h > 0) stringResource(R.string.vehicle_countdown_hours, "%d:%02d".format(h, m)) else "%d:%02d".format(m, s)
@@ -1389,6 +1400,11 @@ internal fun ClimateSheet(
     val defrostOn = climate?.defrostOn == true
     // Flush only on user dismissal. A vehicle switch or sign-out must discard pending edits.
     ModalBottomSheet(onDismissRequest = {
+        if (pendingSetpoint?.isActive == true) {
+            pendingSetpoint?.cancel()
+            pendingSetpoint = null
+            sendClimate(Command.CLIMATE_ZAF, acOnParams())
+        }
         orderedSeats.forEach { it.control.flush() }
         onDismiss()
     }, sheetState = sheet,

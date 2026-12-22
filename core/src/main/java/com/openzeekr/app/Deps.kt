@@ -165,7 +165,22 @@ class Deps(context: Context) {
     val sentryAutoArm = com.openzeekr.app.remote.SentryAutoArmer(appCtx, config, control) { vin ->
         if (config.current().vin == vin) vehicleState.foregroundRefresh.request(VehicleReading.SECURITY)
     }
-    private val homePrefs = appCtx.getSharedPreferences("parked_key_exclusion", Context.MODE_PRIVATE)
+    private val homePrefs = com.openzeekr.app.config.SecurePreferences.open(
+        appCtx, "parked_key_protected",
+    ) { it }.also { protected ->
+        val old = appCtx.getSharedPreferences("parked_key_exclusion", Context.MODE_PRIVATE)
+        val cfg = config.current()
+        if (cfg.userId.isBlank()) protected.edit().clear().apply()
+        if (old.all.isNotEmpty()) {
+            val key = homePreferenceKey("${cfg.userId}/${cfg.vin}", cfg.proximityExclusionZones)
+            if (cfg.userId.isNotBlank() && cfg.vin.isNotBlank() && old.contains(key) && !protected.contains(key)) {
+                check(protected.edit().putLong(key, old.getLong(key, 0L))
+                    .putInt("$key/km", old.getInt("$key/km", 0)).commit())
+            }
+            old.edit().clear().apply()
+        }
+    }
+    private var homeOwner = config.current().userId
     private val parkedProximityZone = ParkedProximityZone(
         onHomeCleared = { reason -> com.openzeekr.app.util.Logx.d("prox", "Home exclusion cleared: $reason") },
         loadHome = { owner, zones ->
@@ -321,6 +336,10 @@ class Deps(context: Context) {
 
     private fun recordParkingReport(cfg: SecretsConfig, snapshot: VehicleSnapshot?) {
         val zones = cfg.proximityExclusionZones
+        if (homeOwner != cfg.userId) {
+            homePrefs.edit().clear().apply()
+            homeOwner = cfg.userId
+        }
         parkedProximityZone.select("${cfg.userId}/${cfg.vin}", zones)
         if (zones.isEmpty() || snapshot == null) return
         val nearbyKey = cfg.isAutoProximityEnabled && ble.adapterEnabled.value && ble.hasKeyFor(cfg.vin) &&

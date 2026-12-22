@@ -23,7 +23,7 @@ import retrofit2.http.Tag
 import retrofit2.http.Url
 
 /** Associates requests with the vehicle selected when the operation started. */
-data class VehicleRequest(val vin: String)
+data class VehicleRequest(val vin: String, val userId: String? = null)
 
 /**
  * The remote (cloud) API surface, reconstructed from the ECARX/Geely TSP

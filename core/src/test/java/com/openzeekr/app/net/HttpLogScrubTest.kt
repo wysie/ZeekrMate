@@ -11,6 +11,13 @@ class HttpLogScrubTest {
         assertFalse(HttpLog.scrub("""{"password":"with\"quote\\tail\""").contains("tail"))
     }
 
+    @Test fun compoundIdentifiersAndVehiclePathsArePrivate() {
+        val input = """{"ownerEmail":"secret1","azureToken":"secret2","vehicleVin":"secret3","deviceToken":"secret4","code":"secret5"}"""
+        assertFalse(HttpLog.scrub(input).contains("secret"))
+        assertEquals("/vehicle/config/***", HttpLog.scrub("/vehicle/config/TESTVIN1234567890"))
+        assertEquals("code=***&mobile=***", HttpLog.scrub("code=1234&mobile=12345678"))
+    }
+
     private val jwt = "eyJhbGciOiJSUzI1NiJ9." + "A".repeat(800) + ".sig"
 
     @Test
@@ -32,7 +39,7 @@ class HttpLogScrubTest {
         assertFalse(out, out.contains("eyJ"))
         assertFalse(out, out.contains("AAAA"))
         assertEquals("<- bearer_login HTTP 200 (${body.length}B): " +
-            """{"code":"000000","data":{"accessToken":"***""", out)
+            """{"code":"***","data":{"accessToken":"***""", out)
     }
 
     @Test

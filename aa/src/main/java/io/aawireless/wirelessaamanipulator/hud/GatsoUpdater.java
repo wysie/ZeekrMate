@@ -138,15 +138,18 @@ public final class GatsoUpdater {
             Log.d(TAG, s.repo + " up to date (" + tag + ")");
             return false;
         }
-        Log.i(TAG, "downloading " + s.repo + " cameras " + tag + " from " + url);
-        byte[] zip = httpGetBytes(ctx, url);
-        byte[] csv = extractEntry(zip, CSV_ENTRY);
-        if (csv == null) {
-            Log.w(TAG, CSV_ENTRY + " not found in " + CSV_ASSET + " of " + s.repo);
-            return false;
-        }
-        try (FileOutputStream fos = new FileOutputStream(cache)) {
-            fos.write(csv);
+        Log.i(TAG, "Refreshing camera database");
+        byte[] zip = httpGetBytes(ctx, url, 16 << 20);
+        File temp = File.createTempFile("cameras-", ".tmp", ctx.getFilesDir());
+        try {
+            try (FileOutputStream fos = new FileOutputStream(temp)) {
+                if (!extractEntry(zip, CSV_ENTRY, fos)) return false;
+                fos.getFD().sync();
+            }
+            java.nio.file.Files.move(temp.toPath(), cache.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            temp.delete();
         }
         prefs.edit().putString(s.tagKey(), tag).apply();
         return true;
@@ -163,57 +166,83 @@ public final class GatsoUpdater {
         return null;
     }
 
-    private static byte[] extractEntry(byte[] zipBytes, String entryName) throws Exception {
-        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes))) {
-            ZipEntry e;
-            while ((e = zis.getNextEntry()) != null) {
-                if (e.getName().endsWith(entryName)) {
-                    return readAll(zis);
+    static boolean extractEntry(byte[] zip, String target, java.io.OutputStream out) throws Exception {
+        // Count skipped entries too. getNextEntry() would otherwise inflate them without a limit.
+        try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(zip))) {
+            byte[] buf = new byte[16384];
+            int remaining = 64 << 20;
+            for (int count = 0; count < 2048; count++) {
+                ZipEntry entry = in.getNextEntry();
+                if (entry == null) break;
+                boolean match = target.equals(entry.getName()) || entry.getName().endsWith("/" + target);
+                int size = 0;
+                for (int n; (n = in.read(buf)) != -1;) {
+                    remaining -= n;
+                    if (remaining < 0) throw new java.io.IOException("Camera archive exceeds size limit");
+                    size += n;
+                    if (match) out.write(buf, 0, n);
                 }
+                if (match) return size > 0;
             }
         }
-        return null;
+        return false;
     }
 
     private static String httpGet(Context ctx, String url) throws Exception {
-        return new String(httpGetBytes(ctx, url), StandardCharsets.UTF_8);
+        return new String(httpGetBytes(ctx, url, 1 << 20), StandardCharsets.UTF_8);
     }
 
-    private static byte[] httpGetBytes(Context ctx, String urlStr) throws Exception {
-        String current = urlStr;
+    static boolean allowed(URL url) {
+        if (!"https".equals(url.getProtocol()) || url.getUserInfo() != null ||
+                (url.getPort() != -1 && url.getPort() != 443)) return false;
+        switch (url.getHost().toLowerCase(java.util.Locale.ROOT)) {
+            case "api.github.com":
+            case "github.com":
+            case "objects.githubusercontent.com":
+            case "release-assets.githubusercontent.com":
+            case "github-releases.githubusercontent.com":
+                return true;
+            default: return false;
+        }
+    }
+
+    private static byte[] httpGetBytes(Context ctx, String url, int limit) throws Exception {
+        URL current = new URL(url);
         for (int redirect = 0; redirect < 5; redirect++) {
-            HttpURLConnection c = Net.open(ctx, current);
-            c.setInstanceFollowRedirects(false); // follow manually (GitHub redirects cross-host)
-            c.setRequestProperty("User-Agent", "WirelessAAManipulator");
-            c.setRequestProperty("Accept", "application/octet-stream, application/vnd.github+json");
-            c.setConnectTimeout(15000);
-            c.setReadTimeout(30000);
-            int code = c.getResponseCode();
-            if (code >= 300 && code < 400) {
-                String loc = c.getHeaderField("Location");
-                c.disconnect();
-                if (loc == null) throw new Exception("redirect without Location");
-                current = loc;
-                continue;
-            }
-            if (code != 200) {
-                c.disconnect();
-                throw new Exception("HTTP " + code + " for " + current);
-            }
-            try (InputStream in = c.getInputStream()) {
-                return readAll(in);
+            if (!allowed(current)) throw new java.io.IOException("Unsupported camera download host");
+            HttpURLConnection c = Net.open(ctx, current.toString());
+            try {
+                c.setInstanceFollowRedirects(false);
+                c.setRequestProperty("User-Agent", "ZeekrMate");
+                c.setRequestProperty("Accept", "application/octet-stream, application/vnd.github+json");
+                c.setConnectTimeout(15000);
+                c.setReadTimeout(30000);
+                int code = c.getResponseCode();
+                if (code >= 300 && code < 400) {
+                    String loc = c.getHeaderField("Location");
+                    if (loc == null) throw new java.io.IOException("Redirect without Location");
+                    current = new URL(current, loc);
+                    continue;
+                }
+                if (code != 200) throw new java.io.IOException("HTTP " + code);
+                if (c.getContentLengthLong() > limit) throw new java.io.IOException("Camera download too large");
+                try (InputStream in = c.getInputStream()) {
+                    return readLimited(in, limit);
+                }
             } finally {
                 c.disconnect();
             }
         }
-        throw new Exception("too many redirects");
+        throw new java.io.IOException("Too many redirects");
     }
 
-    private static byte[] readAll(InputStream in) throws Exception {
-        ByteArrayOutputStream bos = new ByteArrayOutputStream(1 << 20);
-        byte[] buf = new byte[1 << 16];
-        int n;
-        while ((n = in.read(buf)) != -1) bos.write(buf, 0, n);
-        return bos.toByteArray();
+    static byte[] readLimited(InputStream in, int limit) throws java.io.IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[16384];
+        for (int n; (n = in.read(buf)) != -1;) {
+            if (n > limit - out.size()) throw new java.io.IOException("Camera download too large");
+            out.write(buf, 0, n);
+        }
+        return out.toByteArray();
     }
 }

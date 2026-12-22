@@ -21,6 +21,12 @@ class SecretsConfigExportTest {
     }
 
     @Test
+    fun supportExportCanOnlyIncludePublicPreferences() {
+        assertEquals(setOf("regionCode", "theme", "tempUnit", "pressureUnit", "distanceUnit"),
+            full.supportExport().keys)
+    }
+
+    @Test
     fun keepsEverythingElse() {
         val out = full.withoutAccountCredentials()
         assertEquals(

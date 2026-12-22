@@ -123,6 +123,7 @@ object ZeekrConst {
     fun projectId(regionCode: String): String = when (regionCode.uppercase()) {
         "EU" -> "ZEEKR_EU"
         "LA" -> "ZEEKR_LA"
+        "ME" -> "ZEEKR_ME"
         else -> "ZEEKR_SEA"
     }
 }

@@ -41,7 +41,7 @@ public final class WazeTester {
         SharedPreferences prefs = ctx.getSharedPreferences("AA_SETTINGS", Context.MODE_PRIVATE);
 
         // 1) Key resolution - identical to MainTaskService.startHud().
-        String key = prefs.getString("waze_api_key", "");
+        String key = WazeKey.read(ctx);
         if (key == null || key.trim().isEmpty()) {
             key = io.aawireless.wirelessaamanipulator.BuildConfig.WAZE_API_KEY;
         }

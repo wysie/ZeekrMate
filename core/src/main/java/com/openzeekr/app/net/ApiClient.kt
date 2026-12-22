@@ -34,8 +34,9 @@ class ApiClient private constructor(private val store: ConfigStore) {
         // ~91% of all lines and evicted the BLE/prox diagnostics from the capped ring buffer, so we drop
         // it here; the app's own scrubbed summary lines (status/net/login) carry the meaningful detail.
         // The level is flipped to NONE when HTTP logging is off, so nothing is even formatted then.
-        val logging = HttpLog.interceptor()
+        val logging = HttpLog.interceptor().apply { level = HttpLoggingInterceptor.Level.BASIC }
         return OkHttpClient.Builder()
+            .followRedirects(false)
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .addInterceptor(HeaderInterceptor(store))
@@ -46,12 +47,10 @@ class ApiClient private constructor(private val store: ConfigStore) {
             .addInterceptor(OverseasAppAuthInterceptor(store))
             .addInterceptor { chain ->
                 val request = chain.request()
-                if (request.url.encodedPath.endsWith("/trafficMall/getJumpInfo")) {
+                if (!com.openzeekr.app.util.Logx.isHttpEnabled || request.url.encodedPath.endsWith("/trafficMall/getJumpInfo")) {
                     // The SIM Store handoff refers to a particular vehicle and returns a signed session URL.
                     chain.proceed(request)
                 } else {
-                    logging.level = if (com.openzeekr.app.util.Logx.isHttpEnabled)
-                        HttpLoggingInterceptor.Level.BASIC else HttpLoggingInterceptor.Level.NONE
                     logging.intercept(chain)
                 }
             }
@@ -117,11 +116,16 @@ object HttpLog {
         "signature", "sign", "appSecret", "secret",
         "openId", "deviceIdentifier", "deviceId", "email", "userId", "uuid", "bleMac", "authCode",
         "cmacKey", "digitalKey", "privateKey", "priKey", "csr", "cert",
-        "phoneNumber", "mobile", "vin",
+        "phoneNumber", "mobile", "vin", "code", "dkId", "bookId", "clientId", "endpoint",
+        "latitude", "longitude", "address", "sessionId", "authorization", "appInstanceId",
         "sk", "ak",
     )
 
-    private val keyAlt = SENSITIVE_KEYS.joinToString("|")
+    private val keyAlt = SENSITIVE_KEYS.joinToString("|") +
+        "|[a-z0-9_-]{1,48}(?:email|token|password|secret|vin|deviceId|userId|uuid|signature|KeyCert)"
+    private val privateValue = Regex(
+        """(?i)(?:\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b|\b(?:[a-f0-9]{2}:){5}[a-f0-9]{2}\b|\b[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\b|(?<![a-z0-9])(?=[a-z0-9]{0,16}[0-9])[a-z0-9]{17}(?![a-z0-9])|\bBearer\s+[^\s,]+|\beyJ[\w.-]+)"""
+    )
     // "key":"value"  ->  "key":"***"   (line-bounded: raw newlines can't occur inside a JSON string)
     // Consume escaped characters as pairs, including a truncated final escape.
     private val jsonQuoted = Regex(
@@ -140,7 +144,7 @@ object HttpLog {
         }
         s = jsonScalar.replace(s) { m -> m.groupValues[1] + "***" }
         s = formKv.replace(s) { m -> m.groupValues[1] + "=***" }
-        return s
+        return privateValue.replace(s, "***")
     }
 
     /** Logger that scrubs every line, then routes it into the on-device [com.openzeekr.app.util.Logx]. */

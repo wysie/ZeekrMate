@@ -28,6 +28,18 @@ class DkFramingTest {
         assertArrayEquals(full.copyOfRange(6, 27), short.copyOfRange(6, 27))
     }
 
+    @Test fun damagedFragmentsDoNotPoisonTheNextFrame() {
+        val receiver = DkReassembler()
+        val bytes = DkFrame(0x111, 1, ByteArray(20)).encode()
+        assertNull(receiver.feed(bytes + 0.toByte()))
+        assertNull(receiver.feed(byteArrayOf(DkProtocol.MAGIC, DkProtocol.VER_ZEEKR, 0, 1)))
+        assertNull(receiver.feed(bytes.copyOf(6)))
+        assertNull(receiver.feed(ByteArray(65536)))
+        assertNull(receiver.feed(bytes.copyOf(6)))
+        assertNull(receiver.feed(ByteArray(4)))
+        assertArrayEquals(bytes, receiver.feed(bytes))
+    }
+
     @Test fun xStatusAndCertificateCanUseDifferentVersionsOnOneLink() {
         val reassembler = DkReassembler()
         for ((cmd, ver) in listOf(0x102 to 6, 0x104 to 2, 0x111 to 3)) {

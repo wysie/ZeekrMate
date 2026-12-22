@@ -39,7 +39,8 @@ public final class ClusterVideoEncoder {
     private final FrameSource source;
     private final Sink sink;
 
-    private MediaCodec codec;
+    private volatile MediaCodec codec;
+    private int[] framePixels;
     private volatile Thread thread;
     private volatile boolean running;
 
@@ -115,7 +116,10 @@ public final class ClusterVideoEncoder {
             try { t.join(2000); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
         }
         synchronized (this) {
-            try { if (codec != null) { codec.stop(); codec.release(); } } catch (Exception ignored) {}
+            if (codec != null) {
+                try { codec.stop(); } catch (Exception ignored) {}
+                finally { try { codec.release(); } catch (Exception ignored) {} }
+            }
             codec = null;
         }
         Log.d(TAG, "encoder stopped");
@@ -200,7 +204,8 @@ public final class ClusterVideoEncoder {
     /** Convert an ARGB_8888 bitmap into the encoder's YUV420 input Image (BT.601). */
     private void fillImageFromBitmap(Image img, Bitmap bmp) {
         int w = width, h = height;
-        int[] argb = new int[w * h];
+        if (framePixels == null || framePixels.length != w * h) framePixels = new int[w * h];
+        int[] argb = framePixels;
         if (bmp != null && bmp.getWidth() == w && bmp.getHeight() == h) {
             bmp.getPixels(argb, 0, w, 0, 0, w, h);
         } // else leave argb all-zero -> black frame

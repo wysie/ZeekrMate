@@ -15,6 +15,9 @@ import com.openzeekr.app.net.ReleaseApk
 import com.openzeekr.app.net.ReleaseInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -36,38 +39,48 @@ class AppUpdateWorker(context: Context, params: WorkerParameters) : CoroutineWor
             target.parentFile?.mkdirs()
             val hash = MessageDigest.getInstance("SHA-256")
             val call = http.newCall(Request.Builder().url(url).build())
-            call.execute().use { response ->
-                val body = response.body
-                if (!response.isSuccessful || body == null) throw IOException("Download failed")
-                body.byteStream().use { source ->
-                    partial.outputStream().buffered().use { output ->
-                        val buffer = ByteArray(64 * 1024)
-                        var total = 0L
-                        var progress = -1
-                        while (true) {
-                            ensureActive()
-                            val count = source.read(buffer)
-                            if (count < 0) break
-                            total += count
-                            if (total > size) return@withContext mismatch()
-                            hash.update(buffer, 0, count)
-                            output.write(buffer, 0, count)
-                            val percent = (total * 100 / size).toInt()
-                            if (percent != progress) {
-                                progress = percent
-                                setProgress(workDataOf("percent" to percent))
+            // A blocked read does not see coroutine cancellation until the socket is closed.
+            val cancellation = launch(start = CoroutineStart.UNDISPATCHED) {
+                try { awaitCancellation() } finally { call.cancel() }
+            }
+            try {
+                call.execute().use { response ->
+                    val body = response.body
+                    if (!response.isSuccessful || body == null) throw IOException("Download failed")
+                    body.byteStream().use { source ->
+                        partial.outputStream().buffered().use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            var total = 0L
+                            var progress = -1
+                            while (true) {
+                                ensureActive()
+                                val count = source.read(buffer)
+                                if (count < 0) break
+                                total += count
+                                if (total > size) return@withContext mismatch()
+                                hash.update(buffer, 0, count)
+                                output.write(buffer, 0, count)
+                                val percent = (total * 100 / size).toInt()
+                                if (percent != progress) {
+                                    progress = percent
+                                    setProgress(workDataOf("percent" to percent))
+                                }
                             }
+                            if (total != size) throw IOException("Incomplete download")
                         }
-                        if (total != size) throw IOException("Incomplete download")
                     }
                 }
+            } finally {
+                cancellation.cancel()
             }
+            ensureActive()
             val expected = digest.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
             if (!MessageDigest.isEqual(expected, hash.digest()) || !isUpgrade(ctx, partial, version)) {
                 return@withContext mismatch()
             }
             if (publish(ctx, partial, target)) Result.success() else Result.failure()
         } catch (_: IOException) {
+            ensureActive()
             Result.failure()
         } finally {
             partial.delete()
@@ -127,7 +140,11 @@ class AppUpdateWorker(context: Context, params: WorkerParameters) : CoroutineWor
             val installed = getLongVersionCode(pm.getPackageInfo(context.packageName, 0))
             val versions = downloads.mapNotNull { file ->
                 val archive = pm.getPackageArchiveInfo(file.path, 0)
-                if (archive?.packageName == context.packageName) file to getLongVersionCode(archive) else null
+                if (archive?.packageName == context.packageName) file to getLongVersionCode(archive)
+                else {
+                    file.delete()
+                    null
+                }
             }
             val newest = versions.maxOfOrNull { it.second } ?: return
             val keep = if (newest > installed) {

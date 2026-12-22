@@ -24,11 +24,17 @@ internal class ApproachUnlock {
 
     private enum class Range { WAITING, NEAR, LEFT }
     private val range = MutableStateFlow(Range.WAITING)
+    private var discardBufferedReading = false
 
     fun observeSignal(near: Boolean, far: Boolean, ready: Boolean) {
         if (!wanted) return
         if (far) leaveRange()
-        else range.value = if (ready && near) Range.NEAR else Range.WAITING
+        else if (ready && discardBufferedReading) {
+            // pollRemoteRssi returns the previous callback. A middle-distance
+            // reading also drains that buffer. Only a subsequent close sample counts.
+            discardBufferedReading = false
+            range.value = Range.WAITING
+        } else range.value = if (ready && near) Range.NEAR else Range.WAITING
     }
 
     /** Listen to the existing key and safety signals. A stationary phone can idle
@@ -46,20 +52,19 @@ internal class ApproachUnlock {
         }
     }
 
-    suspend fun awaitReturnSignal(timeoutMs: Long, samples: Int = 1): Boolean =
+    suspend fun awaitReturnSignal(timeoutMs: Long, afterReport: Boolean = false): Boolean =
         withTimeoutOrNull(timeoutMs) {
-            repeat(samples) {
-                if (!wanted) return@withTimeoutOrNull false
-                range.value = Range.WAITING
-                if (range.first { it != Range.WAITING } != Range.NEAR) return@withTimeoutOrNull false
-            }
-            wanted
+            if (!wanted) return@withTimeoutOrNull false
+            discardBufferedReading = afterReport
+            range.value = Range.WAITING
+            range.first { it != Range.WAITING } == Range.NEAR && wanted
         } == true
 
     val stillNear get() = wanted && range.value == Range.NEAR
 
     fun start(scope: CoroutineScope, doorOffsetDb: Int = 0, attempts: suspend CoroutineScope.() -> Unit) {
         if (active) return
+        discardBufferedReading = false
         this.doorOffsetDb = doorOffsetDb
         range.value = Range.NEAR
         wanted = true

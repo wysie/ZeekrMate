@@ -54,14 +54,26 @@ internal fun reportExpiredSession(store: ConfigStore, requestToken: String?, cod
  */
 /** The overseas-app gateway (message inbox) uses its own HMAC AK/SK auth, not the TSP
  *  scheme — the TSP interceptors passthrough for it and [OverseasAppAuthInterceptor] signs it. */
-internal fun okhttp3.Request.isOverseasApp(): Boolean = url.encodedPath.startsWith("/overseas-app")
+internal fun okhttp3.Request.isOverseasApp(): Boolean = url.encodedPath.startsWith("/overseas-app/")
+
+internal fun okhttp3.Request.requireGateway(expected: String) {
+    val base = expected.trimEnd('/')
+    if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() ||
+        url.newBuilder().encodedPath("/").query(null).fragment(null).build().toString().trimEnd('/') != base)
+        throw java.io.IOException("Unexpected service destination")
+}
 
 class HeaderInterceptor(private val store: ConfigStore) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
-        if (chain.request().isOverseasApp()) return chain.proceed(chain.request())
         val cfg = store.current()
+        val request = chain.request()
+        request.requireGateway(if (request.isOverseasApp()) cfg.azureHost else cfg.baseUrl)
+        if (request.isOverseasApp()) return chain.proceed(request)
         val vehicle = chain.request().tag(VehicleRequest::class.java)
-        if (vehicle != null && vehicle.vin != cfg.vin) throw java.io.IOException("Selected vehicle changed")
+        if (vehicle != null && (vehicle.vin != cfg.vin ||
+                (vehicle.userId != null && vehicle.userId != cfg.userId))) {
+            throw java.io.IOException("Selected vehicle changed")
+        }
         val b = chain.request().newBuilder()
 
         // LOGGED_IN_HEADERS base (don't override anything a caller already set).
@@ -69,11 +81,12 @@ class HeaderInterceptor(private val store: ConfigStore) : Interceptor {
         ZeekrConst.loggedInHeaders(cfg.projectId, cfg.appInstanceId).forEach { (k, v) ->
             if (chain.request().header(k) == null) b.header(k, v)
         }
-        if (cfg.accessToken.isNotBlank()) b.header("authorization", cfg.accessToken)
+        val login = chain.request().url.encodedPath.endsWith("/" + ZeekrConst.BEARERLOGIN_URL)
+        if (!login && cfg.accessToken.isNotBlank()) b.header("authorization", cfg.accessToken)
         // X-VIN is AES-CBC(vin_key/vin_iv)-encrypted; only send it when we can encrypt
         // it correctly (blank key -> omit rather than send a bad raw value).
         val sendVin = cfg.vin.isNotBlank() && cfg.vinKey.isNotBlank() && cfg.vinIv.isNotBlank()
-        if (sendVin) b.header("x-vin", VinCrypto.encryptVin(cfg.vin, cfg.vinKey, cfg.vinIv))
+        if (sendVin && !login) b.header("x-vin", VinCrypto.encryptVin(cfg.vin, cfg.vinKey, cfg.vinIv))
         Logx.d("tsp", "${chain.request().method} ${chain.request().url.encodedPath} " +
             "auth=${if (cfg.accessToken.isNotBlank()) "yes" else "no"} x-vin=${if (sendVin) "yes" else "no"}")
         return chain.proceed(b.build())
@@ -152,14 +165,15 @@ class OverseasAppAuthInterceptor(private val store: ConfigStore) : Interceptor {
         val req = chain.request()
         if (!req.isOverseasApp()) return chain.proceed(req)
         val cfg = store.current()
+        req.requireGateway(cfg.azureHost)
         val vehicle = req.tag(VehicleRequest::class.java)
-        if (vehicle != null && vehicle.vin != cfg.vin) throw java.io.IOException("Selected vehicle changed")
-        // The overseas-app HMAC AK/SK are OPTIONAL (Frida-dumped; blank for most users). Signing with a
-        // blank secret makes OverseasSign -> SecretKeySpec throw "Empty key" and crashes the OkHttp
-        // dispatcher thread. Without these keys the overseas-app features (inbox, azure vehicle-config)
-        // simply aren't available, so proceed UNSIGNED - the request fails cleanly (401) instead of
-        // taking the app down. (Reported by fredrik@fredda.se on 0.1.8.)
-        if (cfg.overseasAccessKey.isBlank() || cfg.overseasSecretKey.isBlank()) return chain.proceed(req)
+        if (vehicle != null && (vehicle.vin != cfg.vin ||
+                (vehicle.userId != null && vehicle.userId != cfg.userId))) {
+            throw java.io.IOException("Selected vehicle changed")
+        }
+        // These credentials are optional at setup. An unavailable feature
+        // fails locally without transmitting an unsigned request.
+        if (!cfg.overseasReady) throw java.io.IOException("Message service credentials unavailable")
         val xDate = OverseasSign.dateHeader()
         val bodyBytes = req.body?.let { body -> Buffer().use { buf -> body.writeTo(buf); buf.readByteArray() } } ?: ByteArray(0)
         val sig = OverseasSign.signature(

@@ -1,6 +1,7 @@
 package com.openzeekr.app.ble
 
 import android.content.Context
+import com.openzeekr.app.wear.WearLinkArbiter
 import android.os.SystemClock
 import com.openzeekr.app.config.ConfigStore
 import com.openzeekr.app.config.SecretsConfig
@@ -27,6 +28,7 @@ class WalkAwayControllerTest {
     private val link = MutableStateFlow(DkBleManager.State.SESSION_READY)
     private val readings = WalkAwayReadings()
     private var rssi = -94
+    private var reject = false
     private var checks = 0
     private var cloudReads = 0
     private var cloudLocks = 0
@@ -51,7 +53,7 @@ class WalkAwayControllerTest {
         doAnswer { rssi }.`when`(radio).pollRemoteRssi()
         doReturn(cfg.vin).`when`(session).establishedVin
         doReturn(readings).`when`(session).walkAwayReadingsFor(key)
-        doAnswer { bluetoothLocks++; ControlResult.CONFIRMED }.`when`(session)
+        doAnswer { bluetoothLocks++; if (reject) ControlResult.WRITE_FAILED else ControlResult.CONFIRMED }.`when`(session)
             .control(DkProtocol.CTRL_LOCK, 1_500L, cfg.vin)
         doReturn(true).`when`(motion).hasSource
         doReturn(MutableStateFlow(MotionMonitor.Motion.MOVING)).`when`(motion).state
@@ -63,8 +65,8 @@ class WalkAwayControllerTest {
         val controller = ProximityController(mock(Context::class.java), store, mock(DkLockController::class.java),
             radio, motion, this, cloudLock = {
                 cloudLocks++
-                cloud = ProximityController.LockState(true, emptyList())
-                true
+                if (!reject) cloud = ProximityController.LockState(true, emptyList())
+                !reject
             },
             cloudLockState = { _, _ -> cloudReads++; cloud },
             notifyLockAlert = { title, _, id -> alert = title; stopId = id },
@@ -76,6 +78,45 @@ class WalkAwayControllerTest {
             controller.start()
             try { block(controller) } finally { controller.stop() }
         }
+    }
+
+    @Test fun watchHandoverDoesNotLockButNextRealDepartureDoes() = exercise {
+        rssi = -55
+        cloud = ProximityController.LockState(false, emptyList())
+        runCurrent()
+        WearLinkArbiter.suspendForWatch()
+        try {
+            link.value = DkBleManager.State.IDLE
+            advanceTimeBy(8_000)
+            assertEquals(0, cloudLocks)
+            assertEquals(0, bluetoothLocks)
+        } finally { WearLinkArbiter.resume() }
+        link.value = DkBleManager.State.SESSION_READY
+        advanceTimeBy(2_000)
+        link.value = DkBleManager.State.IDLE
+        advanceTimeBy(8_000)
+        assertEquals(1, cloudLocks)
+    }
+
+    @Test fun rejectedConnectedLockAndFallbackWarnTheOwner() = exercise {
+        reject = true
+        rssi = -56
+        advanceTimeBy(1_500)
+        rssi = -89
+        advanceTimeBy(50_000)
+        assertEquals(5, bluetoothLocks)
+        assertEquals(1, cloudLocks)
+        assertEquals("Lock unconfirmed", alert)
+    }
+
+    @Test fun rejectedLinkLossLockWarnsTheOwner() = exercise {
+        reject = true
+        rssi = -55
+        runCurrent()
+        link.value = DkBleManager.State.IDLE
+        advanceTimeBy(8_000)
+        assertEquals(1, cloudLocks)
+        assertEquals("Lock unconfirmed", alert)
     }
 
     private fun TestScope.walkAwayWithOpenDoor(controller: ProximityController): String {

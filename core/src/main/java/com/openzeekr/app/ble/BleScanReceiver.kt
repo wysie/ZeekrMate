@@ -35,7 +35,7 @@ class BleScanReceiver : BroadcastReceiver() {
             Logx.e("ble", "presence scan error via PendingIntent: $errorCode (controller dropped the offload)")
             // The offloaded scan is gone: clear the armed flag so keep-alive re-arms it.
             ble.onPresenceScanDropped()
-            if (scanEnabled) ProximityService.notifyPresenceLost(context)
+            if (scanEnabled) ProximityService.start(context)
             return
         }
 
@@ -51,7 +51,6 @@ class BleScanReceiver : BroadcastReceiver() {
             ScanSettings.CALLBACK_TYPE_MATCH_LOST -> {
                 if (!ble.onPresenceLost(results)) return
                 Logx.d("ble", "presence MATCH_LOST — car out of range")
-                ProximityService.notifyPresenceLost(context)
             }
             else -> {
                 // FIRST_MATCH (or ALL_MATCHES fallback): the car just came into range.

@@ -46,7 +46,13 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
         val loaded = if (raw == null) {
             SecretsConfig.fromBuildDefaults()
         } else {
-            runCatching { json.decodeStoredConfig(raw) }.getOrElse { SecretsConfig.fromBuildDefaults() }
+            runCatching { json.decodeStoredConfig(raw) }.getOrElse {
+                // Preserve the original encrypted value before identity alignment
+                // or any subsequent update can replace it with defaults.
+                check(prefs.edit().putString("unreadable_${UUID.randomUUID()}", raw)
+                    .remove(KEY_CONFIG).commit()) { "Unable to preserve damaged settings" }
+                SecretsConfig.fromBuildDefaults().signedOut()
+            }
         }
 
         return loaded.let(::backfillBakedSecrets)
@@ -68,9 +74,10 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
     private fun backfillBakedSecrets(cfg: SecretsConfig): SecretsConfig {
         val region = com.openzeekr.app.net.Region.byCode(cfg.regionCode)
         val na = com.openzeekr.app.util.NativeSecrets
+        val (access, secret) = na.loginKeys(region)
         val d = SecretsConfig.fromBuildDefaults().copy(
-            hmacAccessKey = na.hmacAccessKey(region.extractorRegion),
-            hmacSecretKey = na.hmacSecretKey(region.extractorRegion),
+            hmacAccessKey = access,
+            hmacSecretKey = secret,
             prodSecret = na.prodSecret(region.extractorRegion),
             baseUrl = region.tspBaseUrl, azureHost = region.azureHost, xchangerHost = region.xchangerHost,
             countryCode = region.countryCode, projectId = region.projectId, snsRegion = region.snsRegion,
@@ -236,6 +243,7 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
         // clean/unbaked build (or an un-extracted region) keeps whatever keys are already set - so we
         // never wipe a user's manually-entered keys with a blank. See [[zeekr-regions]].
         val na = com.openzeekr.app.util.NativeSecrets
+        val (access, secret) = na.loginKeys(next)
         cur.copy(
             regionCode = next.code,
             baseUrl = next.tspBaseUrl,
@@ -244,8 +252,8 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
             projectId = next.projectId,
             snsRegion = next.snsRegion,
             countryCode = if (cur.countryCode == prev.countryCode) next.countryCode else cur.countryCode,
-            hmacAccessKey = na.hmacAccessKey(next.extractorRegion).ifBlank { cur.hmacAccessKey },
-            hmacSecretKey = na.hmacSecretKey(next.extractorRegion).ifBlank { cur.hmacSecretKey },
+            hmacAccessKey = access.ifBlank { cur.hmacAccessKey },
+            hmacSecretKey = secret.ifBlank { cur.hmacSecretKey },
             prodSecret = na.prodSecret(next.extractorRegion).ifBlank { cur.prodSecret },
         )
     }
@@ -348,11 +356,12 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
         persist(merged)
     }
 
-    /** Export the config as JSON. Account credentials (password + session tokens) are left out
-     *  unless [includeAccountCredentials] is set; see [SecretsConfig.withoutAccountCredentials]. */
+    /** Share only display preferences and region by default. A transfer including credentials
+     *  requires explicit opt-in and always excludes the car-side passive key selection. */
     fun exportJson(includeAccountCredentials: Boolean = false): String {
-        val cfg = _config.value.copy(carPassiveKey = null)
-        return json.encodeToString(SecretsConfig.serializer(), if (includeAccountCredentials) cfg else cfg.withoutAccountCredentials())
+        val cfg = _config.value
+        if (!includeAccountCredentials) return cfg.supportExport().toString()
+        return json.encodeToString(SecretsConfig.serializer(), cfg.copy(carPassiveKey = null))
     }
 
     companion object {
@@ -370,4 +379,13 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
                 ConfigStore(prefs)
             }
     }
+}
+
+/** Allow-list only. A future config field must not silently become shareable. */
+internal fun SecretsConfig.supportExport() = kotlinx.serialization.json.buildJsonObject {
+    put("regionCode", kotlinx.serialization.json.JsonPrimitive(regionCode))
+    put("theme", kotlinx.serialization.json.JsonPrimitive(theme))
+    put("pressureUnit", kotlinx.serialization.json.JsonPrimitive(pressureUnit))
+    put("tempUnit", kotlinx.serialization.json.JsonPrimitive(tempUnit))
+    put("distanceUnit", kotlinx.serialization.json.JsonPrimitive(distanceUnit))
 }

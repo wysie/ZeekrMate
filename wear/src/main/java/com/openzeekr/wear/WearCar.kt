@@ -26,6 +26,13 @@ object WearCarStore {
 
     @Volatile private var loaded = false
 
+    private fun decode(bytes: ByteArray): android.graphics.Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth !in 1..1024 || bounds.outHeight !in 1..1024) return null
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    }
+
     private fun dir(ctx: Context) = File(ctx.filesDir, "car")
 
     /** Read the stored picture, once. Call off the main thread. */
@@ -37,9 +44,9 @@ object WearCarStore {
             runCatching {
                 val d = dir(ctx)
                 val id = File(d, "id.txt").takeIf { it.exists() }?.readText()?.trim().orEmpty()
-                val car = File(d, "car.webp").takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }
+                val car = File(d, "car.webp").takeIf { it.length() in 1..1_048_576L }?.let { decode(it.readBytes()) }
                 if (id.isNotEmpty() && car != null) {
-                    val neon = File(d, "neon.webp").takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }
+                    val neon = File(d, "neon.webp").takeIf { it.length() in 1..1_048_576L }?.let { decode(it.readBytes()) }
                     picture.value = Picture(id, car.asImageBitmap(), neon?.asImageBitmap())
                 }
             }.onFailure { Log.w(TAG, "stored car picture unreadable", it) }
@@ -50,6 +57,7 @@ object WearCarStore {
     fun knownId(): String = picture.value?.id.orEmpty()
 
     /** A [WearCarImage] arrived from the phone. Runs on the listener service's thread. */
+    @Synchronized
     fun onImage(ctx: Context, data: ByteArray) {
         val img = WearCarImage.decode(data) ?: return
         runCatching {
@@ -62,8 +70,8 @@ object WearCarStore {
                 else -> {
                     val carBytes = img.car ?: return
                     val neonBytes = img.neon
-                    val car = BitmapFactory.decodeByteArray(carBytes, 0, carBytes.size) ?: return
-                    val neon = neonBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                    val car = decode(carBytes) ?: return
+                    val neon = neonBytes?.let { decode(it) }
                     d.mkdirs()
                     File(d, "id.txt").delete()               // no id while the files are being replaced
                     File(d, "car.webp").writeBytes(carBytes)

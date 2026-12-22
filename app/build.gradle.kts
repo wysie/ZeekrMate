@@ -22,8 +22,8 @@ android {
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 34
-        versionCode = 122
-        versionName = "0.4.47"
+        versionCode = 124
+        versionName = "0.4.48"
         // App-global secrets are baked in :core (SecretsConfig + BuildConfig live there).
     }
 
@@ -123,5 +123,5 @@ dependencies {
     // Home-screen quick-action widgets (Lock/Unlock/Sentry/Trunk/Charge port). Jetpack Glance renders
     // the widget with a Compose-like API and runs each button tap through an ActionCallback.
     implementation("androidx.glance:glance-appwidget:1.1.1")
-    implementation("androidx.work:work-runtime-ktx:2.7.1")
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
 }

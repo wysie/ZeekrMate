@@ -58,6 +58,7 @@ import io.aawireless.wirelessaamanipulator.helpers.GearheadSettings
 import io.aawireless.wirelessaamanipulator.helpers.energymodel.EnergyProfiles
 import io.aawireless.wirelessaamanipulator.helpers.ssl.CertProvider
 import io.aawireless.wirelessaamanipulator.hud.GatsoUpdater
+import io.aawireless.wirelessaamanipulator.hud.waze.WazeKey
 import io.aawireless.wirelessaamanipulator.hud.waze.WazeTester
 import io.aawireless.wirelessaamanipulator.status.AppStatus
 import kotlinx.coroutines.Dispatchers
@@ -127,7 +128,7 @@ fun AndroidAutoScreen(deps: Deps, modifier: Modifier = Modifier) {
     var enabled by remember { mutableStateOf(prefs.getBoolean(AaCertMaintenance.KEY_ENABLED, false)) }
     var offset by remember { mutableStateOf(prefs.getInt("offset_value", 0).coerceIn(-10, 10)) }
     var replaceMaps by remember { mutableStateOf(prefs.getBoolean("replace_maps", true)) }
-    var wazeKey by remember { mutableStateOf(prefs.getString("waze_api_key", "").orEmpty()) }
+    var wazeKey by remember { mutableStateOf(WazeKey.read(context)) }
     var wazeInterval by remember { mutableStateOf(prefs.getInt("waze_interval_sec", 300).toString()) }
     var energyKey by remember {
         mutableStateOf(prefs.getString(EnergyProfiles.PREF_KEY, EnergyProfiles.DEFAULT_KEY) ?: EnergyProfiles.DEFAULT_KEY)
@@ -166,7 +167,10 @@ fun AndroidAutoScreen(deps: Deps, modifier: Modifier = Modifier) {
     }
     fun openAndroidAuto() { GearheadSettings.openAndroidAutoSettings(context) }
     fun applyReplaceMaps(on: Boolean) { replaceMaps = on; prefs.edit().putBoolean("replace_maps", on).apply() }
-    fun applyWazeKey(v: String) { wazeKey = v; prefs.edit().putString("waze_api_key", v.trim()).apply() }
+    fun applyWazeKey(v: String) {
+        if (WazeKey.save(context, v)) wazeKey = v
+        else android.widget.Toast.makeText(context, "Couldn’t save the Waze key securely.", android.widget.Toast.LENGTH_SHORT).show()
+    }
     fun applyWazeInterval(v: String) {
         wazeInterval = v.filter { it.isDigit() }
         wazeInterval.toIntOrNull()?.let { prefs.edit().putInt("waze_interval_sec", it.coerceAtLeast(15)).apply() }
@@ -369,6 +373,7 @@ fun AndroidAutoScreen(deps: Deps, modifier: Modifier = Modifier) {
                 }
                 OutlinedTextField(
                     value = wazeKey,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                     onValueChange = { applyWazeKey(it) },
                     singleLine = true,
                     label = { Text(stringResource(R.string.aa_waze_api_key_label)) },

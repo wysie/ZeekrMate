@@ -7,16 +7,7 @@ import com.openzeekr.app.ble.DkIdentity
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-/**
- * Proactively pushes this phone's provisioned DK key to any paired watch, so the watch is
- * armed the moment provisioning finishes — without the user having to open the watch app.
- *
- * The watch's [KeySyncService] (a WearableListenerService) receives it even if the watch app
- * isn't running (the Data Layer starts the service to deliver the message) and caches it in
- * the watch's encrypted store, so it survives the phone later being out of range.
- *
- * This is the push half; the watch also PULLs on open (KeySyncClient.requestKey) as a fallback.
- */
+/** Only the owner of the phone can initiate a one-time transfer to a specific paired watch. */
 object PhoneKeyPush {
     private const val TAG = "OZWearKey"
 
@@ -34,29 +25,33 @@ object PhoneKeyPush {
                 val mc = Wearable.getMessageClient(ctx)
                 nodes.forEach { node ->
                     mc.sendMessage(node.id, WearKeyProtocol.PATH_PURGE, path.orEmpty().toByteArray(Charsets.UTF_8))
-                        .addOnSuccessListener { Log.i(TAG, "purge sent to ${node.displayName}") }
-                        .addOnFailureListener { e -> Log.w(TAG, "purge to ${node.displayName} failed", e) }
+                        .addOnFailureListener { Log.w(TAG, "Watch key removal message failed") }
                 }
             }
             .addOnFailureListener { e -> Log.w(TAG, "purge: connectedNodes failed", e) }
     }
 
-    fun pushToWatches(context: Context) {
+    fun sendToWatch(context: Context, nodeId: String, expectedVin: String, expectedKey: String,
+                    result: (Boolean) -> Unit) {
         val ctx = context.applicationContext
-        val blob = DkIdentity.get(ctx).exportCredentialBlob() ?: run {
-            Log.i(TAG, "push skipped — phone not provisioned yet"); return
+        Wearable.getNodeClient(ctx).connectedNodes.addOnCompleteListener { task ->
+            if (task.isSuccessful && task.result.any { it.id == nodeId && it.isNearby }) {
+                sendToNearbyWatch(ctx, nodeId, expectedVin, expectedKey, result)
+            } else result(false)
         }
-        val json = Json.encodeToString(blob).toByteArray(Charsets.UTF_8)
-        Wearable.getNodeClient(ctx).connectedNodes
-            .addOnSuccessListener { nodes ->
-                if (nodes.isEmpty()) { Log.i(TAG, "push: no watch connected"); return@addOnSuccessListener }
-                val mc = Wearable.getMessageClient(ctx)
-                nodes.forEach { node ->
-                    mc.sendMessage(node.id, WearKeyProtocol.PATH_KEY, json)
-                        .addOnSuccessListener { Log.i(TAG, "pushed key to ${node.displayName} (${json.size}B)") }
-                        .addOnFailureListener { e -> Log.w(TAG, "push to ${node.displayName} failed", e) }
-                }
-            }
-            .addOnFailureListener { e -> Log.w(TAG, "push: connectedNodes failed", e) }
+    }
+
+    private fun sendToNearbyWatch(ctx: Context, nodeId: String, expectedVin: String, expectedKey: String,
+                                  result: (Boolean) -> Unit) {
+        val identity = DkIdentity.get(ctx)
+        val cfg = (ctx as? com.openzeekr.app.DepsHolder)?.deps?.config?.current()
+        val blob = identity.exportCredentialBlob()
+        if (cfg == null || cfg.vin != expectedVin || cfg.accessToken.isBlank() || blob == null ||
+            blob["vin"] != expectedVin || blob["book_id"] != expectedKey || expectedKey.isBlank()) {
+            result(false)
+            return
+        }
+        Wearable.getMessageClient(ctx).sendMessage(nodeId, WearKeyProtocol.PATH_KEY,
+            Json.encodeToString(blob).toByteArray(Charsets.UTF_8)).addOnCompleteListener { result(it.isSuccessful) }
     }
 }

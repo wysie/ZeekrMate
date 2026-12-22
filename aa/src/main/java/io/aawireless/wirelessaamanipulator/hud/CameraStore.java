@@ -24,15 +24,13 @@ public final class CameraStore {
     private static final String TAG = "CameraStore";
     private static final Pattern SPEED = Pattern.compile("@\\s*(\\d{2,3})");
 
-    private static volatile float[] lats = new float[0];
-    private static volatile float[] lons = new float[0];
-    private static volatile short[] speeds = new short[0];
-    private static volatile int count = 0;
+    // Publish all columns and their length together. Once published the buffer is immutable.
+    private static volatile Buf current = new Buf();
 
     private CameraStore() {}
 
-    public static boolean isLoaded() { return count > 0; }
-    public static int size() { return count; }
+    public static boolean isLoaded() { return current.n > 0; }
+    public static int size() { return current.n; }
 
     /** Growable accumulator so several CSV sources can be parsed into one store. */
     private static final class Buf {
@@ -69,7 +67,7 @@ public final class CameraStore {
     }
 
     private static void commit(Buf b) {
-        lats = b.la; lons = b.lo; speeds = b.sp; count = b.n;
+        current = b;
         Log.d(TAG, "loaded " + b.n + " cameras");
     }
 
@@ -101,8 +99,10 @@ public final class CameraStore {
     /** Cameras within {@code rangeM} metres of (lat,lon), as HudMarkers. */
     public static List<HudMarker> nearby(double lat, double lon, double rangeM, int maxResults) {
         List<HudMarker> out = new ArrayList<>();
-        int n = count;
-        float[] la = lats, lo = lons; short[] sp = speeds;
+        Buf snapshot = current;
+        int n = snapshot.n;
+        float[] la = snapshot.la, lo = snapshot.lo;
+        short[] sp = snapshot.sp;
         // Cheap bounding box in degrees to skip the vast majority before haversine.
         double dLat = rangeM / 111_320.0;
         double dLon = rangeM / (111_320.0 * Math.max(0.2, Math.cos(Math.toRadians(lat))));

@@ -69,7 +69,9 @@ object DkCrypto {
                 as org.bouncycastle.jce.interfaces.ECPrivateKey).d
         val encoded = if (peerPoint.size == 64) byteArrayOf(0x04) + peerPoint else peerPoint
         val q = curveSpec.curve.decodePoint(encoded)
+        require(!q.isInfinity && q.isValid) { "Invalid vehicle public point" }
         val shared = q.multiply(d).normalize()
+        require(!shared.isInfinity) { "Invalid shared point" }
         return fixed32(shared.affineXCoord.toBigInteger()) + fixed32(shared.affineYCoord.toBigInteger())
     }
 

@@ -60,15 +60,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    lint {
-        // The ported Java was written against minSdk 33; built here at minSdk 26 it trips
-        // NewApi on the 13+ calls that AndroidAutoScreen already gates at runtime. Don't let
-        // that fail the build. All remaining errors are checked by verifyLint.
-        disable += "NewApi"
-    }
 }
 
 dependencies {
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
     testImplementation("junit:junit:4.13.2")
     // AA protobuf messages (lite runtime) generated from src/main/proto.
     implementation("com.google.protobuf:protobuf-javalite:4.33.5")

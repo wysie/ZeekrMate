@@ -46,6 +46,16 @@ object NativeSecrets {
     //      else is shared. A region whose set isn't baked falls back to the EU/default set - so
     //      LA/ME (EM) work as today until EM is extracted, and a clean/unbaked build returns ""
     //      everywhere (as before). Callers pass Region.extractorRegion ("EU"/"EM"/"SEA"). ----
+    /** The SEA user center may have a dedicated pair even when TSP uses EM. Never mix halves. */
+    fun loginKeys(region: com.openzeekr.app.net.Region): Pair<String, String> {
+        if (region.code == "SEA") {
+            val access = guarded { nHmacAccessKeySea() }
+            val secret = guarded { nHmacSecretKeySea() }
+            if (access.isNotBlank() && secret.isNotBlank()) return access to secret
+        }
+        return hmacAccessKey(region.extractorRegion) to hmacSecretKey(region.extractorRegion)
+    }
+
     fun hmacAccessKey(region: String): String =
         regionValue(region, { nHmacAccessKeySea() }, { nHmacAccessKeyEm() }).ifBlank { hmacAccessKey() }
     fun hmacSecretKey(region: String): String =

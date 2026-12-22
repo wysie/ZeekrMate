@@ -400,24 +400,9 @@ public final class EnergyModelTranslator {
 
 
 
-        // Extract fuel % (this is the only schema-dependent part)
-        // Pick the one that matches your generated proto:
-
-        Integer percent = resp.getFuelData(0).getFuelLevel();
-
-        // Pattern A: response has fuel_level field (int)
-        // if (resp.hasFuelLevel()) percent = resp.getFuelLevel();
-
-        // Pattern B: response has FuelData inside
-        // if (resp.hasFuelData() && resp.getFuelData().hasFuelLevel()) percent = resp.getFuelData().getFuelLevel();
-
-        // Pattern C: response has repeated FuelData
-        // if (resp.getFuelDataCount() > 0 && resp.getFuelData(0).hasFuelLevel()) percent = resp.getFuelData(0).getFuelLevel();
-
-        if (percent == null) {
-            //return msg; // can't translate without percentage
-            percent=90; //set dummy car battery level....
-        }
+        if (!resp.getFuelData(0).hasFuelLevel()) return msg;
+        int percent = resp.getFuelData(0).getFuelLevel();
+        if (percent < 0 || percent > 100) return msg;
 
         // Build EnergyModel using your builder
         Ev.EnergyModel model = EnergyModelFromJson.create(percent);

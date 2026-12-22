@@ -17,12 +17,15 @@ object WearLinkArbiter {
     /** True while the watch is borrowing the car link; the keep-alive must stay off it. */
     val linkSuspended = MutableStateFlow(false)
 
+    // Even a complete handover between two monitor ticks invalidates that encounter.
+    internal val generation = MutableStateFlow(0L)
     @Volatile private var suspendedAtMs = 0L
 
     @Synchronized
     fun suspendForWatch() {
         suspendedAtMs = android.os.SystemClock.elapsedRealtime()
         linkSuspended.value = true
+        generation.value++
     }
 
     @Synchronized

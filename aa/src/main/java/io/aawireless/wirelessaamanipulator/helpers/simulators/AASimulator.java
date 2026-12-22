@@ -1,6 +1,6 @@
 package io.aawireless.wirelessaamanipulator.helpers.simulators;
 
-import android.os.Looper;
+
 import android.util.Log;
 
 import java.util.concurrent.ExecutorService;
@@ -19,7 +19,7 @@ public class AASimulator extends Thread{
     ServiceThreadPair other;
 
     protected EnergyModelTranslator translator;
-    protected boolean ready=false;
+    protected volatile boolean ready=false;
 
 
     private final ExecutorService outThread = Executors.newSingleThreadExecutor();
@@ -36,8 +36,18 @@ public class AASimulator extends Thread{
         // Callers must invoke start() once construction is fully complete.
     }
 
-    public void run(){
-        Looper.prepare();
+    protected void awaitPeer(java.util.function.BooleanSupplier connected) throws Exception {
+        long deadline = android.os.SystemClock.elapsedRealtime() + 30000L;
+        while (!connected.getAsBoolean()) {
+            if (closing || android.os.SystemClock.elapsedRealtime() >= deadline)
+                throw new java.io.IOException("Projection peer did not become ready");
+            Thread.sleep(50);
+        }
+    }
+
+    protected final void stopWriter() {
+        closing = true;
+        outThread.shutdownNow();
     }
 
     public void send(byte[] data){

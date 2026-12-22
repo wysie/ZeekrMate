@@ -25,7 +25,10 @@ sealed interface UpdateResult {
 object UpdateChecker {
     private const val REPO = "wysie/ZeekrMate"
     private const val LATEST_URL = "https://api.github.com/repos/$REPO/releases/latest"
-    private val client by lazy { OkHttpClient() }
+    private const val MAX_RESPONSE_BYTES = 1_048_576L
+    private val client by lazy {
+        OkHttpClient.Builder().callTimeout(20, java.util.concurrent.TimeUnit.SECONDS).build()
+    }
     private val versionPattern = Regex("""[vV]?(\d+(?:\.\d+)*)(?:[-+][a-zA-Z0-9.+-]+)?""")
 
     fun check(installed: String): UpdateResult {
@@ -35,7 +38,12 @@ object UpdateChecker {
             .build()
         return try {
             client.newCall(request).execute().use { response ->
-                interpret(installed, response.code, if (response.isSuccessful) response.body?.string() else null)
+                val body = response.body
+                if (!response.isSuccessful || body == null) return interpret(installed, response.code, null)
+                if (body.contentLength() > MAX_RESPONSE_BYTES || body.source().request(MAX_RESPONSE_BYTES + 1)) {
+                    return UpdateResult.Unavailable
+                }
+                interpret(installed, response.code, body.string())
             }
         } catch (error: java.io.IOException) {
             Logx.d("update", "GitHub release check failed: ${error.message}")

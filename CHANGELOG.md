@@ -3,6 +3,14 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.48
+
+- **Approach unlock in Phone mode** remembers your walk after a brief pause in motion detection. A small Bluetooth signal dip at the door can now pass without restarting the check. After a status refresh, the phone still needs a fresh close reading before it unlocks.
+- **Walk-away lock** now warns you when it cannot confirm a lock. Lending the Bluetooth connection to a watch no longer counts as walking away.
+- **Wear OS** now lets you choose which nearby watch receives your key. Open **Digital key → Share key with a watch** on the phone. Update both devices before sharing.
+- **Privacy** improvements protect saved locations and diagnostic data. The default support export includes only region, theme and units.
+- Also improved Bluetooth recovery, account switching, map and charging screen behaviour, update downloads and optional Android Auto connections.
+
 ## ZeekrMate 0.4.47
 
 - **Approach unlock in Phone mode.** When you start walking, ZeekrMate checks the Bluetooth signal more often for the first three seconds and ignores a reading left over from before the phone went idle. A brief pause in motion detection can now preserve a confirmed approach.

@@ -67,13 +67,26 @@ class RealDkSession(
 
     private class SessionKeys(private val key: ByteArray, private val iv: ByteArray) {
         val entryProbe = BluetoothEntryProbe()
-        fun encrypt(body: ByteArray) = DkCrypto.gcmEncrypt(key, iv, body)
-        fun decrypt(body: ByteArray) = DkCrypto.gcmDecrypt(key, iv, body)
+        private var closed = false
+
+        @Synchronized fun encrypt(body: ByteArray): ByteArray {
+            check(!closed)
+            return DkCrypto.gcmEncrypt(key, iv, body)
+        }
+        @Synchronized fun decrypt(body: ByteArray): ByteArray {
+            check(!closed)
+            return DkCrypto.gcmDecrypt(key, iv, body)
+        }
+        @Synchronized fun close() {
+            closed = true
+            key.fill(0)
+            iv.fill(0)
+            entryProbe.close()
+        }
     }
 
     @Volatile private var keys: SessionKeys? = null
     private val cryptoReady get() = keys != null
-    private lateinit var ephemeral: KeyPair
     @Volatile private var appHandler: ((Int, ByteArray) -> Unit)? = null
 
     private val pending = ConcurrentHashMap<Int, CompletableDeferred<ByteArray>>()
@@ -114,13 +127,30 @@ class RealDkSession(
         }
     }
 
-    override suspend fun establish() {
+    private val establishment = Mutex()
+    @Volatile private var generation = 0L
+
+    override suspend fun establish() = establishment.withLock {
+        val epoch = generation
+        try {
+            establishSession(epoch)
+        } finally {
+            synchronized(this) {
+                if (epoch == generation && !isEstablished) {
+                    keys?.close()
+                    keys = null
+                }
+            }
+        }
+    }
+
+    private suspend fun establishSession(epoch: Long) {
         if (isEstablished) return
         val cred = credentialProvider()
             ?: throw IllegalStateException("no DK credential provisioned (enrol + key-info first)")
         frameVersion = DkProtocol.versionForVin(cred.vin)
         DkPayload.resetSeq()
-        keys?.entryProbe?.close()
+        keys?.close()
         keys = null
 
         // 0) PAIRING EPOCH — 0x0101 CONNECT_CONFIRM -> 0x0102 DK_STATUS (AES-128-CBC
@@ -219,7 +249,7 @@ class RealDkSession(
 
         // 2) ephemeral factor + signature  (sign over nSeq||ts||factor; cleartext)
         Logx.d("dk", "handshake 2/5 send factor+sig …")
-        ephemeral = DkCrypto.generateEcKeyPair()
+        val ephemeral = DkCrypto.generateEcKeyPair()
         val factor = DkCrypto.factorBytes(ephemeral.public)              // X(32)||Y(32)
         val nSeq = DkPayload.nextSeq(); val ts = DkPayload.timestamp()
         val content = DkPayload.wrap(nSeq, ts, factor)                   // nSeq||ts||factor (70)
@@ -231,15 +261,22 @@ class RealDkSession(
 
         // 3) verify vehicle factor + derive session keys (frames become GCM from here)
         Logx.d("dk", "handshake 3/5 verify factor + derive session keys …")
-        val verifiedKeys = deriveSession(vfBody, carCert)
+        val verifiedKeys = deriveSession(vfBody, carCert, ephemeral)
         // The car has now proven it holds carCert's private key (factor signature verified), so it
         // is safe to pin on first use. Still before SEND_DKEY.
-        requireSameKey(cred)
-        if (certPins != null && carCertFp != null) {
-            if (firstPair) DkTrust.commitPin(carCertFp, cred.vin, certPins, carCert.encoded)
-            else DkTrust.requireExistingPin(carCertFp, cred.vin, certPins)
+        try {
+            requireSameKey(cred)
+            if (certPins != null && carCertFp != null) {
+                if (firstPair) DkTrust.commitPin(carCertFp, cred.vin, certPins, carCert.encoded)
+                else DkTrust.requireExistingPin(carCertFp, cred.vin, certPins)
+            }
+            synchronized(this) {
+                check(epoch == generation) { "Bluetooth link changed" }
+                keys = verifiedKeys
+            }
+        } finally {
+            if (keys !== verifiedKeys) verifiedKeys.close()
         }
-        keys = verifiedKeys
         Logx.d("dk", "handshake 3/5 session keys derived (GCM ready)")
         // NOTE: the AES session key (sKey/iv) and the raw digitalKey are NEVER logged - dumping them
         // to logcat / the on-device buffer was a dev-only diagnostic and is a key-material leak (the
@@ -247,12 +284,12 @@ class RealDkSession(
 
         // 4) register the digital key (GCM) + confirm
         Logx.d("dk", "handshake 4/5 send digital key …")
-        catchingFailure {
-            exchange(DkProtocol.CMD_A2V_SEND_DKEY, cred.digitalKey, DkProtocol.CMD_V2A_DK_VERIFY_STATUS)
-        }.onFailure {
-            if (!firstPair) throw it
-            Logx.w("dk", "SEND_DKEY: ${it.message}")
-        }
+        val verification = exchange(DkProtocol.CMD_A2V_SEND_DKEY, cred.digitalKey, DkProtocol.CMD_V2A_DK_VERIFY_STATUS)
+        check(verification.size >= 8) { "Incomplete digital key verification" }
+        val status = ((verification[6].toInt() and 255) shl 8) or (verification[7].toInt() and 255)
+        // Do not guess at model-specific success values. Reject documented
+        // confirmation failures and require a complete authenticated reply.
+        check(status != 0x1010 && status != 0x1011 && status != 0x1031) { "Digital key verification rejected" }
 
         // NOTE: the 0x0137 PAIRING_REQ "replay" that used to sit here was REMOVED. It was based on a
         //   misread Frida hook (stock READS getPairData(), it never GATT-writes 0x0137). The REAL step
@@ -269,16 +306,19 @@ class RealDkSession(
 
         requireSameKey(cred)
         if (certPins != null) DkTrust.requireExistingPin(checkNotNull(carCertFp), cred.vin, certPins)
-        establishedCloudKeyId = cred.cloudDkId
-        establishedVin = cred.vin
-        traffic = SessionActivity()
-        isEstablished = true
-        establishedAtMs = System.currentTimeMillis(); lastVerifiedMs = establishedAtMs
-        verifiedKeys.entryProbe.authenticated()
-        // Start the positioning beacon CONTINUOUSLY at session-up and leave it running - stock's capture
-        // (2026-09-25) shows one advertising burst near session-up, timeout 0, for the whole session (NOT
-        // per-position). Stopped in reset()/close().
-        catchingFailure { transport.startPositioningBeacon() }.onFailure { Logx.w("dk", "beacon start: ${it.message}") }
+        synchronized(this) {
+            check(epoch == generation && keys === verifiedKeys) { "Bluetooth link changed" }
+            establishedCloudKeyId = cred.cloudDkId
+            establishedVin = cred.vin
+            traffic = SessionActivity()
+            isEstablished = true
+            establishedAtMs = System.currentTimeMillis(); lastVerifiedMs = establishedAtMs
+            verifiedKeys.entryProbe.authenticated()
+            // Start the positioning beacon CONTINUOUSLY at session-up and leave it running - stock's capture
+            // (2026-09-25) shows one advertising burst near session-up, timeout 0, for the whole session (NOT
+            // per-position). Stopped in reset()/close().
+            catchingFailure { transport.startPositioningBeacon() }.onFailure { Logx.w("dk", "beacon start: ${it.message}") }
+        }
         Logx.d("dk", "=== DK session established ===")
     }
 
@@ -332,7 +372,7 @@ class RealDkSession(
                                        //   change to return the handshake to the known-good 0.1.5 behavior.)
     }
 
-    private fun deriveSession(vfBody: ByteArray, carCert: X509Certificate): SessionKeys {
+    private fun deriveSession(vfBody: ByteArray, carCert: X509Certificate, ephemeral: KeyPair): SessionKeys {
         require(vfBody.size >= 6 + 64 + 32) { "vehicle factor too short (${vfBody.size})" }
         val content = vfBody.copyOfRange(0, 6 + 64)          // nSeq||ts||factor
         val carFactor = vfBody.copyOfRange(6, 6 + 64)
@@ -341,7 +381,11 @@ class RealDkSession(
         check(DkCrypto.sha256(content).contentEquals(digest)) { "vehicle factor digest mismatch" }
         check(DkCrypto.ecdsaVerifyDer(carCert.publicKey, content, sig)) { "vehicle factor signature invalid" }
         val shared = DkCrypto.ecdhSharedPoint(ephemeral.private, carFactor)  // X(32)||Y(32)
-        return SessionKeys(shared.copyOfRange(0, 16), shared.copyOfRange(32, 44))
+        return try {
+            SessionKeys(shared.copyOfRange(0, 16), shared.copyOfRange(32, 44))
+        } finally {
+            shared.fill(0)
+        }
     }
 
     // ---------------- commands ----------------
@@ -450,15 +494,20 @@ class RealDkSession(
      * `isEstablished` flag and derived GCM keys (a new link needs a new pairing epoch + new
      * keys) but leaves the transport handler live so the re-handshake still receives frames.
      */
+    @Synchronized
     fun reset() {
+        generation++
         ackScope.coroutineContext.cancelChildren()
         frameVersion = DkProtocol.VER_ZEEKR
         establishedCloudKeyId = null
         establishedVin = null
         traffic?.close()
         traffic = null
-        keys?.entryProbe?.close()
-        isEstablished = false; keys = null; cmacKeyCache = null
+        keys?.close()
+        isEstablished = false
+        keys = null
+        cmacKeyCache?.fill(0)
+        cmacKeyCache = null
         establishedAtMs = 0L; lastVerifiedMs = 0L; lastAuth182Ms = 0L; lastAuth121Ms = 0L
         // Stop the positioning beacon - the session is gone, so the advert must go with it.
         runCatching { transport.stopPositioningBeacon() }
@@ -620,8 +669,8 @@ class RealDkSession(
     /** Await the next inbound frame with opcode [expect] (no send); decrypted+wrapped body, or null. */
     private suspend fun awaitFrame(expect: Int, timeoutMs: Long): ByteArray? {
         val def = CompletableDeferred<ByteArray>()
-        pending[expect] = def
-        return try { withTimeoutOrNull(timeoutMs) { def.await() } } finally { pending.remove(expect) }
+        check(pending.putIfAbsent(expect, def) == null) { "A response is already pending" }
+        return try { withTimeoutOrNull(timeoutMs) { def.await() } } finally { pending.remove(expect, def) }
     }
 
     // ---------------- frame I/O ----------------
@@ -667,7 +716,7 @@ class RealDkSession(
     /** Send a pre-built payload body (already nSeq||ts||…); optionally GCM; await [expect]. */
     private suspend fun exchangeRaw(cmdId: Int, plainBody: ByteArray, encrypt: Boolean, expect: Int, timeoutMs: Long = this.timeoutMs): ByteArray {
         val def = CompletableDeferred<ByteArray>()
-        pending[expect] = def
+        check(pending.putIfAbsent(expect, def) == null) { "A response is already pending" }
         try {
             Logx.d("dkframe", "-> ${hex(cmdId)} ${plainBody.size} bytes")
             val body = if (encrypt) checkNotNull(keys).encrypt(plainBody) else plainBody
@@ -678,7 +727,7 @@ class RealDkSession(
             return withTimeoutOrNull(timeoutMs) { def.await() }
                 ?: error("DK handshake stalled - sent ${hex(cmdId)}, no ${hex(expect)} reply within ${timeoutMs}ms")
         } finally {
-            pending.remove(expect)
+            pending.remove(expect, def)
         }
     }
 

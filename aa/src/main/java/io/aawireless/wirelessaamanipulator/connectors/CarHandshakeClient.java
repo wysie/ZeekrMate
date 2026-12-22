@@ -133,6 +133,7 @@ public class CarHandshakeClient extends Thread {
     private volatile String versionEndpointIp;
     private volatile int versionEndpointPort = -1;
     /** WPP control channel over the car's Wi-Fi (see versionEndpointPort). */
+    private final java.util.concurrent.atomic.AtomicBoolean wppActive = new java.util.concurrent.atomic.AtomicBoolean();
     private volatile Socket wppSocket;
     private volatile Thread wppPingThread;
     /** Serialises the projection TCP open (reader thread vs. fallback thread). */
@@ -159,8 +160,6 @@ public class CarHandshakeClient extends Thread {
         this.callbacks = cb;
 
 
-        // Create initial socket (we will recreate on every reconnect attempt anyway)
-        this.socket = createSocketOrNull();
     }
 
     public boolean isSameDevice(BluetoothDevice other) {
@@ -328,7 +327,7 @@ public class CarHandshakeClient extends Thread {
         WifiConnector c = wifiConnector;
         wifiConnector = null;
         wifiNetwork = null;
-        if (c != null) {
+        if (c != null && android.os.Build.VERSION.SDK_INT >= 29) {
             try {
                 c.disconnect(mContext);
             } catch (Exception e) {
@@ -641,6 +640,7 @@ public class CarHandshakeClient extends Thread {
     }
 
     private void ensureWifiConnectedIfPossible() {
+        if (android.os.Build.VERSION.SDK_INT < 33) return;
         // Already on the car's Wi-Fi (e.g. RFCOMM re-handshake after the WPP TCP channel dropped):
         // no new join, but the TCP control channel still has to come back.
         if (wifiNetwork != null) {
@@ -722,7 +722,7 @@ public class CarHandshakeClient extends Thread {
             Log.d(TAG, "No WifiStartRequest (id=1) yet and no WPP-over-TCP endpoint advertised -> waiting for id=1 on BT");
             return;
         }
-        if (wppSocket != null) return;
+        if (stop || !wppActive.compareAndSet(false, true)) return;
         Thread t = new Thread(() -> {
             Socket s = null;
             try {
@@ -738,7 +738,9 @@ public class CarHandshakeClient extends Thread {
                 s = raw;
                 raw.connect(new InetSocketAddress(host, vPort), 5000);
                 raw.setTcpNoDelay(true);
+                raw.setSoTimeout(10000);
                 wppSocket = raw;
+                if (stop || wifiNetwork != net) return;
                 Log.d(TAG, "WPP over TCP: connected to " + host + ":" + vPort + ", starting TLS (phone = server)");
 
                 // The car opens with a TLS ClientHello straight on the socket (seen on the
@@ -760,6 +762,8 @@ public class CarHandshakeClient extends Thread {
                 s = tls;
                 wppSocket = tls;
                 tls.startHandshake();
+                tls.setSoTimeout(0);
+                if (stop || wifiNetwork != net) return;
                 javax.net.ssl.SSLSession ses = tls.getSession();
                 String peer;
                 try {
@@ -796,6 +800,7 @@ public class CarHandshakeClient extends Thread {
                 if (!stop) Log.w(TAG, "WPP TCP control channel ended: " + e);
             } finally {
                 closeWpp(s);
+                wppActive.set(false);
             }
         }, "aa-wpp-tcp");
         t.setDaemon(true);
@@ -852,12 +857,11 @@ public class CarHandshakeClient extends Thread {
 
     /** The car's own address on its AP: the DHCP server, else an IPv4 route gateway. */
     private String carAddressOn(Network net) {
+        if (android.os.Build.VERSION.SDK_INT < 30) return null;
         try {
             ConnectivityManager cm = mContext.getSystemService(ConnectivityManager.class);
             android.net.LinkProperties lp = cm != null ? cm.getLinkProperties(net) : null;
             if (lp == null) return null;
-            Log.d(TAG, "car Wi-Fi link: dhcpServer=" + lp.getDhcpServerAddress()
-                    + " addrs=" + lp.getLinkAddresses() + " routes=" + lp.getRoutes());
             if (lp.getDhcpServerAddress() != null) return lp.getDhcpServerAddress().getHostAddress();
             for (android.net.RouteInfo r : lp.getRoutes()) {
                 if (r.hasGateway() && r.getGateway() instanceof java.net.Inet4Address) {
@@ -878,39 +882,24 @@ public class CarHandshakeClient extends Thread {
         }
         if (wifiNetwork == null) throw new IOException("wifiNetwork is null");
 
-        // Binding a socket to a freshly-joined WifiNetworkSpecifier network via
-        // Network.getSocketFactory().createSocket() has been returning EPERM on some devices/runs
-        // ("Binding socket to network N failed: EPERM"). Work around it by transiently binding the
-        // PROCESS to the car network, connecting a PLAIN socket, then restoring the previous binding:
-        // a socket connected while the process is bound stays pinned to that network for its whole
-        // life, so projection rides the car adapter (and the socket dies cleanly when that adapter
-        // goes away). Loopback (the 5277 DHU link) is unaffected; only outbound internet is briefly
-        // unavailable during the connect, and we restore the binding immediately in finally. Retry a
-        // few times since a just-joined network can still be settling. Re-read wifiNetwork each pass
-        // in case the onLost listener cleared it meanwhile.
+        // Keep cloud traffic on the default network, including while the car Wi-Fi settles.
         final int maxAttempts = 4;
-        final ConnectivityManager cm =
-                (ConnectivityManager) mContext.getSystemService(Context.CONNECTIVITY_SERVICE);
         Socket s = null;
         IOException lastErr = null;
         for (int attempt = 1; attempt <= maxAttempts; attempt++) {
             Network net = wifiNetwork;
             if (net == null) throw new IOException("wifiNetwork cleared while opening projection socket");
-            Network prevBound = (cm != null) ? cm.getBoundNetworkForProcess() : null;
+            if (stop) throw new IOException("Projection stopped");
             try {
-                if (cm != null) cm.bindProcessToNetwork(net);
-                s = new Socket();
+                s = net.getSocketFactory().createSocket();
                 s.connect(new InetSocketAddress(ip, port), 5000);
             } catch (IOException e) {
                 lastErr = e;
                 try { if (s != null) s.close(); } catch (Exception ignored) {}
                 s = null;
-            } finally {
-                // Restore the process network binding so cloud/internet traffic is routed normally again.
-                if (cm != null) { try { cm.bindProcessToNetwork(prevBound); } catch (Exception ignored) {} }
             }
             if (s != null) break;
-            Log.w(TAG, "openTcpOverWifi process-bind connect attempt " + attempt + "/" + maxAttempts
+            Log.w(TAG, "openTcpOverWifi connect attempt " + attempt + "/" + maxAttempts
                     + " failed: " + (lastErr != null ? lastErr.getMessage() : "?"));
             if (attempt < maxAttempts) {
                 try { Thread.sleep(300L * attempt); }
@@ -968,7 +957,7 @@ public class CarHandshakeClient extends Thread {
     @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
     private BluetoothSocket createSocketOrNull() {
         try {
-            BluetoothSocket s = device.createInsecureRfcommSocketToServiceRecord(AA_WIRELESS_UUID);
+            BluetoothSocket s = device.createRfcommSocketToServiceRecord(AA_WIRELESS_UUID);
             Log.d(TAG, "Created RFCOMM socket");
             return s;
         } catch (Exception e) {

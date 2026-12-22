@@ -121,10 +121,7 @@ fun CarMap(
             mapView.removeOnDidFailLoadingMapListener(failed)
         }
     }
-    DisposableEffect(mapView) {
-        mapView.onStart(); mapView.onResume()
-        onDispose { mapView.onPause(); mapView.onStop(); mapView.onDestroy() }
-    }
+    BindMapLifecycle(mapView)
     DisposableEffect(mapView, interactive) {
         mapView.interactiveMap = interactive
         onDispose { mapView.parent?.requestDisallowInterceptTouchEvent(false) }
@@ -216,13 +213,11 @@ fun ZonePickerMap(
         VehicleMapView(ctx).apply { interactiveMap = true; onCreate(null) }
     }
     val style = if (Brand.isDark) OPENFREEMAP_DARK_STYLE else OPENFREEMAP_STYLE
+    val centerChanged by androidx.compose.runtime.rememberUpdatedState(onCenterChange)
     val appliedStyle = remember { arrayOfNulls<String>(1) }
     val inited = remember { booleanArrayOf(false) }
     var metersPerPixel by remember { mutableStateOf(0.0) }
-    DisposableEffect(Unit) {
-        mapView.onStart(); mapView.onResume()
-        onDispose { mapView.onPause(); mapView.onStop(); mapView.onDestroy() }
-    }
+    BindMapLifecycle(mapView)
     Box(modifier) {
         AndroidView(factory = { mapView }, modifier = Modifier.matchParentSize()) { mv ->
             mv.getMapAsync { map ->
@@ -244,7 +239,7 @@ fun ZonePickerMap(
                     metersPerPixel = runCatching { map.projection.getMetersPerPixelAtLatitude(c.latitude) }.getOrDefault(0.0)
                     // MapLibre can emit idle for its initial world view before the user pans.
                     if (hasStart || c.latitude != 0.0 || c.longitude != 0.0) {
-                        onCenterChange(c.latitude, c.longitude)
+                        centerChanged(c.latitude, c.longitude)
                     }
                 }
             }
@@ -402,5 +397,54 @@ fun CarLocationSection(deps: Deps, modifier: Modifier = Modifier) {
         }
         if (pos != null) PrimaryButton(stringResource(R.string.map_navigate_to_car), Modifier.fillMaxWidth(), tint = Brand.good) { navigateToCar(ctx, pos.first, pos.second) }
         else GhostButton(stringResource(R.string.map_location_unavailable), Modifier.fillMaxWidth(), enabled = false, tint = Brand.muted) {}
+    }
+}
+
+/** A map can remain composed while the activity is in the background. */
+@Composable
+private fun BindMapLifecycle(view: MapView) {
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(view) {
+        val app = view.context.applicationContext
+        val memory = object : android.content.ComponentCallbacks2 {
+            override fun onConfigurationChanged(config: android.content.res.Configuration) = Unit
+            override fun onLowMemory() = view.onLowMemory()
+            override fun onTrimMemory(level: Int) {
+                if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) view.onLowMemory()
+            }
+        }
+        app.registerComponentCallbacks(memory)
+        onDispose {
+            app.unregisterComponentCallbacks(memory)
+            view.onDestroy()
+        }
+    }
+    DisposableEffect(view, owner) {
+        val observer = object : androidx.lifecycle.DefaultLifecycleObserver {
+            var started = false
+            var resumed = false
+            override fun onStart(owner: androidx.lifecycle.LifecycleOwner) {
+                if (!started) view.onStart()
+                started = true
+            }
+            override fun onResume(owner: androidx.lifecycle.LifecycleOwner) {
+                if (!resumed) view.onResume()
+                resumed = true
+            }
+            override fun onPause(owner: androidx.lifecycle.LifecycleOwner) {
+                if (resumed) view.onPause()
+                resumed = false
+            }
+            override fun onStop(owner: androidx.lifecycle.LifecycleOwner) {
+                onPause(owner)
+                if (started) view.onStop()
+                started = false
+            }
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose {
+            owner.lifecycle.removeObserver(observer)
+            observer.onStop(owner)
+        }
     }
 }

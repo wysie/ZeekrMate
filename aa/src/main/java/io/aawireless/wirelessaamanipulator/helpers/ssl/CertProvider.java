@@ -68,14 +68,18 @@ public final class CertProvider {
      *         caller MUST abort the TLS handshake - there is no fallback cert that
      *         a strict head unit would accept.
      */
+    static boolean trustedPackage(Context ctx) {
+        return !(android.os.Build.VERSION.SDK_INT < 28 || !ctx.getPackageManager().hasSigningCertificate(
+                AACertExtractor.GEARHEAD_PKG,
+                android.util.Base64.decode("/bAMQ9vei1HLMSqoHTtfoXcTrblLKPWY13+OuJ2s7t8=", android.util.Base64.DEFAULT),
+                android.content.pm.PackageManager.CERT_INPUT_SHA256));
+    }
+
     public static synchronized KeyStore getKeyStore(Context context) throws CertUnavailableException {
         Context ctx = context.getApplicationContext();
 
         // Android verifies installed splits and signing lineage. Refuse look-alike packages.
-        if (android.os.Build.VERSION.SDK_INT < 28 || !ctx.getPackageManager().hasSigningCertificate(
-                AACertExtractor.GEARHEAD_PKG,
-                android.util.Base64.decode("/bAMQ9vei1HLMSqoHTtfoXcTrblLKPWY13+OuJ2s7t8=", android.util.Base64.DEFAULT),
-                android.content.pm.PackageManager.CERT_INPUT_SHA256)) {
+        if (!trustedPackage(ctx)) {
             String msg = "Install or update Android Auto through Google Play.";
             AppStatus.setCert(AppStatus.CertSource.EXTRACTION_FAILED, msg);
             throw new CertUnavailableException(msg);

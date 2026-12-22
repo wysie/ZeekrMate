@@ -159,8 +159,7 @@ public class BluetoothReceiver extends BroadcastReceiver {
         // Must advertise the Android Auto BT profile UUID.
         if (hasAndroidAutoProfile(device)) {
             Log.d(TAG, "AA device at the car -> starting: " + device.getName() + " / " + device.getAddress());
-            startMainService(context, device);
-            ourDevice = device;
+            if (startMainService(context, device)) ourDevice = device;
             return;
         }
         // UUID not cached yet: fetch it. ACTION_UUID re-enters maybeStart (still ACL-gated).
@@ -180,7 +179,7 @@ public class BluetoothReceiver extends BroadcastReceiver {
     }
 
     @SuppressLint("MissingPermission")
-    private static void startMainService(Context context, BluetoothDevice device) {
+    private static boolean startMainService(Context context, BluetoothDevice device) {
         Intent serviceIntent = new Intent(context, MainTaskService.class);
         serviceIntent.putExtra(EXTRA_DEVICE_ADDRESS, device.getAddress());
         serviceIntent.putExtra(EXTRA_DEVICE_NAME, device.getName());
@@ -188,10 +187,10 @@ public class BluetoothReceiver extends BroadcastReceiver {
         // (ProximityService in :core) owns the foreground. Delivering this broadcast puts the
         // app on the temporary background-start allowlist, so startService() is permitted here.
         try {
-            context.startService(serviceIntent);
+            return context.startService(serviceIntent) != null;
         } catch (IllegalStateException | SecurityException denied) {
             Log.w(TAG, "Android prevented background projection startup");
+            return false;
         }
-        Log.d(TAG, "MainTaskService started for AA device: " + device.getName() + " / " + device.getAddress());
     }
 }

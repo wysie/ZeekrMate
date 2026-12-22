@@ -53,7 +53,7 @@ public final class WifiConnector {
      * network.getSocketFactory() (see CarHandshakeClient.openTcpOverWifi), so a
      * global process bind is unnecessary as well as harmful.
      */
-    @RequiresApi(Build.VERSION_CODES.Q) // API 29
+    @RequiresApi(Build.VERSION_CODES.S)
     public CompletableFuture<Network> connectWpa2(Context ctx, String ssid, String password) {
         CompletableFuture<Network> future = new CompletableFuture<>();
 

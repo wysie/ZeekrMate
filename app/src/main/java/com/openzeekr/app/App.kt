@@ -32,6 +32,11 @@ class App : Application(), DepsHolder {
     /** Online heartbeat runs ONLY while the app is in the foreground (see below). */
     private var heartbeatJob: Job? = null
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_RUNNING_LOW) com.openzeekr.app.ui.Hero3dAssets.trimMemory()
+    }
+
     override fun onCreate() {
         super.onCreate()
         // Register before FCM can auto-display a background notification, and expose all categories

@@ -48,7 +48,7 @@ class DkProvisioning(
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state
-    private val keyRemoval = Mutex()
+    private val keyLifecycle = Mutex()
 
     init {
         // Deps loads the saved Bluetooth credential before creating this object.
@@ -89,14 +89,24 @@ class DkProvisioning(
      * (owner or shared) and lets the server decide. On success the BLE session is credentialed +
      * ready to establish().
      */
-    suspend fun provision(owner: Boolean = false): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun provision(owner: Boolean = false): Result<Unit> = keyLifecycle.withLock {
+        provisionLocked(owner)
+    }
+
+    private suspend fun provisionLocked(owner: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
         catchingFailure {
             val cfg = store.current()
             Logx.d("provision", "=== provision start (owner=$owner) ===")
             val userId = cfg.userId.ifBlank { error("account userId missing (log in first)") }
             val vin = cfg.vin.ifBlank { error("VIN not set (fetch after login)") }
             val deviceId = identity.deviceId
-            val sig = { identity.signDkMessage(userId, vin) }   // userId+deviceId+vin, re-signed per call
+            fun checkOwner() {
+                val current = store.current()
+                check(current.userId == userId && current.vin == vin && current.accessToken == cfg.accessToken &&
+                    current.baseUrl == cfg.baseUrl && identity.deviceId == deviceId) { "Account or vehicle changed" }
+            }
+            val vehicle = VehicleRequest(vin, userId)
+            val sig = { checkOwner(); identity.signDkMessage(userId, vin) }   // userId+deviceId+vin, re-signed per call
 
             // 1. enrol our cert. The account allows only ONE active device/app at a time; if the
             //    stock Zeekr app is active, TSP returns 401 {"code":"079021","The account is
@@ -109,7 +119,9 @@ class DkProvisioning(
                 var out: String? = null
                 for (attempt in 1..4) {
                     try {
-                        val certResp = api.createAppCertificate(CreateCertReq(deviceId, identity.buildCsrPem()))
+                        checkOwner()
+                        val certResp = api.createAppCertificate(CreateCertReq(deviceId, identity.buildCsrPem()), vehicle)
+                        checkOwner()
                         out = certResp.data?.cert ?: error("create-app-certificate: ${certResp.code} ${certResp.msg}")
                         break
                     } catch (e: retrofit2.HttpException) {
@@ -131,9 +143,9 @@ class DkProvisioning(
             //    not 1; querying dkType=1 just returned an empty list. Confirmed frida 2026-09-15.)
             _state.value = State(Step.KEY_LIST)
             Logx.d("provision", "step 2 key-list (dkType=2) …")
-            val kl = api.keyList(KeyListReq(deviceId = deviceId, dkType = 2, signature = sig()))
+            val kl = api.keyList(KeyListReq(deviceId = deviceId, dkType = 2, signature = sig()), vehicle)
             Logx.d("provision", "step 2 key-list code=${kl.code} entries=${kl.data?.size ?: 0}")
-            if (!ok(kl.code)) error("key-list: ${kl.code} ${kl.msg}" +
+            if (kl.success == false || !ok(kl.code) || kl.data == null) error("key-list: ${kl.code} ${kl.msg}" +
                 if (kl.code == "061203") " (signature vs enrolled cert / userId mismatch)" else "")
             // 2b. Repair a stuck/broken key BEFORE picking one to adopt. A key minted under a phone
             //     model the car no longer supports (our case: Pixel 6a on a Zeekr 7GT) is stranded
@@ -150,11 +162,13 @@ class DkProvisioning(
                     "(minted on an unsupported phone model) — remove-one-key + re-mint")
                 _state.value = State(Step.BIND)
                 catchingFailure {
-                    val rm = api.removeOneKey(RemoveKeyReq(deviceId = deviceId, dkId = broken.dkId, signature = sig()))
+                    val rm = api.removeOneKey(RemoveKeyReq(deviceId = deviceId, dkId = broken.dkId, signature = sig()), vehicle)
                     Logx.d("provision", "step 2b remove-one-key -> ${rm.code}")
                 }.onFailure { Logx.w("provision", "step 2b remove-one-key failed: ${it.message} (re-minting anyway)") }
                 kotlinx.coroutines.delay(1500)   // let the gateway clear the record before re-minting
-                val kl2 = api.keyList(KeyListReq(deviceId = deviceId, dkType = 2, signature = sig()))
+                val kl2 = api.keyList(KeyListReq(deviceId = deviceId, dkType = 2, signature = sig()), vehicle).also {
+                    check(it.success != false && ok(it.code) && it.data != null) { "Key list unavailable" }
+                }
                 Logx.d("provision", "step 2b key-list after remove: entries=${kl2.data?.size ?: 0}")
                 kl2.data
             } else kl.data
@@ -176,7 +190,7 @@ class DkProvisioning(
                 _state.value = State(Step.BIND)
                 val mintLabel = if (owner) "create-owner-blu-key" else "create-share-key"
                 Logx.d("provision", "step 3 $mintLabel (owner=$owner, empty key-list) …")
-                val cr = createBluKeyWithRetry(owner, deviceId, sig)
+                val cr = createBluKeyWithRetry(owner, deviceId, vehicle, sig)
                 val od = cr.data
                 if (od != null) {
                     dkId = od.dkId; bookId = od.bookId
@@ -188,7 +202,9 @@ class DkProvisioning(
                     // with the now-existing key (exactly the 429 -> retry -> 036902 seen in the wild), or
                     // from a prior provisioning run. Re-read key-list and adopt the existing key.
                     Logx.w("provision", "$mintLabel 036902 (already activated) — re-reading key-list to adopt the existing key")
-                    val kl2 = api.keyList(KeyListReq(deviceId = deviceId, dkType = 2, signature = sig()))
+                    val kl2 = api.keyList(KeyListReq(deviceId = deviceId, dkType = 2, signature = sig()), vehicle).also {
+                    check(it.success != false && ok(it.code) && it.data != null) { "Key list unavailable" }
+                }
                     val e2 = (kl2.data?.firstOrNull { it.dkType == 2 } ?: kl2.data?.firstOrNull())
                         ?: error("create reported the key is already activated (036902) but key-list is still empty — wait a few seconds and provision again")
                     dkId = e2.dkId; bookId = e2.bookId; shareStatus = e2.shareStatus
@@ -212,17 +228,17 @@ class DkProvisioning(
                     if (!boundToUs) {
                         _state.value = State(Step.BIND)
                         Logx.d("provision", "step 3 receive-share (share-key) — binding THIS device …")
-                        val sk = api.shareKey(ShareKeyReq(deviceId = deviceId, dkId = dkId, signature = sig()))
+                        val sk = api.shareKey(ShareKeyReq(deviceId = deviceId, dkId = dkId, signature = sig()), vehicle)
                         if (ok(sk.code)) Logx.d("provision", "step 3 receive-share OK")
                         else Logx.w("provision", "receive-share (share-key): ${sk.code} ${sk.msg} (continuing)")
-                        pollCarSync(dkId)
+                        pollCarSync(dkId, vehicle)
                     } else if (ds == 1 || ds == 2 || ds == 4) {
                         // 1=CREATED 2=SYNCED 4=AUTH_FAIL: not yet AUTHED — a repush can move it
                         // toward AUTHED so the car will accept a first-pair.
                         _state.value = State(Step.BIND)
                         Logx.d("provision", "step 3 repush-key-to-vehicle [bound, dkStatus=$ds] …")
-                        val rp = api.repushKeyToVehicle(RepushReq(deviceId = deviceId, dkId = dkId, signature = sig()))
-                        if (ok(rp.code)) pollCarSync(dkId)
+                        val rp = api.repushKeyToVehicle(RepushReq(deviceId = deviceId, dkId = dkId, signature = sig()), vehicle)
+                        if (ok(rp.code)) pollCarSync(dkId, vehicle)
                         else Logx.w("provision", "repush: ${rp.code} ${rp.msg} (continuing)")
                     } else {
                         // dkStatus=3 DK_AUTHED (ready for BLE first-pair — this is the state the
@@ -246,8 +262,9 @@ class DkProvisioning(
                     // Send a real, known Pixel brand/model (ZeekrConst) so phonecoef resolves a
                     // concrete calibration profile instead of the generic "Other/other" fallback.
                     mobileBrand = com.openzeekr.app.net.ZeekrConst.XCHANGER_DEVICE_MANUFACTURE,
-                    mobileModel = com.openzeekr.app.net.ZeekrConst.XCHANGER_DEVICE_MODEL,
+                    mobileModel = com.openzeekr.app.net.ZeekrConst.XCHANGER_DEVICE_MODEL, vehicle = vehicle,
                 )
+                checkOwner()
                 val kd = ki.data ?: error("key-info: ${ki.code} ${ki.msg}")
                 d = kd
                 Logx.d("provision", "step 4 key-info OK digitalKey=${kd.digitalKey?.length ?: 0}B " +
@@ -267,15 +284,16 @@ class DkProvisioning(
             val demarcate = catchingFailure {
                 val pc = api.phoneCoef(
                     com.openzeekr.app.net.ZeekrConst.XCHANGER_DEVICE_MANUFACTURE,
-                    com.openzeekr.app.net.ZeekrConst.XCHANGER_DEVICE_MODEL, null)
+                    com.openzeekr.app.net.ZeekrConst.XCHANGER_DEVICE_MODEL, null, vehicle)
                 Logx.d("provision", "step 5 phonecoef code=${pc.code} " +
                     "coefBig=${pc.data?.coefBigParam?.length ?: 0} coefSmall=${pc.data?.coefSmallParam?.length ?: 0}")
-                pc.data
+                pc.data.takeIf { ok(pc.code) }
             }.onFailure { Logx.w("provision", "phonecoef: ${it.message} (non-fatal)") }.getOrNull()
 
             // Prefer the key-info value; fall back to the demarcate bean only when key-info was blank.
             fun pick(primary: String?, fallback: String?): String =
                 primary?.takeIf { it.isNotBlank() } ?: (fallback ?: "")
+            checkOwner()
             identity.saveProvisioned(
                 certBase64 = cert, dkId = dkId, bookId = bookId ?: dd.bookId ?: "",
                 digitalKeyB64 = dd.digitalKey!!,
@@ -309,13 +327,13 @@ class DkProvisioning(
      * key-list preceded both stock's failed and successful create) — only time. So re-sign (fresh
      * ECDSA signature, like stock) and retry with a ~5s backoff.
      */
-    private suspend fun createBluKeyWithRetry(owner: Boolean, deviceId: String, sign: () -> String): DkResp<KeyItem> {
+    private suspend fun createBluKeyWithRetry(owner: Boolean, deviceId: String, vehicle: VehicleRequest, sign: () -> String): DkResp<KeyItem> {
         val label = if (owner) "create-owner-blu-key" else "create-share-key"
         var last: retrofit2.HttpException? = null
         for (attempt in 1..OWNER_CREATE_ATTEMPTS) {
             try {
                 val body = OwnerKeyReq(deviceId = deviceId, proprietary = "", signature = sign())
-                return if (owner) api.createOwnerBluKey(body) else api.createShareBluKey(body)
+                return if (owner) api.createOwnerBluKey(body, vehicle) else api.createShareBluKey(body, vehicle)
             } catch (e: retrofit2.HttpException) {
                 if (e.code() == 429) {
                     last = e
@@ -335,12 +353,12 @@ class DkProvisioning(
      * stock app waits for before BLE. Warns (does not hard-fail) on timeout so we
      * still attempt the handshake and surface any 0x0105 for diagnosis.
      */
-    private suspend fun pollCarSync(dkId: String, timeoutMs: Long = 30_000) {
+    private suspend fun pollCarSync(dkId: String, vehicle: VehicleRequest, timeoutMs: Long = 30_000) {
         Logx.d("provision", "polling loop-key-status (waiting for car sync) …")
         val deadline = System.currentTimeMillis() + timeoutMs
         var last = Int.MIN_VALUE
         while (System.currentTimeMillis() < deadline) {
-            val r = catchingFailure { api.loopKeyStatus(dkId = dkId, syncType = 1) }
+            val r = catchingFailure { api.loopKeyStatus(dkId = dkId, syncType = 1, vehicle = vehicle) }
                 .onFailure { Logx.w("provision", "loop-key-status error: ${it.message}") }
                 .getOrNull()
             val st = r?.data?.dkStatus ?: -1
@@ -358,7 +376,7 @@ class DkProvisioning(
      * purges the watch copy after removal succeeds.
      */
     suspend fun removeKey(): Result<String?> = withContext(Dispatchers.IO) {
-        keyRemoval.withLock {
+        keyLifecycle.withLock {
             catchingFailure {
                 val cfg = store.current()
                 val credential = identity.credential()
@@ -462,26 +480,26 @@ private const val CERT = "ms-tsp-dkbs-geely/api/v1.0/app/certificatecenter"
 
 interface DkApi {
     @POST("$CERT/create-app-certificate")
-    suspend fun createAppCertificate(@Body body: CreateCertReq): DkResp<CertData>
+    suspend fun createAppCertificate(@Body body: CreateCertReq, @Tag vehicle: VehicleRequest): DkResp<CertData>
 
     @POST("$DKC/key-list")
     suspend fun keyList(@Body body: KeyListReq, @Tag vehicle: VehicleRequest? = null): DkResp<List<KeyItem>>
 
     /** receive/accept a shared key on THIS device (the shared-account bind). */
     @POST("$DKC/share-key")
-    suspend fun shareKey(@Body body: ShareKeyReq): DkResp<kotlinx.serialization.json.JsonElement>
+    suspend fun shareKey(@Body body: ShareKeyReq, @Tag vehicle: VehicleRequest): DkResp<kotlinx.serialization.json.JsonElement>
 
     /** Mint the OWNER account's own BLE key (proprietary=""). Used when the key-list is empty and
      *  this account owns the car. A non-owner must use [createShareBluKey] instead. */
     @POST("$DKC/create-owner-blu-key")
-    suspend fun createOwnerBluKey(@Body body: OwnerKeyReq): DkResp<KeyItem>
+    suspend fun createOwnerBluKey(@Body body: OwnerKeyReq, @Tag vehicle: VehicleRequest): DkResp<KeyItem>
 
     /** Mint a SHAREE's own BLE key on a car shared to this (non-owner) account. The owner endpoint
      *  create-owner-blu-key returns 401 079001 "[SDK] this interface is not authorized" for
      *  non-owners (live-confirmed); the stock app uses create-share-key here. Identical body
      *  ({deviceId, proprietary, signature}) so we reuse [OwnerKeyReq]. */
     @POST("$DKC/create-share-key")
-    suspend fun createShareBluKey(@Body body: OwnerKeyReq): DkResp<KeyItem>
+    suspend fun createShareBluKey(@Body body: OwnerKeyReq, @Tag vehicle: VehicleRequest): DkResp<KeyItem>
 
     @GET("$DKC/key-info")
     suspend fun keyInfo(
@@ -490,13 +508,14 @@ interface DkApi {
         @Query("mobileBrand") mobileBrand: String,
         @Query("mobileModel") mobileModel: String,
         @Query("signature") signature: String,
+        @Tag vehicle: VehicleRequest,
     ): DkResp<KeyInfoData>
 
     /** Ask the TSP to push THIS device's key down to the vehicle (endpoint name is
      *  misspelled "vechile" in the real API — keep it). Without this the car never
      *  learns our deviceId and BLE cert exchange returns 0x0105. Body {deviceId,dkId,sign}. */
     @POST("$DKC/repush-key-to-vechile")
-    suspend fun repushKeyToVehicle(@Body body: RepushReq): DkResp<kotlinx.serialization.json.JsonElement>
+    suspend fun repushKeyToVehicle(@Body body: RepushReq, @Tag vehicle: VehicleRequest): DkResp<kotlinx.serialization.json.JsonElement>
 
     /** Revoke this device's key cloud-side; the vehicle then forgets it too. Body
      *  {deviceId, dkId, signature} (captured stock flow, OWNER_KEY_429_FINDINGS.md §6). */
@@ -525,6 +544,7 @@ interface DkApi {
     suspend fun loopKeyStatus(
         @Query("dkId") dkId: String,
         @Query("syncType") syncType: Int,
+        @Tag vehicle: VehicleRequest,
     ): DkResp<DkStatusData>
 
     /** Fetch the phone approach-unlock coefficient (the one call the stock app makes that we didn't).
@@ -534,6 +554,7 @@ interface DkApi {
         @Query("mobileBrand") mobileBrand: String,
         @Query("mobileModel") mobileModel: String,
         @Query("coefHash") coefHash: String?,   // null => omitted (stock sends no coefHash)
+        @Tag vehicle: VehicleRequest,
     ): DkResp<DemarcateData>
 
     /** DEV/CCC probe - the exact call stock's getCCCPairCode makes: GET pairing-code with NO

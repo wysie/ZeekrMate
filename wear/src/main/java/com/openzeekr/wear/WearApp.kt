@@ -167,15 +167,6 @@ fun WearApp() {
     // backgrounded/asleep watch does ZERO Data Layer traffic and burns no battery here.
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    // No sign-in on the watch: it's an extension of the phone app. Whenever we don't hold a key,
-    // ask the paired phone for it — but only while the app is actually on screen.
-    LaunchedEffect(provisioned, lifecycleOwner) {
-        if (provisioned) return@LaunchedEffect
-        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            KeySyncClient.requestKey(context)
-        }
-    }
-
     // While the app is on screen, keep asking the phone what it's doing so the UI reflects it
     // (controls stand down while the phone's Lock-on-approach is on). Stops dead when backgrounded.
     LaunchedEffect(provisioned, lifecycleOwner) {
@@ -254,21 +245,25 @@ fun WearApp() {
                 // Phone absent — nothing else can hold the link, connect directly.
                 !status.present -> {
                     message = working
-                    com.openzeekr.app.util.catchingFailure { connectAndRun(ble, target, lockIt, ::stillMatches) }.getOrDefault(false)
+                    try {
+                        com.openzeekr.app.util.catchingFailure { connectAndRun(ble, target, lockIt, ::stillMatches) }.getOrDefault(false)
+                    } finally { runCatching { ble.disconnect() } }
                 }
                 // Phone present without proximity: it might grab the car mid-action, so have it
                 // stand down first, act, then hand the link back.
                 else -> {
                     message = context.getString(R.string.wear_freeing)
-                    if (!PhoneLink.pauseAndAwait(context)) {
-                        message = context.getString(R.string.wear_no_handover)
-                        null
-                    } else {
-                        message = working
-                        val r = com.openzeekr.app.util.catchingFailure { connectAndRun(ble, target, lockIt, ::stillMatches) }.getOrDefault(false)
+                    try {
+                        if (!PhoneLink.pauseAndAwait(context)) {
+                            message = context.getString(R.string.wear_no_handover)
+                            null
+                        } else {
+                            message = working
+                            com.openzeekr.app.util.catchingFailure { connectAndRun(ble, target, lockIt, ::stillMatches) }.getOrDefault(false)
+                        }
+                    } finally {
                         runCatching { ble.disconnect() }
                         PhoneLink.resume(context)
-                        r
                     }
                 }
             }
@@ -298,7 +293,7 @@ fun WearApp() {
             positionIndicator = { if (provisioned) PositionIndicator(scalingLazyListState = listState) },
         ) {
             if (!provisioned) {
-                WaitingForKey(syncStatus) { KeySyncClient.requestKey(context) }
+                WaitingForKey(syncStatus)
             } else {
                 Box(Modifier.fillMaxSize()) {
                     ScalingLazyColumn(
@@ -399,18 +394,17 @@ fun WearApp() {
 // --------------------------------------------------------------------------------------------- first run
 
 @Composable
-private fun WaitingForKey(status: String?, onRetry: () -> Unit) {
+private fun WaitingForKey(status: String?) {
     Column(
         Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 26.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
     ) {
-        CircularProgressIndicator(Modifier.size(22.dp), indicatorColor = Oz.accent, trackColor = Oz.line, strokeWidth = 3.dp)
-        Text(stringResource(R.string.wear_getting_key), textAlign = TextAlign.Center, fontFamily = Oz.display,
-            fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Oz.text)
-        Text(status ?: stringResource(R.string.wear_open_on_phone), textAlign = TextAlign.Center, fontSize = 11.5.sp, color = Oz.muted)
-        Spacer(Modifier.height(2.dp))
-        OzButton(stringResource(R.string.wear_retry), Icons.Filled.Refresh, OzButtonStyle.Tonal, Modifier.fillMaxWidth(0.72f), compact = true, onClick = onRetry)
+        Text(status ?: stringResource(R.string.wear_open_on_phone), textAlign = TextAlign.Center,
+            fontFamily = Oz.display, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Oz.text)
+        Text(stringResource(com.openzeekr.core.R.string.proximity_channel_name) + " → " +
+            stringResource(com.openzeekr.core.R.string.share_watch_key), textAlign = TextAlign.Center,
+            fontSize = 12.sp, color = Oz.muted)
     }
 }
 

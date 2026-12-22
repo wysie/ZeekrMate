@@ -131,10 +131,11 @@ private fun VehicleJourneyScreen(deps: Deps, onBack: () -> Unit, snackbar: (Stri
     // Read the car's trip-recording switch so the toggle reflects reality (null = couldn't determine).
     LaunchedEffect(Unit) { logging = (deps.journey.loggingEnabled(cfg.vin) as? CallResult.Ok)?.value }
 
-    fun shareCsv(rows: List<JourneyTrip>) {
-        runCatching {
-            val csv = buildCsv(ctx, rows, cfg.distanceUnit)
-            val uri = writeJourneyExport(ctx, csv)
+    suspend fun shareCsv(rows: List<JourneyTrip>) {
+        com.openzeekr.app.util.catchingFailure {
+            val uri = withContext(Dispatchers.IO) {
+                writeJourneyExport(ctx, buildCsv(ctx, rows, cfg.distanceUnit))
+            }
             val send = Intent(Intent.ACTION_SEND).apply {
                 type = "text/csv"
                 putExtra(Intent.EXTRA_STREAM, uri)
@@ -612,6 +613,9 @@ private fun row(vararg cells: String): String =
 
 internal fun writeJourneyExport(ctx: Context, csv: String): Uri {
     val dir = File(ctx.cacheDir, "exports").apply { mkdirs() }
+    val cutoff = System.currentTimeMillis() - 86_400_000L
+    dir.listFiles()?.filter { it.name.startsWith("zeekr-journeys-") && it.extension == "csv" &&
+        it.isFile && it.lastModified() in 1L until cutoff }?.forEach { it.delete() }
     val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
     val file = File.createTempFile("zeekr-journeys-$stamp-", ".csv", dir)
     file.writeText(csv)

@@ -95,6 +95,7 @@ class MotionMonitor(context: Context) {
     private val _source = MutableStateFlow(Source.NONE)
     internal val sources = _source.asStateFlow()
     val source get() = sources.value
+    internal val requiresMotionFallback get() = hasSource && !source.wakesPhone
     val hasSource: Boolean get() = source != Source.NONE
 
     /** Invoked once on each STILL→MOVING edge (any source). Lets the caller cancel a long idle sleep. */
@@ -102,6 +103,7 @@ class MotionMonitor(context: Context) {
 
     @Volatile private var running = false
     private var arPendingIntent: PendingIntent? = null
+    private val failedSources = mutableSetOf<Source>()
 
     // Both edges start armed. A one-shot listener only needs rearming after it has fired.
     private var motionArmed = false
@@ -158,6 +160,10 @@ class MotionMonitor(context: Context) {
     fun start() {
         if (running) return
         running = true
+        failedSources.clear()
+        // A process kill can leave a Play Services registration from the previous run.
+        arPendingIntent = existingActivityPendingIntent()
+        stopActivityRecognition()
         logSensorInventory()   // one-time, so a tester's log shows exactly which tier this phone lands on
         startSource()
     }
@@ -169,18 +175,18 @@ class MotionMonitor(context: Context) {
 
     private fun fallBack() {
         Logx.w("motion", "Could not re-arm $source, switching motion source")
-        val failed = source
+        failedSources.add(source)
         stopSensors()
         _state.value = Motion.UNKNOWN
-        startSource(failed)
+        startSource()
     }
 
-    private fun startSource(failed: Source? = null) {
+    private fun startSource() {
         val selected = selectMotionSource(
             motionDetect?.isWakeUpSensor, stationaryDetect?.isWakeUpSensor,
             stepDetectorWake != null, sigMotionSensor?.isWakeUpSensor == true, plainStep != null,
         ) { candidate ->
-            if (candidate == failed) return@selectMotionSource false
+            if (candidate in failedSources) return@selectMotionSource false
             when (candidate) {
                 Source.SENSORS, Source.PASSIVE_SENSORS -> {
                     val armed = armMotion() && armStationary()
@@ -309,6 +315,13 @@ class MotionMonitor(context: Context) {
         arPendingIntent = null
     }
 
+    private fun existingActivityPendingIntent(): PendingIntent? {
+        val intent = Intent(appCtx, ActivityRecognitionReceiver::class.java).setAction(ActivityRecognitionReceiver.ACTION)
+        val flags = PendingIntent.FLAG_NO_CREATE or
+            (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
+        return PendingIntent.getBroadcast(appCtx, AR_REQUEST_CODE, intent, flags)
+    }
+
     private fun activityPendingIntent(): PendingIntent {
         val intent = Intent(appCtx, ActivityRecognitionReceiver::class.java).setAction(ActivityRecognitionReceiver.ACTION)
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or
@@ -329,7 +342,7 @@ class MotionMonitor(context: Context) {
             DetectedActivity.STILL -> setStill()
             DetectedActivity.IN_VEHICLE -> { _inVehicle.value = true; setMoving() }
             DetectedActivity.WALKING, DetectedActivity.ON_FOOT,
-            DetectedActivity.RUNNING, DetectedActivity.ON_BICYCLE -> setMoving()
+            DetectedActivity.RUNNING, DetectedActivity.ON_BICYCLE -> { _inVehicle.value = false; setMoving() }
         }
     }
 

@@ -50,16 +50,9 @@ class AccountLogin(private val store: ConfigStore) {
     /** user-center session token (from loginByEmailEncrypt), added to later UC calls. */
     @Volatile private var ucToken: String = ""
 
-    // Pipe OkHttp's log into our on-device ring buffer at BASIC level (request line + response status,
-    // NOT the per-header dump - that flooded testers' capped log buffer). The hand-rolled execRoot line
-    // below still logs each scrubbed response body, so login debugging keeps its detail. Level is flipped
-    // to NONE when debug logging is off (via httpLogGate), so nothing is formatted/logged then.
-    private val httpLog = HttpLog.interceptor()
-    // Runs just before httpLog and sets its level from the debug-logging toggle.
+    private val httpLog = HttpLog.interceptor().apply { level = okhttp3.logging.HttpLoggingInterceptor.Level.BASIC }
     private val httpLogGate = okhttp3.Interceptor { chain ->
-        httpLog.level = if (Logx.isHttpEnabled) okhttp3.logging.HttpLoggingInterceptor.Level.BASIC
-            else okhttp3.logging.HttpLoggingInterceptor.Level.NONE
-        chain.proceed(chain.request())
+        if (Logx.isHttpEnabled) httpLog.intercept(chain) else chain.proceed(chain.request())
     }
 
     // user-center client: DEFAULT_HEADERS + X-HMAC-* (key = hmac_access/secret)
@@ -67,7 +60,6 @@ class AccountLogin(private val store: ConfigStore) {
         sharedTransport.newBuilder()
             .addInterceptor(UcInterceptor())
             .addInterceptor(httpLogGate)
-            .addInterceptor(httpLog)
             .build()
     }
 
@@ -77,6 +69,7 @@ class AccountLogin(private val store: ConfigStore) {
         override fun intercept(chain: Interceptor.Chain): Response {
             val cfg = store.current()
             val req = chain.request()
+            req.requireGateway(cfg.azureHost)
             val b = req.newBuilder()
             ZeekrConst.defaultHeaders(cfg.countryCode).forEach { (k, v) -> if (req.header(k) == null) b.header(k, v) }
             if (ucToken.isNotBlank()) b.header("authorization", ucToken)
@@ -91,9 +84,19 @@ class AccountLogin(private val store: ConfigStore) {
         }
     }
 
-    suspend fun login(): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun login(): Result<Unit> = loginMutex.withLock {
+        try { loginOnce() } finally { ucToken = "" }
+    }
+
+    private suspend fun loginOnce(): Result<Unit> = withContext(Dispatchers.IO) {
         catchingFailure {
             val cfg = store.current().let { it.copy(email = it.email.trim()) }
+            require(listOf(cfg.azureHost, cfg.xchangerHost, cfg.baseUrl).all {
+                com.openzeekr.app.config.validGateway(it)
+            }) { "Invalid sign-in server address" }
+            var country = cfg.countryCode
+            var sessionClient = ""
+            var sessionToken = ""
             Logx.d("login", "account sign-in started")
             Logx.d("login", "hmacAccessKey=${Logx.preview(cfg.hmacAccessKey)} hmacSecretKey=${Logx.preview(cfg.hmacSecretKey)}")
             Logx.d("login", "passwordPublicKey=${Logx.preview(cfg.passwordPublicKey)} prodSecret=${Logx.preview(cfg.prodSecret)}")
@@ -125,9 +128,6 @@ class AccountLogin(private val store: ConfigStore) {
             val tokenValue = loginData?.get("tokenValue")?.jsonPrimitive?.contentOrNull
             require(tokenName == "Authorization" && !tokenValue.isNullOrBlank()) { "login token missing ($tokenName)" }
             ucToken = tokenValue
-            // Persist it: this server-issued token IS the Authorization for every azure/overseas
-            // call (inbox/notifications). Not the TSP bearer, not client-minted. (Confirmed 2026-09-16.)
-            store.update { it.copy(azureToken = tokenValue) }
             Logx.d("login", "step 2/6 login OK, ucToken=${Logx.preview(tokenValue)}")
 
             // 3. user info -> numeric userId
@@ -136,7 +136,7 @@ class AccountLogin(private val store: ConfigStore) {
             val userId = info?.get("userId")?.jsonPrimitive?.contentOrNull
                 ?: info?.get("id")?.jsonPrimitive?.contentOrNull
             val accountUuid = info?.get("uuid")?.jsonPrimitive?.contentOrNull
-            Logx.d("login", "step 3/6 user/info OK, userId=${userId ?: "(none)"} uuid=${accountUuid ?: "(none)"}")
+
 
             // 3b. Adopt the account's OWN country for the usercenter DEFAULT_HEADERS when it reports one, so
             //     a non-EU user on a region whose DEFAULT country isn't theirs (e.g. an Australian on the
@@ -155,7 +155,7 @@ class AccountLogin(private val store: ConfigStore) {
                     }?.uppercase()
                 if (acctCountry != null && !acctCountry.equals(cfg.countryCode, ignoreCase = true)) {
                     Logx.d("login", "step 3b account country=$acctCountry (was ${cfg.countryCode}) - adopting for headers")
-                    store.update { it.copy(countryCode = acctCountry) }
+                    country = acctCountry
                 }
             }.onFailure { Logx.d("login", "step 3b account-country adopt skipped: ${it.message}") }
 
@@ -207,7 +207,7 @@ class AccountLogin(private val store: ConfigStore) {
                     timestamp = ts,
                     accept = ZeekrConst.XCHANGER_ACCEPT,
                 )
-                Logx.d("login", "step 4b xchanger session (X-DEVICE-IDENTIFIER=$devId) X-SIGNATURE=${Logx.preview(sig)} ts=$ts key=${Logx.preview(hfKey)} …")
+
                 // xchanger uses its own envelope {code:1000, data:{…}} (not the 000000/success one),
                 // so read the raw root and accept 1000 as success.
                 // Header set mirrors stock's HFOkHttpClientUtil$RequestInterceptor for ZEEKR.
@@ -247,8 +247,9 @@ class AccountLogin(private val store: ConfigStore) {
                 }
                 val xClientId = xData["clientId"]?.jsonPrimitive?.contentOrNull
                 val xToken = xData["accessToken"]?.jsonPrimitive?.contentOrNull
-                store.update { it.copy(xchangerClientId = xClientId ?: "", xchangerToken = xToken ?: "") }
-                Logx.d("login", "step 4b xchanger session OK clientId=$xClientId token=${Logx.preview(xToken ?: "")}")
+                sessionClient = xClientId.orEmpty()
+                sessionToken = xToken.orEmpty()
+
             }.onFailure { Logx.w("login", "step 4b xchanger session FAILED: ${it.message}") }
 
             // 4c. Register THIS device as the account's active push endpoint (zom-message-core).
@@ -273,8 +274,8 @@ class AccountLogin(private val store: ConfigStore) {
                     .header("Brand", "ZEEKR")
                     .post(eqBody.toString().toRequestBody(jsonMedia))
                     .build())
-                Logx.d("login", "step 4c equipment register code=${eqRoot?.get("code")?.jsonPrimitive?.contentOrNull} " +
-                    "endpoint=${(eqRoot?.get("data") as? JsonObject)?.get("endpoint")?.jsonPrimitive?.contentOrNull ?: "-"}")
+
+
             }.onFailure { Logx.w("login", "step 4c equipment register FAILED: ${it.message}") }
 
             // 5. bearer login (TSP) -> accessToken
@@ -285,8 +286,7 @@ class AccountLogin(private val store: ConfigStore) {
             // claims the active-device slot nor logs other devices out). We present as the same
             // Pixel 7 identity we already spoof to xchanger, so the whole login is one device.
             val loginDeviceId = "${ZeekrConst.XCHANGER_DEVICE_MANUFACTURE}-${ZeekrConst.XCHANGER_DEVICE_MODEL}-${ZeekrConst.XCHANGER_SDK_INT}-${ZeekrConst.XCHANGER_AGENT_VERSION}"
-            val bearerData = catchingFailure {
-                tspPost("$tsp${ZeekrConst.BEARERLOGIN_URL}", buildJsonObject {
+            val bearerData = tspPost("$tsp${ZeekrConst.BEARERLOGIN_URL}", buildJsonObject {
                     put("identifier", tspCode); put("identityType", 10)
                     put("loginDeviceId", loginDeviceId)
                     put("loginDeviceJgId", ""); put("loginDeviceType", 1)
@@ -294,26 +294,23 @@ class AccountLogin(private val store: ConfigStore) {
                     put("loginPhoneModel", ZeekrConst.XCHANGER_DEVICE_MODEL)
                     put("loginSystem", "Android")
                 })
-            }.onFailure { Logx.w("login", "step 5/6 bearer_login TSP call failed (${it.message}), falling back to pre-captured accessToken if present") }.getOrNull()
-            Logx.d("login", "step 5/6 bearer_login loginDeviceId=$loginDeviceId")
             val bearer = bearerData?.get("accessToken")?.jsonPrimitive?.contentOrNull
-                ?: cfg.accessToken.takeIf { it.isNotBlank() }
-                ?: error("no bearer token")
-            Logx.d("login", "step 5/6 bearer OK=${Logx.preview(bearer)}")
-
-            // The numeric userId (needed for DK signing = userId+deviceId+vin) is NOT
-            // in user/info (that returns only the uuid) — it's a claim in the TSP
-            // bearer JWT. Extract it from there.
-            val jwtUserId = jwtClaim(bearer, "userId")
-            Logx.d("login", "userId from JWT=${jwtUserId ?: "(none)"}")
-
-            // persist token+userId (+ account openId for the inbox HS256 token, see
-            // InboxAuthToken) BEFORE the vehicle-list call (it needs auth)
-            store.update { it.copy(
-                accessToken = bearer,
-                userId = jwtUserId ?: userId ?: it.userId,
-                accountUuid = accountUuid ?: it.accountUuid,
-            ) }
+                ?.takeIf { it.isNotBlank() } ?: error("Sign-in did not return a vehicle session")
+            val id = jwtClaim(bearer, "userId") ?: userId
+            require(!id.isNullOrBlank()) { "Account ID unavailable" }
+            // Commit all tokens together, only to the account that began sign-in.
+            store.updateChecked { current ->
+                check(current.email.trim() == cfg.email && current.password == cfg.password &&
+                    current.baseUrl == cfg.baseUrl && current.azureHost == cfg.azureHost &&
+                    current.xchangerHost == cfg.xchangerHost && current.accessToken == cfg.accessToken &&
+                    current.userId == cfg.userId && current.appInstanceId == cfg.appInstanceId) {
+                    "Account changed during sign-in"
+                }
+                check(current.userId.isBlank() || current.userId == id) { "Sign out before changing accounts" }
+                current.copy(accessToken = bearer, userId = id, azureToken = tokenValue,
+                    accountUuid = accountUuid.orEmpty(), countryCode = country,
+                    xchangerClientId = sessionClient, xchangerToken = sessionToken)
+            }.getOrThrow()
 
             // 6. vehicle list -> ALL cars (multi-car switcher) + set the active VIN
             Logx.d("login", "step 6/6 vehicle-list …")
@@ -480,9 +477,11 @@ class AccountLogin(private val store: ConfigStore) {
             val text = String(bytes, Charsets.UTF_8)
             // Scrub secret values (tokens, signatures, openId, vin, …) out of the raw response body
             // before it reaches the on-device log - same redaction policy as the OkHttp logger.
-            Logx.d("http", "<- $ep HTTP ${resp.code} (${text.length}B): ${HttpLog.scrub(text).take(600)}")
+            Logx.d("http", "<- $ep HTTP ${resp.code} (${text.length}B)")
             if (text.isBlank()) error("HTTP ${resp.code} empty body: ${req.url}")
-            val root = json.parseToJsonElement(text).jsonObject
+            val root = try { json.parseToJsonElement(text).jsonObject } catch (bad: IllegalArgumentException) {
+                error("HTTP ${resp.code} at $ep (unreadable response)")
+            }
             if ((resp.code == 401 || root["success"]?.jsonPrimitive?.contentOrNull == "false") && client === tspClient) {
                 reportExpiredSession(store, resp.request.header("authorization"), root["code"]?.jsonPrimitive?.contentOrNull)
             }
@@ -529,13 +528,14 @@ class AccountLogin(private val store: ConfigStore) {
     companion object {
         // Repository calls create short-lived AccountLogin instances. Reuse successful heartbeats
         // only for the identical immutable configuration, without retaining any credentials.
+        private val loginMutex = kotlinx.coroutines.sync.Mutex()
         private val heartbeatMutex = kotlinx.coroutines.sync.Mutex()
         private var lastConfig = java.lang.ref.WeakReference<com.openzeekr.app.config.SecretsConfig>(null)
         private var lastHeartbeat = 0L
         private var lastReport: Long? = null
 
         private const val MAX_RESPONSE_BYTES = 4 * 1024 * 1024
-        private val sharedTransport = OkHttpClient()
+        private val sharedTransport = OkHttpClient.Builder().followRedirects(false).build()
         private val xchangerClient = sharedTransport.newBuilder().addInterceptor { chain ->
             if (Logx.isHttpEnabled) {
                 HttpLog.interceptor().apply { level = okhttp3.logging.HttpLoggingInterceptor.Level.BASIC }.intercept(chain)

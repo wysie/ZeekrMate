@@ -742,7 +742,7 @@ object Ota {
         fun pctOf(key: String): Int? {
             val top = (o?.get(key) as? JsonPrimitive)?.contentOrNull
             val nested = (assign?.get(key) as? JsonPrimitive)?.contentOrNull
-            return (top ?: nested)?.trim()?.toDoubleOrNull()?.toInt()?.takeIf { it in 0..100 }
+            return (top ?: nested)?.trim()?.toDoubleOrNull()?.takeIf { it.isFinite() }?.toInt()?.takeIf { it in 0..100 }
         }
         val progress = pctOf("progress") ?: pctOf("reason")
         fun longOf(obj: JsonObject?, key: String) =
@@ -963,7 +963,9 @@ object Inbox {
     }
 
     private fun parseIso(s: String): Long? = runCatching {
-        java.time.Instant.parse(if (s.endsWith("Z") || s.contains('+')) s else s + "Z").toEpochMilli()
+        java.time.format.DateTimeFormatter.ISO_DATE_TIME
+            .withZone(java.time.ZoneOffset.UTC)
+            .parse(s, java.time.Instant::from).toEpochMilli()
     }.getOrNull()
 }
 
@@ -1171,9 +1173,9 @@ object Journey {
     }
 
     private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
-    private fun JsonObject.intOf(key: String): Int? = str(key)?.let { it.toIntOrNull() ?: it.toDoubleOrNull()?.toInt() }
-    private fun JsonObject.longOf(key: String): Long? = str(key)?.let { it.toLongOrNull() ?: it.toDoubleOrNull()?.toLong() }
-    private fun JsonObject.dblOf(key: String): Double? = str(key)?.toDoubleOrNull()
+    private fun JsonObject.intOf(key: String): Int? = str(key)?.let { it.toIntOrNull() ?: it.toDoubleOrNull()?.takeIf { n -> n.isFinite() }?.toInt() }
+    private fun JsonObject.longOf(key: String): Long? = str(key)?.let { it.toLongOrNull() ?: it.toDoubleOrNull()?.takeIf { n -> n.isFinite() }?.toLong() }
+    private fun JsonObject.dblOf(key: String): Double? = str(key)?.toDoubleOrNull()?.takeIf { it.isFinite() }
 }
 
 // ---------------------------------------------------------- ecarx control (System B)
@@ -1649,7 +1651,7 @@ data class ElectricStatusVo(
     /** Average energy consumption to surface, preferring the overall figure, then the trip window.
      *  null when neither is reported (or it's a non-positive/garbage value). */
     val avgConsumption: Double?
-        get() = (averPowerConsumption?.toDoubleOrNull() ?: averTraPowerConsumption?.toDoubleOrNull())
+        get() = (averPowerConsumption?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: averTraPowerConsumption?.toDoubleOrNull()?.takeIf { it.isFinite() })
             ?.takeIf { it > 0.0 }
 
     /** Charge-port (AC or DC flap) open. */
@@ -1667,8 +1669,8 @@ data class ElectricStatusVo(
     val chargePowerW: Double?
         get() {
             dcPower()?.let { return it }
-            val a = chargeIAct?.toDoubleOrNull() ?: return null
-            val v = chargeUAct?.toDoubleOrNull() ?: return null
+            val a = chargeIAct?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
+            val v = chargeUAct?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
             if (a <= 0.0 || v <= 0.0) return null
             return if (v >= AC_3PHASE_MIN_V) kotlin.math.sqrt(3.0) * v * a else v * a
         }
@@ -1677,8 +1679,8 @@ data class ElectricStatusVo(
     val chargePhases: Int?
         get() {
             if (dcPower() != null) return null
-            val v = chargeUAct?.toDoubleOrNull() ?: return null
-            val a = chargeIAct?.toDoubleOrNull() ?: return null
+            val v = chargeUAct?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
+            val a = chargeIAct?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
             if (v <= 0.0 || a <= 0.0) return null
             return if (v >= AC_3PHASE_MIN_V) 3 else 1
         }
@@ -1687,8 +1689,8 @@ data class ElectricStatusVo(
      *  it's charge-specific, whereas a generic HV current (dcIAct etc.) could be non-zero while driving
      *  and flip [chargingActive] on. Magnitude, in case a firmware reports the current signed. */
     private fun dcPower(): Double? {
-        val a = dcChargePileIAct?.toDoubleOrNull()?.let { kotlin.math.abs(it) } ?: return null
-        val v = dcChargePileUAct?.toDoubleOrNull()?.let { kotlin.math.abs(it) } ?: return null
+        val a = dcChargePileIAct?.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { kotlin.math.abs(it) } ?: return null
+        val v = dcChargePileUAct?.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { kotlin.math.abs(it) } ?: return null
         return if (a > 0.0 && v > 0.0) a * v else null
     }
 
@@ -1943,8 +1945,8 @@ object VehicleStatus {
     private fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
     private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
     private fun JsonObject.intOf(key: String): Int? =
-        str(key)?.let { it.toIntOrNull() ?: it.toDoubleOrNull()?.toInt() }
-    private fun JsonObject.dblOf(key: String): Double? = str(key)?.toDoubleOrNull()
+        str(key)?.let { it.toIntOrNull() ?: it.toDoubleOrNull()?.takeIf { n -> n.isFinite() }?.toInt() }
+    private fun JsonObject.dblOf(key: String): Double? = str(key)?.toDoubleOrNull()?.takeIf { it.isFinite() }
     private fun JsonObject.boolOf(key: String): Boolean? = str(key)?.let {
         when (it.lowercase()) { "true", "1" -> true; "false", "0" -> false; else -> null }
     }

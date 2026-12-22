@@ -33,6 +33,15 @@ import io.aawireless.wirelessaamanipulator.helpers.streams.InOutStream;
  * @author <a href="mailto:alex.a.karnezis@gmail.com">Alex Karnezis</a>
  */
 public abstract class NioSslPeer {
+    static void requireHandshakeFrame(byte[] frame) throws SSLException {
+        // A complete control-channel message 3, as emitted by the writer below.
+        if (frame == null || frame.length <= 6 || frame[0] != 0 || frame[1] != 3 ||
+                (((frame[2] & 255) << 8) | (frame[3] & 255)) != frame.length - 4 ||
+                frame[4] != 0 || frame[5] != 3) {
+            throw new SSLException("Invalid projection handshake frame");
+        }
+    }
+
 
 
     private static final String TAG = "AAGateWay";
@@ -118,7 +127,7 @@ public abstract class NioSslPeer {
                 case NEED_UNWRAP:
                     if (needMorePeerBytes || peerNetData.position() == 0) {
                         buffer = inoutStram.readraw();
-                        if (buffer == null || buffer.length <= 6) throw new SSLException("Incomplete projection handshake frame");
+                        requireHandshakeFrame(buffer);
                         int needed = peerNetData.position() + buffer.length - 6;
                         if (needed > peerNetData.capacity()) {
                             ByteBuffer grown = ByteBuffer.allocate(needed);

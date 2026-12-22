@@ -88,8 +88,8 @@ class ProximityService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         try {
             startInForeground()
-        } catch (denied: SecurityException) {
-            Logx.w("svc", "Bluetooth service permission unavailable")
+        } catch (denied: RuntimeException) {
+            Logx.w("svc", "Bluetooth service unavailable: ${denied.javaClass.simpleName}")
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -115,12 +115,6 @@ class ProximityService : Service() {
                     Logx.d("svc", "presence: car in range — engaging")
                     runCatching { deps.ble.engageFromPresence(mac) }
                 }
-            }
-            ACTION_ABSENT -> {
-                // MATCH_LOST (BleScanReceiver already cleared DkBleManager.carInRange) or a dropped
-                // offload. Nothing to do here: with carInRange false the motion probe, the aggressive
-                // reconnect and the CPU-while-moving hold all stand down until the next FIRST_MATCH. A
-                // live session is left alone - its walk-away lock is driven by connected RSSI.
             }
         }
 
@@ -661,8 +655,6 @@ class ProximityService : Service() {
 
         /** BleScanReceiver → service: the car's advert just entered range (FIRST_MATCH). */
         const val ACTION_PRESENT = "com.openzeekr.app.ble.PROX_PRESENT"
-        /** BleScanReceiver → service: the car's advert left range (MATCH_LOST) or offload dropped. */
-        const val ACTION_ABSENT = "com.openzeekr.app.ble.PROX_ABSENT"
         const val EXTRA_MAC = "mac"
 
         // SIGMOTION ACTIVE window (no wake-up motion sensor):
@@ -675,7 +667,8 @@ class ProximityService : Service() {
 
         fun start(context: Context) {
             val i = Intent(context, ProximityService::class.java)
-            ContextCompat.startForegroundService(context, i)
+            runCatching { ContextCompat.startForegroundService(context, i) }
+                .onFailure { Logx.w("svc", "Key service unavailable: ${it.javaClass.simpleName}") }
         }
 
         fun stop(context: Context) {
@@ -693,11 +686,6 @@ class ProximityService : Service() {
                 .isSuccess
         }
 
-        /** Woken by the offloaded scan: car left range (or the offload was dropped). */
-        fun notifyPresenceLost(context: Context) {
-            val i = Intent(context, ProximityService::class.java).setAction(ACTION_ABSENT)
-            runCatching { ContextCompat.startForegroundService(context, i) }
-        }
     }
 }
 
