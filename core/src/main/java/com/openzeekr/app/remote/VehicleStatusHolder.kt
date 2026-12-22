@@ -227,9 +227,18 @@ class VehicleStatusHolder(
 
     /** Also accepts the report already fetched by walk-away verification. It must never
      * substitute a cached report for the response used by the lock verifier. */
-    @Synchronized
     internal fun recordReport(vin: String, incoming: VehicleStatusBean) {
-        if (!isSelected(vin)) return
+        val transition = synchronized(this) {
+            acceptReport(vin, incoming)
+        } ?: return
+        transition.lockedAt?.let { onLocked(vin, it) }
+        onLockTransition(vin, transition.locked)
+    }
+
+    private data class LockChange(val locked: Boolean, val lockedAt: Long?)
+
+    private fun acceptReport(vin: String, incoming: VehicleStatusBean): LockChange? {
+        if (!isSelected(vin)) return null
         val previous = _snapshot.value?.takeIf { it.vin == vin }?.status
         val now = System.currentTimeMillis()
         val report = newestVehicleReport(previous, incoming, now)
@@ -241,11 +250,11 @@ class VehicleStatusHolder(
             prevLock = null
             prevTrunk = null
         }
-        val reportedAt = report.updateTime
-        if (prevLock == "0" && report.additionalVehicleStatus?.drivingSafetyStatus?.centralLockingStatus == "1" &&
-            reportedAt != null && reportedAt in 1..now) onLocked(vin, reportedAt)
-        logStateTransitions(vin, report)
+        val change = logStateTransitions(report)
         _snapshot.value = VehicleSnapshot(vin, report, now)
+        return change?.let { locked ->
+            LockChange(locked, report.updateTime?.takeIf { locked && it in 1..now })
+        }
     }
 
     /** A Bluetooth acknowledgement triggers a read, never an optimistic lock-state change.
@@ -321,7 +330,8 @@ class VehicleStatusHolder(
     private fun isSelected(vin: String) = vin.isNotBlank() && store.current().vin == vin
 
     /** Log lock and trunk changes, without any vehicle identifiers. */
-    private fun logStateTransitions(vin: String, s: VehicleStatusBean) {
+    private fun logStateTransitions(s: VehicleStatusBean): Boolean? {
+        var changed: Boolean? = null
         val safety = s.additionalVehicleStatus?.drivingSafetyStatus
         safety?.centralLockingStatus?.takeIf { it == "0" || it == "1" }?.let { lock ->
             if (prevLock != null && lock != prevLock) {
@@ -329,7 +339,7 @@ class VehicleStatusHolder(
                 val age = s.updateTime?.takeIf { it > 0 }?.let { System.currentTimeMillis() - it }
                 Logx.d("lock", "central lock -> $word (was ${if (prevLock == "1") "locked" else "unlocked"}) " +
                     "source=cloud reportAgeMs=${age ?: "unknown"}")
-                onLockTransition(vin, lock == "1")
+                changed = lock == "1"
             }
             prevLock = lock
         }
@@ -340,6 +350,7 @@ class VehicleStatusHolder(
             }
             prevTrunk = trunk
         }
+        return changed
     }
 
     /** Retry after a command as the vehicle may report the new state after the cloud accepts it. */

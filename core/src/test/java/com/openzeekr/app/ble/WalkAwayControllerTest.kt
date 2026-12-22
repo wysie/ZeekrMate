@@ -28,7 +28,11 @@ class WalkAwayControllerTest {
     private val cfg = SecretsConfig(vin = "009", userId = "driver", accessToken = "fixture", proximityEnabled = true)
     private val link = MutableStateFlow(DkBleManager.State.SESSION_READY)
     private val readings = WalkAwayReadings()
-    private var rssi = -94
+    private var rssi: Int? = -94
+    private val movement = MutableStateFlow(MotionMonitor.Motion.MOVING)
+    private var passive = false
+    private var reconnects = 0
+    private var restore = false
     private var reject = false
     private var checks = 0
     private var cloudReads = 0
@@ -37,6 +41,7 @@ class WalkAwayControllerTest {
     private var cloud: ProximityController.LockState? = null
     private var checkDelayMs = 0L
     private var excluded = false
+    private val home = MutableStateFlow(false)
     private var stopId: String? = null
     private var alert = ""
 
@@ -59,7 +64,14 @@ class WalkAwayControllerTest {
         doAnswer { bluetoothLocks++; if (reject) ControlResult.WRITE_FAILED else ControlResult.CONFIRMED }.`when`(session)
             .control(DkProtocol.CTRL_LOCK, 1_500L, cfg.vin)
         doReturn(true).`when`(motion).hasSource
-        doReturn(MutableStateFlow(MotionMonitor.Motion.MOVING)).`when`(motion).state
+        doReturn(movement).`when`(motion).state
+        doAnswer { passive }.`when`(motion).requiresMotionFallback
+        doAnswer { if (rssi == null) link.value = DkBleManager.State.IDLE; Unit }.`when`(radio).disconnect()
+        doAnswer {
+            reconnects++
+            if (restore) link.value = DkBleManager.State.SESSION_READY
+            true
+        }.`when`(radio).reconnectLast()
         doReturn(MutableStateFlow(false)).`when`(motion).inVehicle
         val parked = VehicleSnapshot(cfg.vin, VehicleStatusBean(updateTime = System.currentTimeMillis(),
             basicVehicleStatus = BasicVehicleStatusVo(speed = 0, engineStatus = "engine-off"),
@@ -74,7 +86,7 @@ class WalkAwayControllerTest {
             cloudLockState = { _, _ -> cloudReads++; cloud },
             notifyLockAlert = { title, _, id -> alert = title; stopId = id },
             clearLockAlert = { alert = ""; stopId = null },
-            parkedZone = { excluded }, proximitySnapshot = snapshot,
+            parkedInside = home, parkedZone = { excluded }, proximitySnapshot = snapshot,
             refreshForKeyAction = { checks++; delay(checkDelayMs); snapshot.value = parked; parked })
         mockStatic(SystemClock::class.java).use { clock ->
             clock.`when`<Long> { SystemClock.elapsedRealtime() }.thenAnswer { currentTime + 10_000L }
@@ -248,5 +260,73 @@ class WalkAwayControllerTest {
         cloud = ProximityController.LockState(false, emptyList())
         advanceTimeBy(7_600)
         assertEquals(1, cloudLocks)
+    }
+
+    @Test fun wedgedLinkFallsBackOnceAfterFailedReconnect() = exercise {
+        wedgeLink()
+        assertEquals(0, cloudLocks)
+        advanceTimeBy(25_000)
+        assertEquals(1, cloudLocks)
+    }
+
+    @Test fun restoredWedgeDoesNotLock() = exercise {
+        rssi = -55
+        restore = true
+        advanceTimeBy(1_500)
+        rssi = null
+        advanceTimeBy(2_000)
+        assertTrue(reconnects > 0)
+        rssi = -55
+        advanceTimeBy(26_000)
+        assertEquals(0, cloudLocks + bluetoothLocks)
+    }
+
+    @Test fun passiveSensorCanConfirmDepartureWhileStill() = exercise {
+        passive = true
+        rssi = -55
+        advanceTimeBy(2_000)
+        movement.value = MotionMonitor.Motion.STILL
+        advanceTimeBy(500)
+        rssi = -94
+        advanceTimeBy(16_500)
+        assertEquals(1, bluetoothLocks)
+        assertEquals(1, checks)
+    }
+
+    @Test fun lateCloudConfirmationCorrectsHistoryAfterTimeout() = exercise { controller ->
+        rssi = -55
+        advanceTimeBy(2_000)
+        rssi = -94
+        advanceTimeBy(13_000)
+        assertEquals(AutomaticKeyEvent.Outcome.LOCK_UNCONFIRMED, controller.history.forKey(key).first().single().outcome)
+        cloud = ProximityController.LockState(true, emptyList())
+        link.value = DkBleManager.State.IDLE
+        advanceTimeBy(10_000)
+        assertEquals(AutomaticKeyEvent.Outcome.LOCK_VERIFIED, controller.history.forKey(key).first().single().outcome)
+    }
+
+    private fun TestScope.wedgeLink() {
+        rssi = -55
+        cloud = ProximityController.LockState(false, emptyList())
+        advanceTimeBy(1_500)
+        rssi = null
+        advanceTimeBy(8_000)
+        assertEquals(1, reconnects)
+    }
+
+    @Test fun watchTakingOverDuringReconnectCancelsTheFallback() = exercise {
+        wedgeLink()
+        WearLinkArbiter.suspendForWatch()
+        try {
+            advanceTimeBy(30_000)
+            assertEquals(0, bluetoothLocks + cloudLocks)
+        } finally { WearLinkArbiter.resume() }
+    }
+
+    @Test fun parkingAtHomeDuringReconnectCancelsTheFallback() = exercise {
+        wedgeLink()
+        home.value = true
+        advanceTimeBy(30_000)
+        assertEquals(0, bluetoothLocks + cloudLocks)
     }
 }

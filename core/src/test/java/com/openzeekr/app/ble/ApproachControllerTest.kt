@@ -32,6 +32,8 @@ class ApproachControllerTest {
     private var bufferedRadio = false
     private var lastStepAtMs = 0L
     private var resets = 0
+    private var passive = false
+    private val fallbackLocks = mutableListOf<String>()
     private var samples = 0
     private var idleChecks = 0
     private val presence = MutableStateFlow(false)
@@ -86,12 +88,13 @@ class ApproachControllerTest {
         }.`when`(session).unlockOnApproach(eq(cfg.vin) ?: cfg.vin, eq(1_500L), any<() -> Boolean>() ?: { false })
         val sensor = mock(MotionMonitor::class.java)
         doReturn(true).`when`(sensor).hasSource
+        doAnswer { passive }.`when`(sensor).requiresMotionFallback
         doAnswer { lastStepAtMs }.`when`(sensor).lastStepAtMs
         doReturn(motion).`when`(sensor).state
         doReturn(inVehicle).`when`(sensor).inVehicle
         doAnswer { onStep = it.getArgument(0); Unit }.`when`(sensor).onMovingEdge = any()
         val controller = ProximityController(mock(Context::class.java), store, mock(DkLockController::class.java),
-            radio, sensor, this, parkedInside = home, proximitySnapshot = dashboard,
+            radio, sensor, this, cloudLock = { fallbackLocks += it; true }, parkedInside = home, proximitySnapshot = dashboard,
             refreshForKeyAction = { vin ->
                 assertEquals(cfg.vin, vin)
                 statusReads++
@@ -912,5 +915,16 @@ class ApproachControllerTest {
         reading()
         advanceTimeBy(2_000)
         assertTrue(writes.isEmpty())
+    }
+
+    @Test fun passiveSensorKeepsWatchAwakeAndLocksAfterWedge() = exercise(initialAge = 2_000) { controller ->
+        passive = true
+        walkToDoor()
+        advanceTimeBy(1_000)
+        assertTrue(controller.isUnlocked)
+        assertTrue(controller.wakeLockNeeded.value)
+        signal = null
+        advanceTimeBy(55_000)
+        assertEquals(listOf(cfg.vin), fallbackLocks)
     }
 }

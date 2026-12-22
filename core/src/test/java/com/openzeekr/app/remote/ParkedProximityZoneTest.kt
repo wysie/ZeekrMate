@@ -329,4 +329,23 @@ class ParkedProximityZoneTest {
         park.select("driver/7X", emptyList())
         assertEquals(false, park.state(now = 3_000))
     }
+
+    @Test fun simultaneousLocationAndVehicleUpdatesPreserveTheNewestParkingEvidence() {
+        val workers = java.util.concurrent.Executors.newFixedThreadPool(2)
+        val start = java.util.concurrent.CountDownLatch(1)
+        try {
+            val older = workers.submit {
+                start.await()
+                for (at in 1L..100L) park.recordVehicle(at, moving = false, inside = true)
+            }
+            val newer = workers.submit {
+                start.await()
+                park.recordVehicle(101L, moving = false, inside = false)
+            }
+            start.countDown()
+            older.get()
+            newer.get()
+            assertEquals(false, park.state(102L))
+        } finally { workers.shutdownNow() }
+    }
 }

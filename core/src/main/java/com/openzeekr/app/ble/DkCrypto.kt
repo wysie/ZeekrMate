@@ -151,7 +151,7 @@ object DkCrypto {
     // ---------------- AES-CMAC + RPA cmacKey unwrap (remote parking 0x0113/0x0116) ----------------
 
     /** Fallback CMAC key (BleConstant.CMACKEY) used only when there's no per-DK key: 16 × 0x55. */
-    val CMAC_FALLBACK_KEY: ByteArray = ByteArray(16) { 0x55 }
+    val CMAC_FALLBACK_KEY: ByteArray get() = ByteArray(16) { 0x55 }
 
     /**
      * AES-CMAC (NIST SP800-38B) truncated to the first 6 bytes — the RPA frame trailer.
@@ -184,11 +184,16 @@ object DkCrypto {
         }
         val ephPoint = envelope.copyOfRange(4, 4 + l)                     // 04‖X‖Y
         val ctTag = envelope.copyOfRange(4 + l, envelope.size)           // ciphertext ‖ tag
-        val sk = ecdhSharedPoint(dkPrivate, ephPoint).copyOfRange(0, 32)  // raw ECDH X (32B)
-        val c = Cipher.getInstance("AES/GCM/NoPadding")
-        c.init(Cipher.DECRYPT_MODE, SecretKeySpec(sk, "AES"), GCMParameterSpec(128, sk, 0, 12))
-        c.updateAAD(sk, 12, 4)
-        return c.doFinal(ctTag)
+        val point = ecdhSharedPoint(dkPrivate, ephPoint)
+        val sk = try { point.copyOfRange(0, 32) } finally { point.fill(0) }
+        return try {
+            val c = Cipher.getInstance("AES/GCM/NoPadding")
+            c.init(Cipher.DECRYPT_MODE, SecretKeySpec(sk, "AES"), GCMParameterSpec(128, sk, 0, 12))
+            c.updateAAD(sk, 12, 4)
+            c.doFinal(ctTag)
+        } finally {
+            sk.fill(0)
+        }
     }
 
     // ---------------- ECDSA / hash ----------------

@@ -37,6 +37,7 @@ internal class ParkedProximityZone(
     private var lastTravelAt: Long? = null
     private var vehicleMovingAt: Long? = null
 
+    @Synchronized
     fun select(vehicleKey: String, zones: List<GeoZone>) {
         if (this.vehicleKey == vehicleKey) {
             if (this.zones == zones) return
@@ -61,11 +62,13 @@ internal class ParkedProximityZone(
         vehicleMovingAt = null
     }
 
+    @Synchronized
     fun confirmedHomeSince(at: Long): Boolean =
         parking?.let { it.inside && it.source == Source.VEHICLE && it.at >= at } == true
 
     /** All status sources use the same Home transition. Historical travel can invalidate
      * old parking evidence, but only a current report with the key nearby implies a ride. */
+    @Synchronized
     fun recordReport(
         snapshot: VehicleSnapshot, vin: String, now: Long, nearbyKey: Boolean,
         inZone: (Double, Double) -> Boolean,
@@ -87,6 +90,7 @@ internal class ParkedProximityZone(
             now - at <= PROXIMITY_POSITION_MAX_AGE_MS && (moving || snapshot.locked == false)
     }
 
+    @Synchronized
     fun recordVehicle(at: Long, moving: Boolean, inside: Boolean?, odometer: Int? = null) {
         val km = odometer?.takeIf { it > 0 }
         if (!moving && inside == null && km == null) return
@@ -118,6 +122,7 @@ internal class ParkedProximityZone(
         }
     }
 
+    @Synchronized
     fun recordNearbyPhone(at: Long, inside: Boolean?, clearlyAway: Boolean = false) {
         if (inside == null || lastTravelAt?.let { at <= it } == true ||
             vehicleMovingAt?.let { at - it <= EVIDENCE_MAX_AGE_MS } == true
@@ -143,6 +148,7 @@ internal class ParkedProximityZone(
         parking = Evidence(inside, at, source, since)
     }
 
+    @Synchronized
     fun state(now: Long, recentOnly: Boolean = false): Boolean? {
         if (zones.isEmpty()) return false
         val evidence = parking ?: return null
@@ -152,6 +158,7 @@ internal class ParkedProximityZone(
         return evidence.inside.takeIf { age <= EVIDENCE_MAX_AGE_MS || (it && !recentOnly) }
     }
 
+    @Synchronized
     fun describe(now: Long): String {
         val evidence = parking ?: return "unknown (no parked location)"
         val result = when (state(now)) {

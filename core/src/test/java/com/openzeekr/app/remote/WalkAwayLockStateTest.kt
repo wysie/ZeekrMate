@@ -28,4 +28,11 @@ class WalkAwayLockStateTest {
         assertEquals(false, unlocked?.locked)
         assertEquals(listOf("boot"), unlocked?.openParts)
     }
+
+    @Test fun vehicleTimestampCanBeRoundedToStartOfDepartureSecond() {
+        val car = VehicleStatusBean(additionalVehicleStatus = AdditionalStatusVo(drivingSafetyStatus =
+            DrivingSafetyStatusVo(centralLockingStatus = "1")), updateTime = departure)
+        assertEquals(true, car.walkAwayLockState(departure + 999, departure + 1500)?.locked)
+        assertNull(car.walkAwayLockState(departure + 1000, departure + 1500))
+    }
 }

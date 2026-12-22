@@ -66,8 +66,8 @@ class DkFrameException(msg: String) : Exception(msg)
 
 /**
  * BasePayload = nSeq(2 BE) || mTimeStamp(4 BE) || rest.
- * Prepended to every DK payload (inside GCM for encrypted frames). Nonce
- * uniqueness for the static-IV GCM comes from these changing per frame.
+ * Prepended to every DK payload (inside GCM for encrypted frames).
+ * Sequence and timestamp are payload fields. Neither changes the GCM nonce.
  */
 object DkPayload {
 

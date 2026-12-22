@@ -120,9 +120,10 @@ internal class ApproachArrival {
         departureProbeAt = null
     }
 
+    fun probingDeparture(now: Long) = departureProbeAt?.let { now - it in 0L until PROBE_WINDOW_MS } == true
+
     fun quietReadDelayMs(now: Long, normalMs: Long = QUIET_READ_MS): Long {
-        val start = departureProbeAt ?: return normalMs
-        return if (now - start in 0L until PROBE_WINDOW_MS) minOf(PROBE_READ_MS, normalMs) else normalMs
+        return if (probingDeparture(now)) minOf(PROBE_READ_MS, normalMs) else normalMs
     }
 
     data class Departure(val vin: String, val needsReport: Boolean)

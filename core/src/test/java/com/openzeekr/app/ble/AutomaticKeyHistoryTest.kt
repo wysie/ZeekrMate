@@ -35,4 +35,20 @@ class AutomaticKeyHistoryTest {
             assertTrue(history.forKey(key).first().isEmpty())
         }
     }
+
+    @Test fun manualOverrideCannotReplaceSentCommand() = runTest {
+        val history = AutomaticKeyHistory { key }
+        val pending = history.begin(key.vin, Trigger.APPROACH)!!
+        pending.sent = true
+        history.manualOverride()
+        pending.finish(Outcome.UNLOCK_ACCEPTED)
+        assertEquals(Outcome.UNLOCK_ACCEPTED, history.forKey(key).first().single().outcome)
+    }
+
+    @Test fun clearingOneSessionDoesNotEraseTheNextFallbackKey() {
+        val first = DkCrypto.CMAC_FALLBACK_KEY
+        val expected = first.copyOf()
+        first.fill(0)
+        assertTrue(expected.contentEquals(DkCrypto.CMAC_FALLBACK_KEY))
+    }
 }

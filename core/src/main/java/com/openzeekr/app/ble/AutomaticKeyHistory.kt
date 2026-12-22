@@ -36,6 +36,7 @@ class AutomaticKeyHistory internal constructor(private val current: () -> Passiv
     private var approach: Attempt? = null
     private var departure: Attempt? = null
 
+    @Synchronized
     internal fun clearIfKeyChanged() {
         val key = current()
         if (latest.value?.key != key) latest.value = null
@@ -43,6 +44,7 @@ class AutomaticKeyHistory internal constructor(private val current: () -> Passiv
         if (departure?.key != key) departure = null
     }
 
+    @Synchronized
     internal fun begin(vin: String, trigger: AutomaticKeyEvent.Trigger): Attempt? {
         val key = current()?.takeIf { it.vin == vin } ?: return null
         if (latest.value?.key != key) latest.value = null
@@ -52,17 +54,17 @@ class AutomaticKeyHistory internal constructor(private val current: () -> Passiv
     }
 
     internal inner class Attempt(val key: PassiveKeyTarget, private val trigger: AutomaticKeyEvent.Trigger) {
-        var sent = false
+        @Volatile var sent = false
         private val startedAt = System.currentTimeMillis()
         private val unlock = trigger == AutomaticKeyEvent.Trigger.APPROACH
 
-        fun finish(outcome: AutomaticKeyEvent.Outcome) {
+        fun finish(outcome: AutomaticKeyEvent.Outcome) = synchronized(this@AutomaticKeyHistory) {
             report(outcome)
             if (this === approach) approach = null
             if (this === departure) departure = null
         }
 
-        fun report(outcome: AutomaticKeyEvent.Outcome) {
+        fun report(outcome: AutomaticKeyEvent.Outcome) = synchronized(this@AutomaticKeyHistory) {
             if (this !== (if (unlock) approach else departure) || key != current()) return
             val previous = latest.value?.takeIf { it.key == key }?.events.orEmpty()
             val event = AutomaticKeyEvent(startedAt, trigger, outcome)
@@ -72,5 +74,6 @@ class AutomaticKeyHistory internal constructor(private val current: () -> Passiv
         }
     }
 
+    @Synchronized
     internal fun manualOverride() = approach?.takeUnless { it.sent }?.finish(AutomaticKeyEvent.Outcome.MANUAL)
 }
