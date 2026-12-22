@@ -25,4 +25,13 @@ class OtaFollowUpTest {
             assertTrue(follow.finished(original.copy(newStatus = "INSTALLATION_COMPLETED")))
         }
     }
+
+    @Test fun phaseChangesCannotRestartThePollBudget() {
+        val follow = OtaFollowUp(original, OtaFollowUp.Action.INSTALL)
+        repeat(20) {
+            follow.finished(original.copy(newStatus = if (it % 2 == 0) "READY" else "INSTALLATION_PENDING"))
+            org.junit.Assert.assertTrue(follow.takePoll())
+        }
+        org.junit.Assert.assertFalse(follow.takePoll())
+    }
 }

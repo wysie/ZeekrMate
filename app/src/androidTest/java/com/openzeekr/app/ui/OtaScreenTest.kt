@@ -45,4 +45,27 @@ class OtaScreenTest {
         compose.onNodeWithText("2.3.2").assertIsDisplayed()
         label(R.string.ota_start_download).assertExists()
     }
+
+    @Test fun updatingOrLeavingOfferDismissesNativePickers() {
+        val offer = mutableStateOf<OtaStatus?>(OtaStatus(currentVersion = "1", targetVersion = "2", releaseNotes = emptyList(),
+            availableAssignmentId = 1))
+        lateinit var picker: InstallPicker
+        compose.setContent { offer.value?.let { picker = rememberInstallPicker(it) } }
+        lateinit var date: android.app.DatePickerDialog
+        lateinit var time: android.app.TimePickerDialog
+        compose.runOnIdle {
+            date = android.app.DatePickerDialog(picker.activity()!!)
+            picker.show(date)
+            check(date.isShowing)
+            offer.value = offer.value?.copy(availableAssignmentId = 2)
+        }
+        compose.runOnIdle {
+            check(!date.isShowing)
+            time = android.app.TimePickerDialog(picker.activity()!!, null, 9, 30, true)
+            picker.show(time)
+            check(time.isShowing)
+            offer.value = null
+        }
+        compose.runOnIdle { check(!time.isShowing) }
+    }
 }

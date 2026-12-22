@@ -60,6 +60,14 @@ internal data class OtaFollowUp(
 ) {
     enum class Action { INSTALL, SCHEDULE, CANCEL }
 
+    // Lifecycle stops and changes to the phase do not grant another twenty reads.
+    private var remaining = POST_ACTION_POLLS
+    fun takePoll(): Boolean {
+        if (remaining == 0) return false
+        remaining--
+        return true
+    }
+
     fun finished(status: OtaStatus?): Boolean {
         if (status == null) return false
         if (status.installed || status.failed || status.availableAssignmentId != before.availableAssignmentId ||
@@ -208,16 +216,21 @@ private fun VehicleOtaScreen(deps: Deps, vehicle: OtaRepository.Vehicle, modifie
         }
     }
 
+    val picker = rememberInstallPicker(reviewed?.actionState)
+
     // Native date+time picker chain -> "yyyy-MM-dd HH:mm:ss" (the format stock sends for SCHEDULE_INSTALL).
     fun pickScheduleAndInstall() {
         val shown = currentOffer()?.takeIf { it.canInstall } ?: return
         val cal = java.util.Calendar.getInstance()
-        android.app.DatePickerDialog(
-            context,
-            { _, y, m, d ->
-                android.app.TimePickerDialog(
-                    context,
-                    { _, h, min ->
+        val owner = picker.activity() ?: return
+        picker.show(android.app.DatePickerDialog(
+            owner,
+            date@{ _, y, m, d ->
+                if (picker.activity() == null || currentOffer() == null) return@date
+                picker.show(android.app.TimePickerDialog(
+                    owner,
+                    time@{ _, h, min ->
+                        if (picker.activity() == null) return@time
                         cal.set(y, m, d, h, min, 0)
                         val fmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
                         when {
@@ -227,10 +240,10 @@ private fun VehicleOtaScreen(deps: Deps, vehicle: OtaRepository.Vehicle, modifie
                         }
                     },
                     cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE), true,
-                ).show()
+                ))
             },
             cal.get(java.util.Calendar.YEAR), cal.get(java.util.Calendar.MONTH), cal.get(java.util.Calendar.DAY_OF_MONTH),
-        ).apply { datePicker.minDate = System.currentTimeMillis() }.show()
+        ).apply { datePicker.minDate = System.currentTimeMillis() })
     }
 
     // DEV: abort the assignment to clear a STUCK install (car done but cloud frozen mid-install,
@@ -262,11 +275,11 @@ private fun VehicleOtaScreen(deps: Deps, vehicle: OtaRepository.Vehicle, modifie
 
     // A single visible-screen loop owns both cadences. Stop fast checks when the
     // cloud acknowledges the request, and never run a second loop alongside it.
-    LaunchedEffect(lifecycle, status?.active, followUp) {
+    LaunchedEffect(lifecycle, followUp, if (followUp == null) status?.active else null) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             val action = followUp
             if (action != null) {
-                repeat(POST_ACTION_POLLS) {
+                while (action.takePoll()) {
                     if (action.finished(status)) { followUp = null; return@repeatOnLifecycle }
                     delay(POST_ACTION_POLL_MS)
                     refresh()
@@ -375,7 +388,7 @@ private fun VehicleOtaScreen(deps: Deps, vehicle: OtaRepository.Vehicle, modifie
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        androidx.compose.material3.Checkbox(checked = disclaimerAccepted, onCheckedChange = { disclaimerAccepted = it && currentOffer()?.canInstall == true })
+                        androidx.compose.material3.Checkbox(checked = disclaimerAccepted, enabled = !busy, onCheckedChange = { disclaimerAccepted = it && currentOffer()?.canInstall == true })
                         Text(installDisclaimer(s),
                             color = Brand.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
                     }
@@ -448,5 +461,37 @@ private fun VehicleOtaScreen(deps: Deps, vehicle: OtaRepository.Vehicle, modifie
                 androidx.compose.material3.TextButton(onClick = { showCancelConfirm = false }) { Text(stringResource(R.string.ota_keep)) }
             },
         )
+    }
+}
+
+/** Both native pickers belong to the visible vehicle and offer. */
+@Composable
+internal fun rememberInstallPicker(offer: OtaStatus?): InstallPicker {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val picker = remember(context, lifecycle) { InstallPicker(context) }
+    androidx.compose.runtime.DisposableEffect(picker, offer) {
+        onDispose { picker.dismiss() }
+    }
+    return picker
+}
+
+internal class InstallPicker(private val context: android.content.Context) {
+    private var dialog: android.app.Dialog? = null
+
+    fun activity() = generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
+        .filterIsInstance<android.app.Activity>().firstOrNull()?.takeUnless { it.isFinishing || it.isDestroyed }
+
+    fun show(next: android.app.Dialog) {
+        if (activity() == null) return
+        dismiss()
+        dialog = next
+        next.setOnDismissListener { if (dialog === next) dialog = null }
+        next.show()
+    }
+
+    fun dismiss() {
+        dialog?.dismiss()
+        dialog = null
     }
 }
