@@ -10,6 +10,7 @@
     <application
         android:name=".App"
         android:allowBackup="false"
+        android:usesCleartextTraffic="false"
         android:icon="@mipmap/zeekrmate_package_icon"
         android:label="@string/app_name"
         android:supportsRtl="true"

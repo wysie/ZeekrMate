@@ -128,7 +128,14 @@ fun AndroidAutoScreen(deps: Deps, modifier: Modifier = Modifier) {
     var enabled by remember { mutableStateOf(prefs.getBoolean(AaCertMaintenance.KEY_ENABLED, false)) }
     var offset by remember { mutableStateOf(prefs.getInt("offset_value", 0).coerceIn(-10, 10)) }
     var replaceMaps by remember { mutableStateOf(prefs.getBoolean("replace_maps", true)) }
-    var wazeKey by remember { mutableStateOf(WazeKey.read(context)) }
+    var wazeKey by remember { mutableStateOf("") }
+    var savedWazeKey by remember { mutableStateOf<String?>(null) }
+    var savingWaze by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(context) {
+        val stored = withContext(Dispatchers.IO) { WazeKey.read(context) }
+        savedWazeKey = stored
+        wazeKey = stored
+    }
     var wazeInterval by remember { mutableStateOf(prefs.getInt("waze_interval_sec", 300).toString()) }
     var energyKey by remember {
         mutableStateOf(prefs.getString(EnergyProfiles.PREF_KEY, EnergyProfiles.DEFAULT_KEY) ?: EnergyProfiles.DEFAULT_KEY)
@@ -167,9 +174,26 @@ fun AndroidAutoScreen(deps: Deps, modifier: Modifier = Modifier) {
     }
     fun openAndroidAuto() { GearheadSettings.openAndroidAutoSettings(context) }
     fun applyReplaceMaps(on: Boolean) { replaceMaps = on; prefs.edit().putBoolean("replace_maps", on).apply() }
-    fun applyWazeKey(v: String) {
-        if (WazeKey.save(context, v)) wazeKey = v
-        else android.widget.Toast.makeText(context, "Couldn’t save the Waze key securely.", android.widget.Toast.LENGTH_SHORT).show()
+    fun saveWazeKey() {
+        if (savingWaze || savedWazeKey == null) return
+        val value = wazeKey.trim()
+        savingWaze = true
+        scope.launch {
+            try {
+                if (withContext(Dispatchers.IO) { WazeKey.save(context, value) }) {
+                    savedWazeKey = value
+                    wazeKey = value
+                } else android.widget.Toast.makeText(context, R.string.aa_key_save_failed, android.widget.Toast.LENGTH_SHORT).show()
+            } finally { savingWaze = false }
+        }
+    }
+    val wazeReady = savedWazeKey != null && !savingWaze && !wazeTesting
+    val wazeChanged = savedWazeKey != null && wazeKey != savedWazeKey
+    fun editWazeKey(value: String) {
+        if (wazeReady) {
+            wazeKey = value
+            wazeResult = null
+        }
     }
     fun applyWazeInterval(v: String) {
         wazeInterval = v.filter { it.isDigit() }
@@ -211,7 +235,7 @@ fun AndroidAutoScreen(deps: Deps, modifier: Modifier = Modifier) {
             certDetail = certDetail,
             energyName = remember(energyKey) { EnergyProfiles.byKey(energyKey).name },
             replaceMaps = replaceMaps,
-            wazeKey = wazeKey,
+            wazeKey = wazeKey, wazeReady = wazeReady, wazeChanged = wazeChanged,
             wazeInterval = wazeInterval,
             wazeTesting = wazeTesting,
             wazeResult = wazeResult,
@@ -227,7 +251,8 @@ fun AndroidAutoScreen(deps: Deps, modifier: Modifier = Modifier) {
             onDevModeHelp = { openUrl(context, URL_AA_DEVMODE_DOCS) },
             onPickEnergy = { showEnergyPicker = true },
             onReplaceMaps = { applyReplaceMaps(it) },
-            onWazeKey = { applyWazeKey(it) },
+            onSaveWaze = ::saveWazeKey,
+            onWazeKey = { editWazeKey(it) },
             onGetApiKey = { openUrl(context, URL_WAZE_API) },
             onWazeInterval = { applyWazeInterval(it) },
             onTestWaze = { testWaze() },
@@ -372,13 +397,16 @@ fun AndroidAutoScreen(deps: Deps, modifier: Modifier = Modifier) {
                     )
                 }
                 OutlinedTextField(
-                    value = wazeKey,
+                    value = wazeKey, enabled = wazeReady,
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                    onValueChange = { applyWazeKey(it) },
+                    onValueChange = { editWazeKey(it) },
                     singleLine = true,
                     label = { Text(stringResource(R.string.aa_waze_api_key_label)) },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (wazeChanged) TextButton(enabled = wazeReady, onClick = ::saveWazeKey) {
+                    Text(stringResource(R.string.aa_save_key))
+                }
                 Text(stringResource(R.string.aa_waze_api_help), fontSize = 11.sp, color = Brand.muted)
                 TextButton(onClick = { openUrl(context, URL_WAZE_API) }) {
                     Text(stringResource(R.string.aa_get_api_key), color = Brand.accent, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
@@ -393,7 +421,7 @@ fun AndroidAutoScreen(deps: Deps, modifier: Modifier = Modifier) {
                 )
                 PrimaryButton(
                     text = if (wazeTesting) stringResource(R.string.aa_testing_waze) else stringResource(R.string.aa_test_waze),
-                    enabled = !wazeTesting,
+                    enabled = wazeReady && !wazeChanged,
                     onClick = { testWaze() },
                 )
                 wazeResult?.let { Text((if (wazeOk) stringResource(R.string.aa_ok_prefix) else stringResource(R.string.aa_failed_prefix)) + it, fontSize = 11.5.sp, color = if (wazeOk) Brand.good else Brand.crit) }

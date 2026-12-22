@@ -41,9 +41,9 @@ public final class OutsideTempService {
     private static volatile WeakReference<MainTaskService> sServiceRef = new WeakReference<>(null);
 
     private static volatile long sIntervalMinutes = 15;
-    private static double relative_humidity_2m=82;
-    private static double surface_pressure=940.7;
-    private static double airpressure=1.29f;
+    private static volatile double relative_humidity_2m=82;
+    private static volatile double surface_pressure=940.7;
+    private static volatile double airpressure=1.29f;
 
     private OutsideTempService() {}
     private static final String PREFS_NAME = "outside_temp_service";
@@ -106,9 +106,10 @@ public final class OutsideTempService {
         });
 
         // Run immediately once, then every 15 minutes
-        sExec.scheduleWithFixedDelay(() -> {
+        ScheduledExecutorService executor = sExec;
+        executor.scheduleWithFixedDelay(() -> {
+                    MainTaskService service = sServiceRef.get();
                     try {
-                        MainTaskService service = sServiceRef.get();
 
                         if (service == null) {
                             stop();
@@ -125,18 +126,12 @@ public final class OutsideTempService {
                             return;
                         }
 
-                        // Optional smoothing
-
-                        float current = fetchTemperatureC(sLat, sLon);
-                        if (service != sServiceRef.get() || STOPPED.get()) return;
-                        sTempC = current;
-                        airpressure=computeAirDensity();
-                        sTempUpdatedAtMs = System.currentTimeMillis();
-                        saveToPrefs(service.getApplicationContext());
-                        sLastError = null;
-
+                        Weather current = fetchWeather(sLat, sLon);
+                        publishWeather(service, executor, current);
                     } catch (Exception e) {
-                        sLastError = e.getClass().getSimpleName() + ": " + e.getMessage();
+                        synchronized (OutsideTempService.class) {
+                            if (executor == sExec && service == sServiceRef.get() && !STOPPED.get()) sLastError = e.getClass().getSimpleName();
+                        }
                     }
                 },
                 0,                    // initial delay
@@ -145,7 +140,18 @@ public final class OutsideTempService {
         );
     }
 
-    public static double computeAirDensity() {
+    static synchronized void publishWeather(MainTaskService service, ScheduledExecutorService executor, Weather current) {
+        if (executor != sExec || service != sServiceRef.get() || STOPPED.get() || !service.running) return;
+        sTempC = current.temp;
+        relative_humidity_2m = current.humidity;
+        surface_pressure = current.pressure;
+        airpressure = computeAirDensity();
+        sTempUpdatedAtMs = System.currentTimeMillis();
+        saveToPrefs(service.getApplicationContext());
+        sLastError = null;
+    }
+
+    public static synchronized double computeAirDensity() {
         // Constants
         final double Rd = 287.05;     // J/(kg·K)
         final double Rv = 461.495;    // J/(kg·K)
@@ -209,7 +215,17 @@ public final class OutsideTempService {
 
     // ===== Network call =====
 
-    public static float fetchTemperatureC(double lat, double lon) throws Exception {
+    static final class Weather {
+        final float temp;
+        final double humidity, pressure;
+        Weather(float temp, double humidity, double pressure) {
+            this.temp = temp;
+            this.humidity = humidity;
+            this.pressure = pressure;
+        }
+    }
+
+    private static Weather fetchWeather(double lat, double lon) throws Exception {
         String urlStr = String.format(
                 Locale.US,
                 "https://api.open-meteo.com/v1/forecast?latitude=%.2f&longitude=%.2f&current=temperature_2m,relative_humidity_2m,surface_pressure",
@@ -243,12 +259,8 @@ public final class OutsideTempService {
         JSONObject root = new JSONObject(sb.toString());
         JSONObject current = root.getJSONObject("current");
 
-        relative_humidity_2m=current.getDouble("relative_humidity_2m");
-        surface_pressure= current.getDouble("surface_pressure");
-
-
-
-        return (float) current.getDouble("temperature_2m");
+        return new Weather((float) current.getDouble("temperature_2m"),
+                current.getDouble("relative_humidity_2m"), current.getDouble("surface_pressure"));
     }
 
     public static float getAirPressure() {

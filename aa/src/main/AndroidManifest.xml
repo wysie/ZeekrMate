@@ -8,6 +8,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
@@ -43,13 +45,9 @@
             </intent-filter>
         </receiver>
 
-        <!-- Plain (non-foreground) started service. OpenZeekr already runs ONE foreground
-             service (com.openzeekr.app.ble.ProximityService in :core) that keeps the app
-             process alive; this AA bridge runs under that umbrella, started with
-             startService() from the BluetoothReceiver (broadcast temp-allowlist) and the
-             Android Auto tab (app in foreground). No own notification or FGS type. -->
         <service
             android:name="io.aawireless.wirelessaamanipulator.services.MainTaskService"
+            android:foregroundServiceType="connectedDevice"
             android:exported="false" />
     </application>
 

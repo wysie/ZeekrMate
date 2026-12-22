@@ -8,6 +8,12 @@ import static io.aawireless.wirelessaamanipulator.proto.SensorMessageId.SENSOR_M
 
 import android.Manifest;
 import android.app.Service;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.content.pm.ServiceInfo;
+import androidx.core.app.NotificationCompat;
+import androidx.core.app.ServiceCompat;
+import io.aawireless.wirelessaamanipulator.R;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
@@ -127,15 +133,26 @@ public class MainTaskService extends Service implements ServiceThreadPair {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        // Plain started service (no startForeground): OpenZeekr's single foreground service
-        // (ProximityService in :core) keeps the process alive. We are started via startService()
-        // from the BluetoothReceiver (broadcast temp-allowlist) or the Android Auto tab (app in
-        // the foreground), both of which permit a background service start.
-        Log.d(TAG,"onStartCommand: "+intent);
-        // START_NOT_STICKY: do NOT let the system re-deliver a null intent and auto-restart us in
-        // the background. BluetoothReceiver restarts us on the next ACL_CONNECTED, and the Android
-        // Auto tab can start us manually.
-        if (intent == null) return START_NOT_STICKY;
+        if (intent == null) {
+            stopSelf(startId);
+            return START_NOT_STICKY;
+        }
+        try {
+            String channel = "wireless_projection";
+            getSystemService(NotificationManager.class).createNotificationChannel(
+                    new NotificationChannel(channel, getString(R.string.aa_projection), NotificationManager.IMPORTANCE_LOW));
+            ServiceCompat.startForeground(this, 42071, new NotificationCompat.Builder(this, channel)
+                    .setSmallIcon(R.drawable.outline_bluetooth_connected_24)
+                    .setContentTitle(getString(R.string.aa_projection))
+                    .setContentText(getString(R.string.aa_projection_running))
+                    .setOngoing(true).setOnlyAlertOnce(true).build(),
+                    Build.VERSION.SDK_INT >= 29 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE : 0);
+        } catch (IllegalStateException | SecurityException denied) {
+            // Includes ForegroundServiceStartNotAllowedException on Android 12 and newer.
+            Log.w(TAG, "Android prevented foreground projection startup");
+            stopSelf(startId);
+            return START_NOT_STICKY;
+        }
 
         targetAddress = intent.getStringExtra(BluetoothReceiver.EXTRA_DEVICE_ADDRESS);
 

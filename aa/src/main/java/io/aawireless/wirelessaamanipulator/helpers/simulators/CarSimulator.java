@@ -44,7 +44,7 @@ import io.aawireless.wirelessaamanipulator.services.MainTaskService;
 public class CarSimulator extends AASimulator{
     private static final String TAG = "CarSimulator";
     private final boolean isDummyBattery;
-    private NioSSL ssl;
+    private volatile NioSSL ssl;
     /** Listening socket (6288), held so stopself() can unblock a thread parked in accept(). */
     private volatile ServerSocket serverSocket;
 
@@ -260,7 +260,8 @@ public class CarSimulator extends AASimulator{
                     Log.d(TAG, "phone->car cluster id=" + message.getMessageID()
                             + " len=" + (message.getData() != null ? message.getData().length : 0));
                 }
-                if (isDummyBattery && message.getMessageID() == SensorMessageId.SENSOR_MESSAGE_REQUEST_VALUE && sensorChannel != null  && message.channel==sensorChannel)
+                Integer channel = sensorChannel;
+                if (isDummyBattery && message.getMessageID() == SensorMessageId.SENSOR_MESSAGE_REQUEST_VALUE && channel != null && message.channel == channel)
                 {
 
                     SensorRequest req = SensorRequest.parseFrom(message.getData());
@@ -274,7 +275,7 @@ public class CarSimulator extends AASimulator{
                         AAMessage response=new AAMessage(message.channel,message.flag,SensorMessageId.SENSOR_MESSAGE_RESPONSE_VALUE);
                         response.setEncrypted(FLAG_ENCRYPTED);
                         response.setData(SensorResponse.newBuilder().setStatus(MessageStatus.STATUS_SUCCESS).build().toByteArray());
-                        inoutstream.write(response.getFormated(ssl));
+                        enqueue(ssl, response);
 
                         //fakeBattery(100);
 
@@ -286,14 +287,14 @@ public class CarSimulator extends AASimulator{
                         AAMessage response=new AAMessage(message.channel,message.flag,SensorMessageId.SENSOR_MESSAGE_RESPONSE_VALUE);
                         response.setEncrypted(FLAG_ENCRYPTED);
                         response.setData(SensorResponse.newBuilder().setStatus(MessageStatus.STATUS_SUCCESS).build().toByteArray());
-                        inoutstream.write(response.getFormated(ssl));
+                        enqueue(ssl, response);
 
-                        AAMessage dummy = new AAMessage(EnergyModelTranslator.sensorChannel.byteValue(), FLAG_ALL, SENSOR_MESSAGE_BATCH_VALUE);
+                        AAMessage dummy = new AAMessage(channel.byteValue(), FLAG_ALL, SENSOR_MESSAGE_BATCH_VALUE);
                         SensorBatch.Builder sb = SensorBatch.newBuilder();
                         sb.addFuelData(FuelData.newBuilder().setFuelLevel(100).setRange(500).setLowFuelWarning(false).build());
                         SensorBatch sbb=sb.build();
                         dummy.setData(sbb.toByteArray());
-                        synchronized (ssl) { inoutstream.write(dummy.getFormated(ssl)); }
+                        enqueue(ssl, dummy);
 
 
                     }
@@ -339,14 +340,23 @@ public class CarSimulator extends AASimulator{
 
     }
 
-    public void fakeBattery(int bat) throws JSONException {
+    // TLS wrapping allocates a record sequence number. Enqueue under the same
+    // lock as the other writers so the single output executor preserves it.
+    void enqueue(NioSSL session, AAMessage message) {
+        synchronized (session) { send(message.getFormated(session)); }
+    }
 
-        AAMessage dummy = new AAMessage(EnergyModelTranslator.sensorChannel.byteValue(), FLAG_ALL, SENSOR_MESSAGE_BATCH_VALUE);
+    public void fakeBattery(int bat) throws JSONException {
+        NioSSL session = ssl;
+        Integer channel = sensorChannel;
+        if (session == null || channel == null) return;
+
+        AAMessage dummy = new AAMessage(channel.byteValue(), FLAG_ALL, SENSOR_MESSAGE_BATCH_VALUE);
         SensorBatch.Builder sb = SensorBatch.newBuilder();
         sb.addEnergyModel(EnergyModelFromJson.create(bat));
         SensorBatch sbb=sb.build();
         dummy.setData(sbb.toByteArray());
-        synchronized (ssl) { send(dummy.getFormated(ssl)); }
+        enqueue(session, dummy);
         Log.d(TAG,"EnergyModel reported battery: "+sb.getEnergyModelList().get(0).getVehicleInfo().getBatteryLevelWh());
     }
 

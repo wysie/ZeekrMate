@@ -73,6 +73,8 @@ internal class StudioAaState(
     val energyName: String,
     val replaceMaps: Boolean,
     val wazeKey: String,
+    val wazeReady: Boolean,
+    val wazeChanged: Boolean,
     val wazeInterval: String,
     val wazeTesting: Boolean,
     val wazeResult: String?,
@@ -90,6 +92,7 @@ internal class StudioAaActions(
     /** Opens the energy profile picker (the dialog lives in AndroidAutoScreen). */
     val onPickEnergy: () -> Unit,
     val onReplaceMaps: (Boolean) -> Unit,
+    val onSaveWaze: () -> Unit,
     val onWazeKey: (String) -> Unit,
     val onGetApiKey: () -> Unit,
     val onWazeInterval: (String) -> Unit,
@@ -167,14 +170,16 @@ internal fun StudioAndroidAuto(s: StudioAaState, a: StudioAaActions, modifier: M
                 StudioSwitchRow(stringResource(R.string.aa_replace_maps), s.replaceMaps, subtitle = stringResource(R.string.aa_replace_maps_desc),
                     onCheckedChange = a.onReplaceMaps)
                 StudioDivider()
-                StudioTextField(s.wazeKey, a.onWazeKey, stringResource(R.string.aa_waze_api_key_label),
+                StudioTextField(s.wazeKey, a.onWazeKey, stringResource(R.string.aa_waze_api_key_label), enabled = s.wazeReady,
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                if (s.wazeChanged) StudioButton(stringResource(R.string.aa_save_key), Modifier.fillMaxWidth(),
+                    StudioButtonStyle.Tonal, enabled = s.wazeReady, onClick = a.onSaveWaze)
                 Text(stringResource(R.string.aa_waze_api_help), fontSize = 12.5.sp, color = Brand.muted, modifier = Modifier.padding(horizontal = 4.dp))
                 LinkRow(stringResource(R.string.aa_get_api_key), a.onGetApiKey)
                 StudioTextField(s.wazeInterval, a.onWazeInterval, stringResource(R.string.aa_poll_interval_label),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                 StudioButton(stringResource(if (s.wazeTesting) R.string.aa_testing_waze else R.string.aa_test_waze), Modifier.fillMaxWidth(),
-                    StudioButtonStyle.Tonal, busy = s.wazeTesting, onClick = a.onTestWaze)
+                    StudioButtonStyle.Tonal, enabled = s.wazeReady && !s.wazeChanged, busy = s.wazeTesting, onClick = a.onTestWaze)
                 s.wazeResult?.let {
                     StudioNote(stringResource(if (s.wazeOk) R.string.aa_ok_prefix else R.string.aa_failed_prefix) + it,
                         color = if (s.wazeOk) Brand.good else Brand.crit, icon = if (s.wazeOk) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline)

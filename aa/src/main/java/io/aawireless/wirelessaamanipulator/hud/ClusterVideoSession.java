@@ -105,7 +105,7 @@ public final class ClusterVideoSession {
     private volatile boolean loggedFirstAck = false;
     private volatile byte[] codecConfigBytes;   // SPS/PPS, for optional re-send before keyframes
 
-    private ClusterVideoEncoder encoder;
+    private volatile ClusterVideoEncoder encoder;
 
     public ClusterVideoSession(ServiceThreadPair service, HudState hudState) {
         this.service = service;
@@ -182,7 +182,6 @@ public final class ClusterVideoSession {
             lastHeartbeatMs = now;
             Log.d(TAG, "streaming hb: framesSent=" + framesSent + " acks=" + acksReceived
                     + " unacked=" + unacked + " sinceAck=" + (now - lastAckMs) + "ms"
-                    + " loc=" + CarLocationStore.getLatitude() + "," + CarLocationStore.getLongitude()
                     + " hdg=" + CarLocationStore.getBearingDeg()
                     + " ch=" + channel() + " " + width() + "x" + height());
         }
@@ -406,7 +405,10 @@ public final class ClusterVideoSession {
             encoder.start();
             Log.d(TAG, "streaming started");
         } catch (Exception e) {
+            encoder = null;
+            started = false;
             Log.e(TAG, "encoder start failed", e);
+            return;
         }
         Runnable r = onStreaming;
         onStreaming = null;
@@ -478,9 +480,15 @@ public final class ClusterVideoSession {
 
     private final Paint tpText = new Paint(Paint.ANTI_ALIAS_FLAG);
 
+    private Bitmap pattern;
+    private Canvas patternCanvas;
+
     private Bitmap testPattern(int w, int h) {
-        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        Canvas c = new Canvas(bmp);
+        if (pattern == null || pattern.getWidth() != w || pattern.getHeight() != h) {
+            pattern = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            patternCanvas = new Canvas(pattern);
+        }
+        Canvas c = patternCanvas;
         long t = System.currentTimeMillis() / 500;
         c.drawColor((t % 2 == 0) ? Color.rgb(230, 30, 120) : Color.rgb(30, 120, 230));
         tpText.setColor(Color.WHITE);
@@ -489,6 +497,6 @@ public final class ClusterVideoSession {
         c.drawText("HUD TEST", w / 2f, h / 2f, tpText);
         float x = (System.currentTimeMillis() % 2000) / 2000f * w;
         c.drawRect(x, 0, x + 20, h, tpText);
-        return bmp;
+        return pattern;
     }
 }

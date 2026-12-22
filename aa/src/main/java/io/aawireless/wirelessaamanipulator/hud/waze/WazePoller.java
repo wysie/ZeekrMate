@@ -146,7 +146,6 @@ public final class WazePoller {
 
         List<PoliceAlert> alerts = client.fetchPolice(bl[0], bl[1], tr[0], tr[1], MAX_ALERTS);
         latest = Collections.unmodifiableList(alerts);
-        Log.d(TAG, "Fetched " + alerts.size() + " police alerts around "
-                + String.format(java.util.Locale.US, "%.5f,%.5f", lat, lng));
+        Log.d(TAG, "Fetched " + alerts.size() + " police alerts");
     }
 }

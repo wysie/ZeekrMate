@@ -90,6 +90,7 @@ public class CarHandshakeClient extends Thread {
     private volatile OutputStream out;
 
     // Wi-Fi network handle
+    private final Object wifiLock = new Object();
     private volatile Network wifiNetwork;
 
     // Keep the connector alive for the life of the handshake: it owns the
@@ -312,7 +313,7 @@ public class CarHandshakeClient extends Thread {
 
     /** Call this from outside to stop the thread permanently. */
     public void requestStop() {
-        stop = true;
+        synchronized (wifiLock) { stop = true; }
         interrupt();
         stopAndCloseCurrentSocket();
         releaseWifi();
@@ -324,9 +325,12 @@ public class CarHandshakeClient extends Thread {
      * keeps the car's AP request alive after we're done with it.
      */
     private void releaseWifi() {
-        WifiConnector c = wifiConnector;
-        wifiConnector = null;
-        wifiNetwork = null;
+        WifiConnector c;
+        synchronized (wifiLock) {
+            c = wifiConnector;
+            wifiConnector = null;
+            wifiNetwork = null;
+        }
         if (c != null && android.os.Build.VERSION.SDK_INT >= 29) {
             try {
                 c.disconnect(mContext);
@@ -653,50 +657,64 @@ public class CarHandshakeClient extends Thread {
         final String key  = lastKey;
         if (ssid == null || ssid.isEmpty()) return;
 
+        joinWifi(new WifiConnector(), ssid, key);
+    }
+
+    @androidx.annotation.RequiresApi(33)
+    void joinWifi(WifiConnector connector, String ssid, String key) {
         try {
-            WifiConnector connector = new WifiConnector();
             // Drop the cached Network the moment the car's AP goes away. Without
             // this, a re-handshake reuses a dead Network handle and every
             // openTcpOverWifi fails with ENONET ("Machine is not on the network").
             connector.setNetworkListener(lost -> {
-                if (lost.equals(wifiNetwork)) {
-                    Log.w(TAG, "Car WiFi lost -> clearing wifiNetwork (was " + lost + ")");
+                synchronized (wifiLock) {
+                    if (wifiConnector != connector || !lost.equals(wifiNetwork)) return;
                     wifiNetwork = null;
-                    // Tell the service to PROACTIVELY full-close the gearhead (5277) link now, so its
-                    // stuck pump hits EOF and its accept-loop frees - instead of waiting out the
-                    // read-side socket timeout. See HandshakeCallbacks.onCarWifiLost.
-                    try { callbacks.onCarWifiLost(); } catch (Exception ignored) {}
                 }
+                Log.w(TAG, "Car WiFi lost");
+                try { callbacks.onCarWifiLost(); } catch (Exception ignored) {}
             });
-            wifiConnector = connector;
-
-            Network joined = connector.connectWpa2(mContext, ssid, key != null ? key : "")
-                    .orTimeout(25, TimeUnit.SECONDS)
-                    .join();
+            // Register the callback before publishing the connector. If stop raced
+            // with registration, we own the unregister, otherwise releaseWifi does.
+            if (stop) return;
+            java.util.concurrent.CompletableFuture<Network> pending =
+                    connector.connectWpa2(mContext, ssid, key != null ? key : "");
+            boolean cancelled;
+            synchronized (wifiLock) {
+                cancelled = stop;
+                if (!cancelled) wifiConnector = connector;
+            }
+            if (cancelled) {
+                connector.disconnect(mContext);
+                return;
+            }
+            Network joined = pending.orTimeout(25, TimeUnit.SECONDS).join();
 
             // onLost can fire between onAvailable and this assignment. The connector
             // clears its own handle on loss, so if it's already gone, don't cache a
             // dead Network - bail out and let a later id=3 retry.
-            if (connector.getNetwork() == null) {
-                Log.w(TAG, "WiFi was lost during join; not caching dead network " + joined);
-                releaseWifi();
-                return;
+            synchronized (wifiLock) {
+                if (stop || wifiConnector != connector) return;
+                if (!joined.equals(connector.getNetwork())) throw new IOException("Car Wi-Fi lost during join");
+                wifiNetwork = joined;
             }
-            wifiNetwork = joined;
-
-            Log.d(TAG, "Connected to WiFi. network=" + wifiNetwork);
-
-
-            WifiConnectStatus.Builder ok = WifiConnectStatus.newBuilder();
-            ok.setStatus(WifiStatus.STATUS_SUCCESS);
-            sendFrameSync(out, 6, ok.build());
-            callbacks.onWifiConnected(wifiNetwork);
+            try {
+                sendFrameSync(out, 6, WifiConnectStatus.newBuilder().setStatus(WifiStatus.STATUS_SUCCESS).build());
+            } catch (IOException lostBluetooth) {
+                Log.w(TAG, "Bluetooth disconnected after Wi-Fi joined");
+            }
+            if (stop || wifiNetwork != joined) return;
+            callbacks.onWifiConnected(joined);
             if (port > 0 && (ip == null || ip.isEmpty() || "0.0.0.0".equals(ip))) {
                 String car = carAddressOn(wifiNetwork);   // id=1 came before the join
                 if (car != null) ip = car;
             }
             if (ip != null && port > 0 && !projectionActive) {
-                openTcpOverWifi(ip, port);
+                try {
+                    openTcpOverWifi(ip, port);
+                } catch (IOException retryable) {
+                    Log.w(TAG, "Projection socket unavailable, keeping car Wi-Fi for retry");
+                }
             } else if (!projectionActive) {
                 // No WifiStartRequest (id=1) yet. Cars advertising WPP-over-TCP in their version
                 // request (Peugeot) send it over that TCP channel instead of RFCOMM.
@@ -704,8 +722,8 @@ public class CarHandshakeClient extends Thread {
             }
         } catch (Throwable t) {
             Log.e(TAG, "WiFi connect attempt failed", t);
-            // Release the failed request's callback so the next attempt starts clean.
-            releaseWifi();
+            // A failure after joining must not tear down a usable access point.
+            if (wifiNetwork == null) releaseWifi();
         }
     }
 

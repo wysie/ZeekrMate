@@ -183,11 +183,13 @@ public class BluetoothReceiver extends BroadcastReceiver {
         Intent serviceIntent = new Intent(context, MainTaskService.class);
         serviceIntent.putExtra(EXTRA_DEVICE_ADDRESS, device.getAddress());
         serviceIntent.putExtra(EXTRA_DEVICE_NAME, device.getName());
-        // Plain started service, not a foreground service: OpenZeekr's single FGS
-        // (ProximityService in :core) owns the foreground. Delivering this broadcast puts the
-        // app on the temporary background-start allowlist, so startService() is permitted here.
+        return startProjection(context, serviceIntent);
+    }
+
+    static boolean startProjection(Context context, Intent serviceIntent) {
+        // Also catches ForegroundServiceStartNotAllowedException on Android 12+ via IllegalStateException.
         try {
-            return context.startService(serviceIntent) != null;
+            return context.startForegroundService(serviceIntent) != null;
         } catch (IllegalStateException | SecurityException denied) {
             Log.w(TAG, "Android prevented background projection startup");
             return false;

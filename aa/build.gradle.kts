@@ -65,6 +65,7 @@ android {
 dependencies {
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.mockito:mockito-core:5.14.2")
     // AA protobuf messages (lite runtime) generated from src/main/proto.
     implementation("com.google.protobuf:protobuf-javalite:4.33.5")
     // ContextCompat / NotificationCompat used by the service + receivers.

@@ -72,6 +72,9 @@ public final class CompassRenderer {
     private static final int COL_WARN = Color.argb(255, 255, 179, 0);    // amber
     private static final int COL_WAIT = Color.argb(200, 159, 180, 200);  // grey
 
+    private Bitmap frame;
+    private Canvas canvas;
+
     /**
      * Render the compass. Returns null if width/height are unusable.
      *
@@ -83,9 +86,12 @@ public final class CompassRenderer {
                          long wazeLastOkMs, boolean wazeFailing) {
         if (width <= 0 || height <= 0) return null;
 
-        Bitmap bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-        Canvas canvas = new Canvas(bmp);
-        canvas.drawColor(Color.TRANSPARENT);
+        if (frame == null || frame.getWidth() != width || frame.getHeight() != height) {
+            frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+            canvas = new Canvas(frame);
+        }
+        Bitmap bmp = frame;
+        bmp.eraseColor(Color.TRANSPARENT);
 
         // Draw only inside the cluster's safe area (the car reserves the rest - margins
         // + content insets). Everything outside this is clipped or hidden by car chrome.

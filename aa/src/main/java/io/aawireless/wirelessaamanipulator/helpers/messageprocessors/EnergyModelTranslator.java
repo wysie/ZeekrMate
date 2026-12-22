@@ -23,7 +23,7 @@ import io.aawireless.wirelessaamanipulator.proto.*;
 
 public final class EnergyModelTranslator {
 
-    public static Integer sensorChannel = null;
+    public static volatile Integer sensorChannel = null;
     private static int counter;
     public static int sensorIdx;
     private boolean hasFuelSensor;

@@ -54,4 +54,25 @@ class BluetoothPermissionTest {
             assertFalse(live.contains(address))
         } finally { live.remove(address) }
     }
+
+    @Test fun foregroundProjectionHandlesARejectedStartWithoutLaunchingABackgroundService() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val intent = Intent(app, io.aawireless.wirelessaamanipulator.services.MainTaskService::class.java)
+        val info = app.packageManager.getServiceInfo(intent.component!!, 0)
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            assertTrue(info.foregroundServiceType and android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE != 0)
+        }
+        var deny = false
+        val host = object : ContextWrapper(app) {
+            override fun startForegroundService(service: Intent): android.content.ComponentName? {
+                if (deny) throw IllegalStateException("Background start denied")
+                return service.component
+            }
+            override fun startService(service: Intent): android.content.ComponentName? = error("Unexpected regular service start")
+        }
+        assertTrue(BluetoothReceiver.startProjection(host, intent))
+        deny = true
+        assertFalse(BluetoothReceiver.startProjection(host, intent))
+        assertFalse(android.security.NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted)
+    }
 }

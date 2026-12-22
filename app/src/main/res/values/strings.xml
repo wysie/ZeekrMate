@@ -1247,7 +1247,6 @@
     <string name="location_retry_map">Map unavailable · Retry</string>
     <string name="location_recenter">Centre map on car</string>
     <string name="storage_recovery_notice">Android could no longer read some protected data on this phone. Sign in again if prompted. If your digital key is missing, open Digital Key to set it up again.</string>
-    <string name="settings_secret_inbox" tools:ignore="MissingTranslation">Inbox authentication secret</string>
     <string name="recovery_title" tools:ignore="MissingTranslation">Protected storage reset</string>
     <string name="vehicle_menu_label" tools:ignore="MissingTranslation">Vehicle menu</string>
     <string name="location_copied" tools:ignore="MissingTranslation">Location copied</string>
@@ -1282,4 +1281,21 @@
     <string name="key_event_manual" tools:ignore="MissingTranslation">A manual door command took priority.</string>
     <string name="key_event_wait_for_departure" tools:ignore="MissingTranslation">Waiting for you to walk away before unlocking again.</string>
     <string name="key_event_interrupted" tools:ignore="MissingTranslation">The approach ended before the phone confirmed a result.</string>
+    <string name="watch_connect_first" tools:ignore="MissingTranslation">Connect your watch first.</string>
+    <string name="watch_lookup_failed" tools:ignore="MissingTranslation">Couldn’t find your watch.</string>
+    <string name="watch_copy_title" tools:ignore="MissingTranslation">Copy digital key to watch?</string>
+    <string name="watch_copy_explanation" tools:ignore="MissingTranslation">The selected watch will be able to unlock this car without your phone.</string>
+    <string name="watch_sent" tools:ignore="MissingTranslation">Key sent. Check your watch.</string>
+    <string name="watch_send_failed" tools:ignore="MissingTranslation">Couldn’t send the key.</string>
+    <string name="watch_send_to" tools:ignore="MissingTranslation">Send to %1$s · %2$s</string>
+    <string name="setup_fullscreen_off" tools:ignore="MissingTranslation">Full-screen alerts are off. Tap the notification to continue.</string>
+    <string name="settings_sign_out_expired" tools:ignore="MissingTranslation">Your session expired. Signing out removes this account and key from this phone and requests removal from your watches. ZeekrMate can’t revoke the key with the car while signed out. To revoke it, sign back in to this account first.</string>
+    <string name="send_car_unreadable" tools:ignore="MissingTranslation">Couldn’t read a shared location.</string>
+    <string name="send_car_choose_vehicle" tools:ignore="MissingTranslation">Select a vehicle first.</string>
+    <string name="send_car_brand" translatable="false">Zeekr</string>
+    <string name="send_car_confirm" tools:ignore="MissingTranslation">Send to %1$s?</string>
+    <string name="send_car_send" tools:ignore="MissingTranslation">Send</string>
+    <string name="send_car_destination" tools:ignore="MissingTranslation">Destination</string>
+    <string name="aa_key_save_failed" tools:ignore="MissingTranslation">Couldn’t save the Waze key securely.</string>
+    <string name="aa_save_key" tools:ignore="MissingTranslation">Save Waze key</string>
 </resources>

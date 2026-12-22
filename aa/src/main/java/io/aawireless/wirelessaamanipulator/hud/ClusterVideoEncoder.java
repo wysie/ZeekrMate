@@ -85,14 +85,21 @@ public final class ClusterVideoEncoder {
         // message periodically (see ClusterVideoSession) to survive a mid-stream decoder reset.
 
         codec = MediaCodec.createEncoderByType(MIME);
-        codec.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
-        codec.start();
-
-        running = true;
-        Thread t = new Thread(this::loop, "cluster-h264");
-        t.setDaemon(true);
-        thread = t;
-        t.start();
+        try {
+            codec.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            codec.start();
+            running = true;
+            Thread t = new Thread(this::loop, "cluster-h264");
+            t.setDaemon(true);
+            thread = t;
+            t.start();
+        } catch (Exception | Error failure) {
+            running = false;
+            thread = null;
+            try { codec.release(); } catch (Exception ignored) {}
+            codec = null;
+            throw failure;
+        }
         Log.d(TAG, "encoder started " + width + "x" + height + "@" + fps + "fps " + bitrate + "bps");
     }
 
@@ -165,7 +172,7 @@ public final class ClusterVideoEncoder {
                 Log.w(TAG, "frame source failed", t);
             }
             fillImageFromBitmap(img, bmp);
-            if (bmp != null) bmp.recycle();
+            // The frame source owns its reusable bitmap.
             // getInputImage means we queue the whole configured buffer.
             size = bufferSizeForImage();
         }
@@ -201,14 +208,20 @@ public final class ClusterVideoEncoder {
         }
     }
 
+    static void readFrame(Bitmap bmp, int[] argb, int w, int h) {
+        if (bmp != null && bmp.getWidth() == w && bmp.getHeight() == h) {
+            bmp.getPixels(argb, 0, w, 0, 0, w, h);
+        } else {
+            java.util.Arrays.fill(argb, 0);
+        }
+    }
+
     /** Convert an ARGB_8888 bitmap into the encoder's YUV420 input Image (BT.601). */
     private void fillImageFromBitmap(Image img, Bitmap bmp) {
         int w = width, h = height;
         if (framePixels == null || framePixels.length != w * h) framePixels = new int[w * h];
         int[] argb = framePixels;
-        if (bmp != null && bmp.getWidth() == w && bmp.getHeight() == h) {
-            bmp.getPixels(argb, 0, w, 0, 0, w, h);
-        } // else leave argb all-zero -> black frame
+        readFrame(bmp, argb, w, h);
 
         Image.Plane[] planes = img.getPlanes();
         ByteBuffer yBuf = planes[0].getBuffer();

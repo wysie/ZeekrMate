@@ -1,0 +1,4 @@
+<resources>
+    <string name="aa_projection">Wireless Android Auto</string>
+    <string name="aa_projection_running">Keeping the connection to your car active.</string>
+</resources>
