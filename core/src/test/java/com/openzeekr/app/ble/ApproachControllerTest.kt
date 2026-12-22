@@ -28,6 +28,8 @@ class ApproachControllerTest {
     private var onStep: (() -> Unit)? = null
     private var probe = BluetoothEntryProbe().apply { authenticated() }
     private var signal: Int? = -81
+    private var bufferedRadio = false
+    private var lastStepAtMs = 0L
     private var resets = 0
     private var samples = 0
     private var zoneDelay = 0L
@@ -62,7 +64,11 @@ class ApproachControllerTest {
         doReturn(MutableStateFlow(true)).`when`(radio).adapterEnabled
         doReturn(key).`when`(radio).passiveKeyTarget(cfg)
         doAnswer { probe.reports }.`when`(radio).entryReportsFor(key, cfg)
-        doAnswer { samples++; signal }.`when`(radio).pollRemoteRssi()
+        var previous: Int? = null
+        doAnswer {
+            samples++
+            if (bufferedRadio) previous.also { previous = signal } else signal
+        }.`when`(radio).pollRemoteRssi()
         doReturn(cfg.vin).`when`(session).establishedVin
         doAnswer { probe.walkAway }.`when`(session).walkAwayReadingsFor(key)
         doAnswer {
@@ -74,6 +80,7 @@ class ApproachControllerTest {
         }.`when`(session).unlockOnApproach(eq(cfg.vin) ?: cfg.vin, eq(1_500L), any<() -> Boolean>() ?: { false })
         val sensor = mock(MotionMonitor::class.java)
         doReturn(true).`when`(sensor).hasSource
+        doAnswer { lastStepAtMs }.`when`(sensor).lastStepAtMs
         doReturn(motion).`when`(sensor).state
         doReturn(inVehicle).`when`(sensor).inVehicle
         doAnswer { onStep = it.getArgument(0); Unit }.`when`(sensor).onMovingEdge = any()
@@ -156,10 +163,166 @@ class ApproachControllerTest {
         assertEquals(0, statusReads)
     }
 
+    @Test fun authenticationDuringAnApproachStartsFreshReadsImmediately() = exercise(initialAge = 1_000) { controller ->
+        bufferedRadio = true
+        link.value = DkBleManager.State.CONNECTED
+        advanceTimeBy(900)
+        assertNull(controller.state.value.rawRssi)
+        link.value = DkBleManager.State.SESSION_READY
+        advanceTimeBy(201)
+        assertEquals(-81, controller.state.value.rawRssi)
+        advanceTimeBy(1_100)
+        signal = -55
+        advanceTimeBy(3_000)
+        assertEquals(1, writes.size)
+        assertEquals(0, statusReads)
+    }
+
+    @Test fun connectingFarAndAuthenticatingInsideCannotReuseTheOldDistance() = exercise(initialAge = 1_000) {
+        bufferedRadio = true
+        link.value = DkBleManager.State.CONNECTED
+        advanceTimeBy(4_000)
+        signal = -52
+        link.value = DkBleManager.State.SESSION_READY
+        advanceTimeBy(5_000)
+        assertTrue(writes.isEmpty())
+        assertEquals(0, statusReads)
+    }
+
     private fun TestScope.resumeWalking() {
         motion.value = Motion.MOVING
         checkNotNull(onStep).invoke()
         runCurrent()
+    }
+
+    // With the 009's -75 / -65 settings the usual edge starts at -72.
+    // A late wake at -69 must still cover the full 10 dB gap.
+    private fun TestScope.walkFromMiddle(start: Int = -69, steps: Int = 3) {
+        signal = start
+        advanceTimeBy(200)
+        repeat(3) {
+            if (it < steps) lastStepAtMs = SystemClock.elapsedRealtime()
+            advanceTimeBy(500)
+        }
+    }
+
+    @Test fun lateWakeWithThreeStepsRequiresStrongerArrivalAndUnlocksOnce() = exercise(initialAge = 1_000) {
+        motion.value = Motion.STILL
+        advanceTimeBy(50_000)
+        bufferedRadio = true
+        signal = -69
+        resumeWalking()
+        advanceTimeBy(200)
+        walkFromMiddle()
+        signal = -61
+        advanceTimeBy(1_800)
+        assertTrue(writes.isEmpty())
+        signal = -57
+        advanceTimeBy(4_000)
+        assertEquals(1, writes.size)
+        assertEquals(0, statusReads)
+    }
+
+    @Test fun middleSignalAndGenericMotionOrRepeatedStepAreInsufficient() = exercise(initialAge = 1_000) {
+        walkFromMiddle(steps = 2)
+        signal = -52
+        advanceTimeBy(4_000)
+        assertTrue(writes.isEmpty())
+        assertEquals(0, statusReads)
+    }
+
+    @Test fun finalStepCanLandWhileWalkingAcrossTheGap() = exercise(initialAge = 1_000) {
+        walkFromMiddle(steps = 2)
+        signal = -67
+        lastStepAtMs = SystemClock.elapsedRealtime()
+        advanceTimeBy(500)
+        signal = -56
+        advanceTimeBy(2_000)
+        assertEquals(1, writes.size)
+    }
+
+    @Test fun delayedStepsFromBeforeTheWakeCannotFillTheWalk() = exercise(initialAge = 1_000) {
+        signal = -69
+        for (oldStep in listOf(8_000L, 8_500L, 9_000L, 9_500L)) {
+            lastStepAtMs = oldStep
+            advanceTimeBy(500)
+        }
+        signal = -55
+        advanceTimeBy(3_000)
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun threeStepsAfterTheInitialWindowCannotReviveALateStart() = exercise(initialAge = 1_000) {
+        signal = -69
+        advanceTimeBy(3_100)
+        walkFromMiddle()
+        signal = -55
+        advanceTimeBy(3_000)
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun inVehicleStateCancelsAShortWalk() = exercise(initialAge = 1_000) {
+        walkFromMiddle()
+        inVehicle.value = true
+        signal = -55
+        advanceTimeBy(2_000)
+        inVehicle.value = false
+        advanceTimeBy(2_000)
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun lateWakeStillRequiresTheStrongerSignalAfterARefresh() = exercise {
+        walkFromMiddle()
+        signal = -55
+        advanceTimeBy(2_000)
+        assertEquals(1, statusReads)
+        signal = -62
+        reading()
+        advanceTimeBy(1_000)
+        assertTrue(writes.isEmpty())
+        signal = -55
+        advanceTimeBy(1_000)
+        assertEquals(1, writes.size)
+        assertEquals(1, statusReads)
+    }
+
+    @Test fun walkingFromNearToMiddleAndBackCannotLookLikeALateWake() = exercise(initialAge = 1_000) {
+        signal = -56
+        advanceTimeBy(400)
+        walkFromMiddle()
+        signal = -52
+        advanceTimeBy(3_000)
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun wakingAlreadyBesideTheCarWithStepsStillCannotUnlock() = exercise(initialAge = 1_000) {
+        walkFromMiddle(start = -52)
+        signal = -50
+        advanceTimeBy(4_000)
+        assertTrue(writes.isEmpty())
+        assertEquals(0, statusReads)
+    }
+
+    @Test fun enteringAndRelockingBreaksAShortWalk() = exercise(initialAge = 1_000) {
+        walkFromMiddle()
+        reading(locks = 0x55)
+        reading()
+        signal = -53
+        advanceTimeBy(3_000)
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun lateWakeCannotOverrideHomeOrAStaleLock() = exercise {
+        walkFromMiddle()
+        signal = -55
+        advanceTimeBy(2_000)
+        assertEquals(1, statusReads)
+        assertTrue(writes.isEmpty())
+        home.value = true
+        runCurrent()
+        reading()
+        advanceTimeBy(3_000)
+        assertTrue(writes.isEmpty())
     }
 
     @Test fun replay009At185634AfterAnIdleBluetoothConnection() = exercise(initialAge = 291_325) { controller ->

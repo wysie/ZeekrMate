@@ -122,8 +122,7 @@ internal fun StudioOta(st: StudioOtaState, a: StudioOtaActions, modifier: Modifi
             )
         }
 
-        if (s != null && (s.updateAvailable || s.downloading || s.readyToInstall || s.installing || s.installScheduled ||
-                s.installed || s.failed || s.canStartDownload)) {
+        if (s != null && (s.updateAvailable || s.inProgress || s.failed)) {
             UpdateCard(s, st, a)
         }
 
@@ -138,7 +137,7 @@ internal fun StudioOta(st: StudioOtaState, a: StudioOtaActions, modifier: Modifi
         }
 
         // Developer mode: abort the assignment to clear a stuck install.
-        if (st.devMode && s?.availableAssignmentId != null) StudioCard {
+        if (st.devMode && s?.canCancel == true) StudioCard {
             StudioCardTitle(stringResource(R.string.settings_developer_mode)) {
                 StudioPill(stringResource(R.string.settings_dev_badge), Brand.energy)
             }
@@ -153,7 +152,7 @@ internal fun StudioOta(st: StudioOtaState, a: StudioOtaActions, modifier: Modifi
 /** The update the cloud has for the car: what it is, how far along it is, and what can be done with it now. */
 @Composable
 private fun UpdateCard(s: OtaStatus, st: StudioOtaState, a: StudioOtaActions) {
-    val color = when { s.failed -> Brand.crit; s.installed -> Brand.good; else -> Brand.accent }
+    val color = if (s.failed) Brand.crit else Brand.accent
     TintCard(color) {
         if (s.updateAvailable) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             StudioIconDot(Icons.Filled.SystemUpdate, tint = color)
@@ -164,6 +163,10 @@ private fun UpdateCard(s: OtaStatus, st: StudioOtaState, a: StudioOtaActions) {
                         maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
             }
+        }
+
+        if (s.inProgress) s.targetVersion?.let {
+            Text(it, fontFamily = Brand.display, fontWeight = FontWeight.Bold, color = Brand.text)
         }
 
         // Live phase and progress: the car downloads and installs by itself, this follows it.
@@ -185,7 +188,6 @@ private fun UpdateCard(s: OtaStatus, st: StudioOtaState, a: StudioOtaActions) {
             if (s.installing) StudioNote(stringResource(R.string.ota_installing_warning), color = Brand.energy, icon = Icons.Filled.Warning)
         }
 
-        if (s.installed) StateLine(Icons.Filled.CheckCircle, stringResource(R.string.ota_installed_check), Brand.good)
         if (s.failed) StateLine(Icons.Filled.ErrorOutline, st.phase, Brand.crit)
 
         // The car has the package, or an install is already booked: install now, or pick (another) time.
@@ -239,6 +241,7 @@ private fun otaHeadline(st: StudioOtaState): OtaHeadline {
         s.installScheduled -> OtaHeadline(st.phase, Brand.accent, Icons.Filled.Schedule)
         s.readyToInstall -> OtaHeadline(st.phase, Brand.accent, Icons.Filled.SystemUpdate)
         s.updateAvailable -> OtaHeadline(stringResource(R.string.ota_update_available), Brand.accent, Icons.Filled.SystemUpdate)
+        s.currentVersion == null -> OtaHeadline(stringResource(R.string.ota_unknown), Brand.muted, Icons.AutoMirrored.Filled.HelpOutline)
         else -> OtaHeadline(stringResource(R.string.ota_up_to_date), Brand.good, Icons.Filled.CheckCircle)
     }
 }

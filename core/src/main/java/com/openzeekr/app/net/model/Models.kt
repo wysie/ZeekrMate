@@ -662,7 +662,6 @@ data class OtaCancelRequest(
 data class OtaStatus(
     val currentVersion: String?,
     val targetVersion: String?,
-    val updateAvailable: Boolean,
     val releaseNotes: List<String>,
     val newStatus: String? = null,
     val progressPercent: Int? = null,
@@ -680,7 +679,7 @@ data class OtaStatus(
     //             INSTALLATION_STARTED, INSTALLATION_PROGRESS, INSTALLATION_DEFERRED, POSTINSTALLATION_START(ED)
     //             -> terminal INSTALLATION_COMPLETED / _FINISHED / POSTINSTALLATION_COMPLETED / *_FAILED(_CRITICAL) /
     //                _ABORTED / _CONSENT_REVOKED / TIMEOUT
-    private val s = newStatus?.uppercase()?.replace('-', '_').orEmpty()
+    private val s = newStatus?.trim()?.uppercase()?.replace('-', '_').orEmpty()
     private val downloadActive = setOf(
         "ASSIGNMENT_DATA", "ASSIGNMENT_FILE_INFO", "SIGNATURE_CERTIFICATE_SYSTEM",
         "DOWNLOAD_CONSENT_GRANTED", "DOWNLOAD_STARTED", "DOWNLOAD_PROGRESS",
@@ -689,6 +688,7 @@ data class OtaStatus(
     private val installActive = setOf(
         "INSTALLATION_CONSENT_GRANTED", "INSTALLATION_PENDING", "INSTALLATION_STARTED",
         "INSTALLATION_PROGRESS", "INSTALLATION_DEFERRED", "POSTINSTALLATION_START", "POSTINSTALLATION_STARTED",
+        "INSTALLING", "UPGRADING",
     )
     /** The car is actively pulling the package (show a progress bar). */
     val downloading: Boolean get() = s in downloadActive
@@ -702,15 +702,28 @@ data class OtaStatus(
     val installed: Boolean get() = s in setOf("INSTALLATION_COMPLETED", "INSTALLATION_FINISHED",
         "POSTINSTALLATION_COMPLETED", "COMPLETED", "INSTALLED")
     /** A download or install step failed / aborted / was revoked / timed out. */
-    val failed: Boolean get() = s.endsWith("_FAILED") || s.endsWith("_FAILED_CRITICAL") ||
+    val failed: Boolean get() = s == "FAILED" || s == "ABORTED" || s.endsWith("_FAILED") || s.endsWith("_FAILED_CRITICAL") ||
         s.endsWith("_FAILED_DISTRIBUTE") || s.endsWith("_ABORTED") || s.contains("REVOK") || s == "TIMEOUT"
     /** An install has been scheduled or started - the Install now / Schedule buttons are gone. */
     val installActioned: Boolean get() = installScheduled || installing || installed ||
         s.startsWith("INSTALLATION") || s.startsWith("POSTINSTALLATION")
     /** Keep auto-polling the status while the car is actively working (download or install). */
     val active: Boolean get() = downloading || installing
-    /** A fresh assignment exists that hasn't started downloading yet (the trigger point). */
-    val canStartDownload: Boolean get() = hasNewAssignment && (s.isEmpty() || s == "NEWBORN" || s == "NEW")
+    val inProgress: Boolean get() = active || readyToInstall || installScheduled
+
+    // versionV2 keeps the last target and its notes after installation. Derive the offer
+    // from the current phase so a completion push also clears it before the next refresh.
+    val updateAvailable: Boolean get() {
+        if (installed || failed || inProgress) return false
+        if (targetVersion != null && targetVersion.trim().equals(currentVersion?.trim(), ignoreCase = true)) {
+            // A freshly assigned package can reuse the same display label.
+            return hasNewAssignment && (s == "NEWBORN" || s == "NEW")
+        }
+        return hasNewAssignment || !targetVersion.isNullOrBlank()
+    }
+    val canStartDownload: Boolean get() = updateAvailable && hasNewAssignment &&
+        (s.isEmpty() || s == "NEWBORN" || s == "NEW")
+    val canCancel: Boolean get() = !installed && availableAssignmentId != null
 }
 
 object Ota {
@@ -750,7 +763,6 @@ object Ota {
         return OtaStatus(
             currentVersion = current,
             targetVersion = target,
-            updateAvailable = hasNew || target != null,
             releaseNotes = if (targetNotes.isNotEmpty()) targetNotes else currentNotes,
             newStatus = newStatus,
             progressPercent = progress,

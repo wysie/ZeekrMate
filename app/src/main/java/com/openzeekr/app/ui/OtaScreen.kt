@@ -50,7 +50,7 @@ private const val POST_ACTION_POLL_MS = 5_000L
 private const val POST_ACTION_POLLS = 20
 
 /** Friendly label for the stock OTA `newStatus` (hyphen or underscore form; see stock enum `rf/b`). */
-private fun phaseLabel(context: Context, newStatus: String?): String = when (newStatus?.uppercase()?.replace('-', '_')) {
+private fun phaseLabel(context: Context, newStatus: String?): String = when (newStatus?.trim()?.uppercase()?.replace('-', '_')) {
     null, "" -> context.getString(R.string.ota_phase_checking)
     "NEWBORN", "NEW" -> context.getString(R.string.ota_phase_update_assigned)
     "DOWNLOAD_CONSENT_GRANTED" -> context.getString(R.string.ota_phase_download_starting)
@@ -98,9 +98,9 @@ private fun VehicleOtaScreen(deps: Deps, vin: String, modifier: Modifier) {
     var downloading by remember { mutableStateOf(false) }
     var installing by remember { mutableStateOf(false) }
     var cancelling by remember { mutableStateOf(false) }
-    var showCancelConfirm by remember { mutableStateOf(false) }
     var disclaimerAccepted by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<OtaStatus?>(null) }
+    var showCancelConfirm by remember(status?.availableAssignmentId, status?.canCancel) { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     // When the cloud last answered a check (shown by the Studio look only).
     var checkedAt by remember { mutableStateOf<Long?>(null) }
@@ -270,7 +270,10 @@ private fun VehicleOtaScreen(deps: Deps, vin: String, modifier: Modifier) {
                 if (s.updateAvailable) {
                     Text(stringResource(R.string.ota_update_available) + (s.targetVersion?.let { stringResource(R.string.ota_version_suffix, it) } ?: ""),
                         color = Brand.good, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                } else {
+                } else if (s.inProgress) {
+                    if (s.installScheduled) Text(phaseLabel(context, s.newStatus), color = Brand.accent, fontSize = 13.sp)
+                    s.targetVersion?.let { Text(it, color = Brand.muted, fontSize = 13.sp) }
+                } else if (!s.installed && !s.failed && s.currentVersion != null) {
                     Text(stringResource(R.string.ota_up_to_date), color = Brand.muted, fontSize = 13.sp)
                 }
 
@@ -353,7 +356,7 @@ private fun VehicleOtaScreen(deps: Deps, vin: String, modifier: Modifier) {
             }
             // DEV-only: cancel/abort the assignment - recovery for a stuck install. Shown only in dev mode
             // and only when there's an assignment to cancel. Destructive, so it confirms first.
-            if (cfg.devMode && status?.availableAssignmentId != null) {
+            if (cfg.devMode && status?.canCancel == true) {
                 androidx.compose.material3.TextButton(
                     onClick = { showCancelConfirm = true },
                     enabled = !busy && !cancelling,
@@ -363,7 +366,7 @@ private fun VehicleOtaScreen(deps: Deps, vin: String, modifier: Modifier) {
         }
     }
 
-    if (showCancelConfirm) {
+    if (showCancelConfirm && status?.canCancel == true) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { showCancelConfirm = false },
             title = { Text(stringResource(R.string.ota_cancel_title)) },

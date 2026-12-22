@@ -265,6 +265,13 @@ distant reading. It checks motion when available and rechecks the lock just
 before sending. A reconnect, door opening, unlock or inconsistent lock report
 breaks the sequence. The phone makes one unlock attempt per approach.
 
+If the key connects partway through your walk, the phone starts measuring as
+soon as the key authenticates. On phones with a step detector, ZeekrMate can
+also recognise a shorter walk. It needs three steps in the first three seconds
+before you reach the usual unlock range. Starting closer means you must finish
+closer, so the required increase in signal strength stays the same. A phone
+that wakes up already beside the car still needs a manual unlock.
+
 If the key previously reported the car locked and neither reading can confirm
 it now, ZeekrMate requests one vehicle status update, sharing a parking check
 already in progress. It listens for a fresh Bluetooth or dashboard report for
@@ -273,10 +280,8 @@ still close before unlocking. Walking away, opening a door, a manual lock or
 unlock request, or a report of movement or power on cancels the pending
 automatic unlock. If the checks time out, use manual unlock or approach again.
 
-Bluetooth signal strength cannot establish whether you are inside the car.
-If the key first connects at the door or the car gives no usable lock report,
-use manual Bluetooth unlock. The next approach needs new evidence of movement
-from far away to close by.
+Bluetooth signal strength alone cannot establish whether you are inside the
+car. Each new approach needs its own readings from the walk to the door.
 
 **Walk-away lock** can start after about half a second of consistently weak
 Bluetooth readings while the key stays connected. After a drive or an unlock

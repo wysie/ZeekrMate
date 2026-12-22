@@ -14,6 +14,7 @@ internal class ApproachPath {
     private var period: BluetoothLockReading? = null
     private var evidence: Evidence? = null
     private var startedAt = 0L
+    private var lateStart: LateStart? = null
     private var paused = false
     private var resumedFromDistance = false
     private val closing = SignalDwell(1_000, 500)
@@ -30,8 +31,29 @@ internal class ApproachPath {
             report.firstLockedReading === period && tick - lastFar in 0L..20_000L
     }
 
+    // A phone that wakes partway through the walk can miss the outer band.
+    // Require a full second outside the door band, plus three real steps
+    // during the initial burst. A near-first wake cannot start this path.
+    private class LateStart(private val start: Long) {
+        private var lastStep = start
+        private var steps = 0
+        var measured = false
+            private set
+
+        fun walking(tick: Long, step: Long): Boolean {
+            // A single detector event is visible to several Bluetooth samples.
+            if (step > lastStep && step <= tick) {
+                lastStep = step
+                steps++
+            }
+            measured = tick - start >= DWELL_MS
+            return measured && steps >= 3
+        }
+    }
+
     fun reset() {
         period = null
+        lateStart = null
         resumedFromDistance = false
         resumedAtDoor = false
         closing.reset()
@@ -45,6 +67,7 @@ internal class ApproachPath {
     // A brief step-detector timeout can split a walk. Never count sleep as
     // distant dwell, or keep a partial walk or a reading from before a long idle.
     fun pause() {
+        lateStart = null
         distant.reset()
         edge.reset()
         closing.reset()
@@ -57,7 +80,8 @@ internal class ApproachPath {
     fun samplingStart(tick: Long) = period != null && tick - startedAt in 0L until 3_000L
 
     fun observe(tick: Long, now: Long, report: BluetoothEntryReport?, far: Boolean, moving: Boolean,
-                near: Boolean = false, still: Boolean = false, withinEdge: Boolean = false, doorMargin: Int = Int.MIN_VALUE) {
+                near: Boolean = false, still: Boolean = false, withinEdge: Boolean = false, doorMargin: Int = Int.MIN_VALUE,
+                withinLateStart: Boolean = false, lastStepAtMs: Long = 0L) {
         val first = report?.firstLockedReading
         // An expired report can anchor the walk, but can never authorize an unlock.
         if (first == null || report.lock?.locked != true || report.lock.reportedAtMs !in 1L..now) {
@@ -75,6 +99,7 @@ internal class ApproachPath {
             reset()
             period = first
             startedAt = tick
+            lateStart = LateStart(tick)
         }
         paused = false
         // Stopping is allowed only after walking all the way into the close range.
@@ -83,6 +108,11 @@ internal class ApproachPath {
             return
         }
         val edgeHeld = edge.sample(tick, withinEdge)
+        // The third step can land while crossing the gap, but all three
+        // must be observed before even the ordinary door threshold.
+        if (!moving || near || !samplingStart(tick) || (!withinLateStart && lateStart?.measured != true)) {
+            lateStart = null
+        }
         // Keep a normal approach when the driver walks through the edge band.
         val normal = evidence?.let { it.doorOffsetDb == 0 && it.matches(report, tick) } == true
         if (distant.sample(tick, far)) {
@@ -90,7 +120,10 @@ internal class ApproachPath {
             evidence = Evidence(first, tick, 0)
         } else if (edgeHeld && !normal) {
             evidence = Evidence(first, tick, EDGE_DB)
+        } else if (evidence == null && lateStart?.walking(tick, lastStepAtMs) == true) {
+            evidence = Evidence(first, tick, LATE_START_DB)
         }
+        if (evidence != null) lateStart = null
         val comingCloser = closing.sample(tick, resumedFromDistance && moving && doorMargin >= -5)
         val atThreshold = finalSteps.sample(tick, resumedFromDistance && moving && doorMargin >= -2)
         resumedAtDoor = near && comingCloser && atThreshold && evidence?.matches(report, tick) == true
@@ -107,6 +140,8 @@ internal class ApproachPath {
         // Shift BOTH ends of the walk together. Starting up to 3 dB closer
         // requires finishing 3 dB closer for the entire arrival dwell.
         const val EDGE_DB = 3
+        // Even the shorter walk must cover the full configured signal gap.
+        const val LATE_START_DB = 6
     }
 }
 
