@@ -73,14 +73,22 @@ fun switchEvent(envelope: JsonObject): SwitchEvent {
     val operations = mutableSetOf<String>()
     val modes = mutableSetOf<String>()
     val codes = mutableSetOf<String>()
-    val nodes = listOfNotNull(envelope, envelope["data"].structured() as? JsonObject)
-    for (node in nodes) {
-        node["vin"].text()?.let(vins::add)
-        node["operationId"].text()?.let(operations::add)
+    // Inbox rows, pushes and deep links can wrap the same fields as objects or JSON strings.
+    // Only descend through control envelopes. Free text and unrelated URL paths are not evidence.
+    for (node in listOfNotNull(envelope, envelope["data"].structured() as? JsonObject)) {
         val feature = node["feature"].structured() as? JsonObject
-        val setting = node["setting"].structured() as? JsonObject
-        val climate = listOfNotNull(node, feature, setting).any { it["serviceId"].text() == "ZAF" }
-        for (part in listOfNotNull(node, feature, setting)) {
+        val parts = listOfNotNull(node, feature, node["setting"].structured() as? JsonObject,
+            feature?.get("setting").structured() as? JsonObject)
+        val climate = parts.any { it["serviceId"].text() == "ZAF" }
+        for (part in parts) {
+            part["vin"].text()?.let(vins::add)
+            part["vehicleVin"].text()?.let(vins::add)
+            part["operationId"].text()?.let(operations::add)
+            fun parameter(key: String?, value: String?) {
+                if (key == "rsm" && value != null) modes.add(value)
+                if (climate) climateSwitch(key, value)?.let(names::add)
+            }
+            part.forEach { (key, value) -> parameter(key, value.text()) }
             for (key in listOf("controlName", "functionName", "serviceId", "bizType", "title")) {
                 controlName(part[key].text())?.let(names::add)
             }
@@ -89,19 +97,26 @@ fun switchEvent(envelope: JsonObject): SwitchEvent {
                 if (stockCode.matches(code)) codes.add(code)
                 codeName(code)?.let(names::add)
             }
-            val params = part["serviceParameters"].structured() as? JsonArray
-            for (param in params.orEmpty().filterIsInstance<JsonObject>()) {
-                val key = param["key"].text()
-                val value = param["value"].text()
-                if (key == "rsm" && value != null) modes.add(value)
-                if (climate) climateSwitch(key, value)?.let(names::add)
+            when (val params = part["serviceParameters"].structured()) {
+                is JsonArray -> for (param in params.filterIsInstance<JsonObject>()) {
+                    parameter(param["key"].text(), param["value"].text())
+                    param.forEach { (key, value) -> parameter(key, value.text()) }
+                }
+                is JsonObject -> params.forEach { (key, value) -> parameter(key, value.text()) }
+                else -> Unit
             }
         }
-        feature?.get("rsm").text()?.let(modes::add)
-        if (climate) feature?.forEach { (key, value) -> climateSwitch(key, value.text())?.let(names::add) }
     }
     if (modes == setOf("6")) names.add("Sentry")
     return SwitchEvent(names, vins, operations, modes, codes)
+}
+
+/** Log only recognized vocabulary and presence flags, including after the normal log scrubber. */
+internal fun SwitchEvent.diagnosticSummary(): String {
+    val families = reportCodes.filter { stockCode.matches(it) }.take(4)
+    val hints = names.mapNotNull(::controlName).distinct()
+    return "Unidentified switch: reports=$families hints=$hints modePresent=${modes.isNotEmpty()} " +
+        "vehiclePresent=${vins.isNotEmpty()} operationPresent=${operationIds.isNotEmpty()}"
 }
 
 /** A receipt is useful only for the same account, VIN and operation. A lock at a similar time is

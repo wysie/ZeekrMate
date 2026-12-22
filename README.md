@@ -6,6 +6,10 @@ ZeekrMate is a fork of **OpenZeekr**, the Android companion app created by **Emi
 
 Open **Settings → App updates → Check for updates** to see the release notes and download the latest stable phone APK. Tap **Install update** to open the Android installer. ZeekrMate verifies the download and signing certificate first. [ZeekrMate releases](https://github.com/wysie/ZeekrMate/releases) For help reading an encrypted diagnostic export, see the [log guide](scripts/README.md).
 
+**Settings → Vehicle updates** shows the car’s software. Before starting a download,
+installing, scheduling or cancelling, ZeekrMate checks the selected car and update
+again. If the update changed, refresh and review the new version before proceeding.
+
 > 🧪 **Beta — testing in progress.** This is an experimental research project
 > under active development. It's usable and being tested by early users, but expect
 > rough edges and changes without notice. **Support is best-effort** — this is not a
@@ -167,6 +171,11 @@ directly by Firebase also use this category unless Zeekr's server supplies a mat
 the app does not receive those messages before display and cannot sort them itself. This can
 include security alarms, so muting this category can silence background alarms too.
 
+When Zeekr reports a switch change, ZeekrMate uses the feature details or a
+matching command receipt to name it. If the setting is unclear, the report
+stays in **Messages** without a separate Android alert. Open the message for
+details. A nearby lock event alone cannot identify a Sentry change.
+
 **How to check alert delivery.** Open **Settings → Logs and diagnostics → Car alerts**. ZeekrMate shows whether this build
 supports push and whether the message service accepted registration. The last
 push and inbox times refer to alerts ZeekrMate posted to Android for this account.
@@ -201,6 +210,12 @@ Choose who handles passive entry under **Security → Digital key → Passive en
 
 Upgrading keeps your current phone settings. If passive entry was off, it stays
 off in Manual. Switching modes preserves phone distances and calibration.
+
+**Phone key activity** shows the last automatic approach and walk-away attempts
+for this phone key in the current app session. Tap the row for the time, trigger
+and outcome. Bluetooth acceptance means the car acknowledged the request.
+A confirmed lock requires a vehicle report. No entry means the phone recorded
+no attempt in this session. Actions by other keys or the car can happen independently.
 
 ### Testing car control
 

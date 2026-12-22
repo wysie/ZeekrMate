@@ -723,7 +723,11 @@ data class OtaStatus(
     }
     val canStartDownload: Boolean get() = updateAvailable && hasNewAssignment &&
         (s.isEmpty() || s == "NEWBORN" || s == "NEW")
-    val canCancel: Boolean get() = !installed && availableAssignmentId != null
+    private val hasOrder: Boolean get() = availableAssignmentId != null && !installationOrderId.isNullOrBlank()
+    val canInstall: Boolean get() = hasOrder && (readyToInstall || installScheduled)
+    val canCancel: Boolean get() = hasOrder && (inProgress || canStartDownload)
+    // A changing progress percentage alone need not dismiss the cancellation prompt.
+    val actionState: OtaStatus get() = copy(progressPercent = null)
 }
 
 object Ota {
@@ -801,6 +805,7 @@ data class InboxMessage(
     /** Descriptive types, kept separately because category can be an opaque customTypeId. */
     val categoryHints: List<String> = emptyList(),
     val switchEvent: SwitchEvent = SwitchEvent(),
+    val unidentifiedSwitch: Boolean = false,
 )
 
 /** A zero is evidence only when Zeekr actually returned a count. */

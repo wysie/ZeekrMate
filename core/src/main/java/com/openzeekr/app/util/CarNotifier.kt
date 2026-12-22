@@ -16,6 +16,7 @@ import com.openzeekr.app.DepsHolder
 import com.openzeekr.app.net.model.InboxMessage
 import com.openzeekr.app.net.model.eventKey
 import com.openzeekr.app.net.model.isUnnamedSwitchNotice
+import com.openzeekr.app.net.model.diagnosticSummary
 import com.openzeekr.app.net.model.messageQuery
 import com.openzeekr.app.net.model.notificationDigest
 import com.openzeekr.app.net.model.switchEvent
@@ -116,9 +117,7 @@ object CarNotifier {
         val display = deps.control.displayMessage(msg)
         if (display.isUnnamedSwitchNotice()) {
             val event = msg.switchEvent + switchEvent(messageQuery(msg.redirectUrl))
-            Logx.d("messages", "Unidentified switch: codes=${event.reportCodes}, namedHints=${event.names}, " +
-                "hasMode=${event.modes.isNotEmpty()}, hasVin=${event.vins.isNotEmpty()}, " +
-                "hasOperationId=${event.operationIds.isNotEmpty()}")
+            Logx.d("messages", event.diagnosticSummary())
             return  // Still visible in Messages.
         }
         val title = display.title?.takeIf { it.isNotBlank() } ?: "Zeekr"

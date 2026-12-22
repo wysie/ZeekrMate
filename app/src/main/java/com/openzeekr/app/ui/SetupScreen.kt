@@ -92,6 +92,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SetupScreen(
+    history: com.openzeekr.app.ble.AutomaticKeyHistory,
+    insideExclusion: Boolean,
     provisioning: DkProvisioning,
     ble: DkBleManager,
     config: ConfigStore,
@@ -204,8 +206,9 @@ fun SetupScreen(
     }
 
     val modeSelector: @Composable () -> Unit = {
+        val target = provisioning.passiveKeyTarget()
         PassiveEntryControls(
-            mode = mode, target = provisioning.passiveKeyTarget(), enabled = !calibState.busy && !busy,
+            mode = mode, target = target, enabled = !calibState.busy && !busy,
             connected = sessionReady, connecting = connecting, onConnect = ::connect,
             currentTarget = provisioning::passiveKeyTarget,
             bluetoothReports = provisioning::bluetoothEntryReports,
@@ -223,6 +226,12 @@ fun SetupScreen(
                 provisioning.activateCarControl(key, check).also { if (it) releaseManualKey() }
             },
         )
+        if (target != null) androidx.compose.runtime.key(target) {
+            val events by remember(history, target) { history.forKey(target) }.collectAsState(emptyList())
+            if (mode == PassiveEntryMode.PHONE || events.isNotEmpty()) {
+                KeyActivityRow(events, paused = mode == PassiveEntryMode.PHONE && insideExclusion)
+            }
+        }
     }
     if (Brand.isStudio) {
         StudioKeyPage(
@@ -430,6 +439,8 @@ fun SetupScreen(
     if (showCalib) ProximityCalibrationSheet(calib) { showCalib = false }
 
     if (confirmForceUnlock) AlertDialog(
+        containerColor = Brand.surface,
+        shape = androidx.compose.material3.MaterialTheme.shapes.small,
         onDismissRequest = { confirmForceUnlock = false },
         title = { Text(stringResource(R.string.setup_force_dialog_title)) },
         text = {
@@ -451,6 +462,8 @@ fun SetupScreen(
     )
 
     if (confirmRemove) AlertDialog(
+        containerColor = Brand.surface,
+        shape = androidx.compose.material3.MaterialTheme.shapes.small,
         onDismissRequest = { confirmRemove = false },
         title = { Text(stringResource(R.string.setup_remove_dialog_title)) },
         text = { Text(stringResource(R.string.setup_remove_dialog_body)) },

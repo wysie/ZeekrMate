@@ -6,8 +6,6 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.NotificationsNone
@@ -184,7 +183,7 @@ fun InboxScreen(deps: Deps, onBack: () -> Unit, snackbar: (String) -> Unit, modi
         StudioInbox(
             StudioInboxState(
                 messages = messages, loading = loading, error = error, hasMore = next != null, hasUnread = hasUnread, markingAll = markingAll,
-                open = selected, openLink = selected?.let(::inboxWebLink),
+                open = selected,
             ),
             StudioInboxActions(
                 onBack = onBack, onReload = { requestPage(failedCursor) }, onOlder = { next?.let(::requestPage) }, onMarkAll = markAllRead, onOpen = openMessage,
@@ -205,7 +204,7 @@ fun InboxScreen(deps: Deps, onBack: () -> Unit, snackbar: (String) -> Unit, modi
             Icon(
                 Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.inbox_cd_back),
                 tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(40.dp).clip(CircleShape).clickable { onBack() }.padding(8.dp),
+                modifier = Modifier.size(48.dp).clip(CircleShape).clickable { onBack() }.padding(12.dp),
             )
             Text(stringResource(R.string.inbox_title), fontWeight = FontWeight.Bold, fontSize = 18.sp,
                 color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f).padding(start = 4.dp))
@@ -213,8 +212,8 @@ fun InboxScreen(deps: Deps, onBack: () -> Unit, snackbar: (String) -> Unit, modi
                 Text(
                     if (markingAll) stringResource(R.string.inbox_marking) else stringResource(R.string.inbox_mark_all_read),
                     color = Brand.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !markingAll) { markAllRead() }
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier.heightIn(min = 48.dp).clip(MaterialTheme.shapes.small).clickable(enabled = !markingAll) { markAllRead() }
+                        .padding(horizontal = 8.dp, vertical = 12.dp),
                 )
             }
         }
@@ -252,7 +251,7 @@ fun InboxScreen(deps: Deps, onBack: () -> Unit, snackbar: (String) -> Unit, modi
     }
 
     selected?.let { msg ->
-        MessageDetailDialog(
+        MessageDetailSheet(
             msg,
             onDismiss = { selected = null },
             onOpenLink = openLink,
@@ -266,35 +265,27 @@ internal fun inboxWebLink(m: InboxMessage): String? =
     m.redirectUrl?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
 
 @Composable
-private fun MessageDetailDialog(m: InboxMessage, onDismiss: () -> Unit, onOpenLink: (String) -> Unit) {
-    val webLink = inboxWebLink(m)
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(m.title?.takeIf { it.isNotBlank() } ?: stringResource(R.string.inbox_message_fallback_title), fontWeight = FontWeight.Bold) },
-        text = {
-            Column(Modifier.verticalScrollDetail()) {
-                m.body?.takeIf { it.isNotBlank() }?.let {
-                    Text(it, color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp)
-                }
-            }
-        },
-        confirmButton = {
-            if (webLink != null) {
-                androidx.compose.material3.TextButton(onClick = { onOpenLink(webLink) }) { Text(stringResource(R.string.inbox_open_link)) }
-            } else {
-                androidx.compose.material3.TextButton(onClick = onDismiss) { Text(stringResource(R.string.inbox_close)) }
-            }
-        },
-        dismissButton = if (webLink != null) {
-            { androidx.compose.material3.TextButton(onClick = onDismiss) { Text(stringResource(R.string.inbox_close)) } }
-        } else null,
-    )
-}
+private fun InboxMessage.detailText(): String? =
+    if (unidentifiedSwitch) stringResource(R.string.inbox_unknown_switch) else body?.takeIf { it.isNotBlank() }
 
-/** A body long enough to scroll stays contained instead of pushing the dialog off-screen. */
 @Composable
-private fun Modifier.verticalScrollDetail(): Modifier =
-    this.then(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()))
+internal fun MessageDetailSheet(m: InboxMessage, onDismiss: () -> Unit, onOpenLink: (String) -> Unit) {
+    val context = LocalContext.current
+    StudioSheet(
+        onDismiss = onDismiss,
+        title = m.title?.takeIf { it.isNotBlank() } ?: stringResource(R.string.inbox_message_fallback_title),
+        subtitle = m.timeMs?.let { inboxRelativeTime(context, it) },
+    ) {
+        m.detailText()?.let {
+            Text(it, modifier = Modifier.padding(horizontal = 8.dp), fontSize = 15.sp, lineHeight = 22.sp, color = Brand.text)
+        }
+        inboxWebLink(m)?.let { link ->
+            StudioButton(stringResource(R.string.inbox_open_link), Modifier.fillMaxWidth(),
+                icon = Icons.AutoMirrored.Filled.OpenInNew, onClick = { onOpenLink(link) })
+        }
+        StudioButton(stringResource(R.string.inbox_close), Modifier.fillMaxWidth(), StudioButtonStyle.Tonal, onClick = onDismiss)
+    }
+}
 
 @Composable
 private fun MessageRow(m: InboxMessage, onClick: () -> Unit) {

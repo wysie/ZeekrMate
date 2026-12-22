@@ -19,6 +19,12 @@ import com.openzeekr.app.net.model.ChargingPlanV1Request
 import com.openzeekr.app.net.model.FridgeProtocol
 import com.openzeekr.app.net.model.GrilleFinish
 import com.openzeekr.app.net.model.LoginRequest
+import com.openzeekr.app.net.model.Ota
+import com.openzeekr.app.net.model.OtaActionRequest
+import com.openzeekr.app.net.model.OtaCancelRequest
+import com.openzeekr.app.net.model.OtaInstallRequest
+import com.openzeekr.app.net.model.OtaStatus
+import com.openzeekr.app.net.model.OtaVersionRequest
 import com.openzeekr.app.net.model.ModifyVehicleRequest
 import com.openzeekr.app.net.model.RemoteControlResponse
 import com.openzeekr.app.net.model.SentryLiveTokenReq
@@ -661,175 +667,139 @@ class ShareRepository(private val store: ConfigStore, private val client: ApiCli
     }
 }
 
-/**
- * OTA software-update CHECK (under development). Cloud-orchestration only - the car does the actual
- * GEEA FOTA download/flash itself; we can only ask "is a new version assigned?". Lives on the azure
- * overseas-app gateway, so it needs the overseas AK/SK (Frida-dumped) - without them it fails soft
- * (401 -> CallResult.Err), same as the inbox. Apply/confirm/progress are NOT implemented (need a live
- * capture while an update is actually available).
- */
-class OtaRepository(private val store: ConfigStore, private val client: ApiClient) {
-    suspend fun checkUpdate(vin: String): CallResult<com.openzeekr.app.net.model.OtaStatus> = withContext(Dispatchers.IO) {
-        guarded {
-            val cfg = store.current()
-            require(vin.isNotBlank() && vin == cfg.vin) { "The selected vehicle changed." }
-            // The versionV2 body wants the raw platform codes (modelCode=year, seriesCode/vehicleModelNo=
-            // appModelCode); pull them from the vehicle-list for the active VIN.
-            val all = VehicleGarage.parseAll(client.api.vehicleList(needSharedCar = true).data)
-            val info = requireNotNull(all.firstOrNull { it.vin == vin }) { "The selected vehicle is missing from your garage." }
-            val seriesCode = info.appModelCode.orEmpty()
-            val url = "${cfg.azureHost.trimEnd('/')}/overseas-app/ota/os/versionV2"
-            val resp = client.api.otaVersion(
-                url,
-                com.openzeekr.app.net.model.OtaVersionRequest(
-                    modelCode = info.appYearCode.orEmpty(),
-                    seriesCode = seriesCode,
-                    vehicleModelNo = seriesCode,
-                    vehicleVin = vin,
-                ),
+/** Bind every action to the vehicle and assignment the user actually reviewed. */
+class OtaRepository(
+    private val store: ConfigStore,
+    private val client: ApiClient,
+    private val elapsed: () -> Long = { android.os.SystemClock.elapsedRealtime() },
+) {
+    data class Vehicle(val vin: String, val accountUuid: String, val userId: String)
+
+    private fun Vehicle.selected(): SecretsConfig {
+        val cfg = store.current()
+        require(vin.isNotBlank() && cfg.vin == vin && cfg.accountUuid == accountUuid && cfg.userId == userId) {
+            "The selected vehicle changed."
+        }
+        return cfg
+    }
+
+    private inner class Session(val vehicle: Vehicle, info: VehicleInfo) {
+        val year = info.appYearCode.orEmpty()
+        val vin = vehicle.vin
+        val series = info.appModelCode.orEmpty()
+        val base = vehicle.selected().azureHost.trimEnd('/') + "/overseas-app/ota/os"
+
+        suspend fun read(): OtaStatus {
+            vehicle.selected()
+            val response = client.api.otaVersion(
+                "$base/versionV2",
+                OtaVersionRequest(modelCode = year, seriesCode = series,
+                    vehicleModelNo = series, vehicleVin = vin),
                 VehicleRequest(vin),
             )
-            // Server can answer HTTP 200 with success=false (data null) - e.g. a SHARED (non-owner)
-            // account: code 3000013 "human-vehicle relationship cannot be operated". Don't parse null
-            // into an empty status (that showed a silent "Current version: Unknown"); surface it. (#23)
-            if (resp.success != true) {
-                throw IllegalStateException(
-                    if (resp.code == "3000013" || resp.msg?.contains("relationship", ignoreCase = true) == true)
-                        "Software updates are managed by the car's owner account - not available on a shared key."
-                    else resp.msg?.takeIf { it.isNotBlank() } ?: "the update check was rejected by the server",
-                )
+            vehicle.selected()
+            if (response.success == false && (response.code == "3000013" ||
+                    response.msg?.contains("relationship", ignoreCase = true) == true)) {
+                error("Only the car’s owner can manage software updates.")
             }
-            resp.requireAcknowledgement("Vehicle update status unavailable.")
-            com.openzeekr.app.net.model.Ota.parse(resp.data)
+            response.requireAcknowledgement("Vehicle update status unavailable.")
+            check(response.data is kotlinx.serialization.json.JsonObject) { "Vehicle update status unavailable." }
+            return Ota.parse(response.data)
         }
     }
 
-    /**
-     * Trigger the car-side FOTA download for the active car. The car usually auto-starts it, so this is a
-     * manual kick (status still NEWBORN/NEW). Returns the fresh status after the call so the UI can poll.
-     * The package download + flash happen on the car; we only orchestrate and read `newStatus`/`progress`.
-     */
-    suspend fun startDownload(vin: String): CallResult<com.openzeekr.app.net.model.OtaStatus> = withContext(Dispatchers.IO) {
+    private suspend fun session(vehicle: Vehicle): Session {
+        vehicle.selected()
+        val garage = client.api.vehicleList(needSharedCar = true)
+        garage.requireAcknowledgement("Vehicle list unavailable.")
+        val info = VehicleGarage.confirmedList(garage.data).singleOrNull { it.vin == vehicle.vin }
+            ?: error("The selected vehicle is missing from your garage.")
+        return Session(vehicle, info)
+    }
+
+    // Reuse only model codes across rapid status checks. Every check still reads
+    // versionV2. Actions always revalidate the garage, even immediately after a read.
+    private class Lookup(val config: java.lang.ref.WeakReference<SecretsConfig>, val time: Long, val session: Session)
+    @Volatile private var lastLookup: Lookup? = null
+
+    suspend fun checkUpdate(vehicle: Vehicle): CallResult<OtaStatus> = withContext(Dispatchers.IO) {
         guarded {
-            val cfg = store.current()
-            require(vin.isNotBlank() && vin == cfg.vin) { "The selected vehicle changed." }
-            val all = VehicleGarage.parseAll(client.api.vehicleList(needSharedCar = true).data)
-            val info = requireNotNull(all.firstOrNull { it.vin == vin }) { "The selected vehicle is missing from your garage." }
-            val seriesCode = info.appModelCode.orEmpty()
-            val base = cfg.azureHost.trimEnd('/')
+            val config = vehicle.selected()
+            val cached = lastLookup?.takeIf {
+                it.config.get() === config && it.session.vehicle == vehicle && elapsed() - it.time in 0L until 60_000L
+            }
+            val reader = cached?.session ?: session(vehicle)
+            try {
+                reader.read().also {
+                    if (cached == null) lastLookup = Lookup(java.lang.ref.WeakReference(config), elapsed(), reader)
+                }
+            } catch (failure: Exception) {
+                lastLookup = null
+                throw failure
+            }
+        }
+    }
+
+    private suspend fun change(
+        vehicle: Vehicle,
+        shown: OtaStatus,
+        allowed: (OtaStatus) -> Boolean,
+        send: suspend Session.(OtaStatus) -> Unit,
+    ): CallResult<OtaStatus> = withContext(Dispatchers.IO) {
+        guarded {
+            lastLookup = null
+            val session = session(vehicle)
+            val current = session.read()
+            check(current.actionState == shown.actionState && allowed(current)) {
+                "The update changed or is unavailable. Refresh and review it again."
+            }
+            vehicle.selected()
+            session.send(current)
+            session.read()
+        }
+    }
+
+    suspend fun startDownload(vehicle: Vehicle, shown: OtaStatus) =
+        change(vehicle, shown, OtaStatus::canStartDownload) {
             client.api.otaDownload(
-                    "$base/overseas-app/ota/os/download",
-                    com.openzeekr.app.net.model.OtaActionRequest(vehicleModelNo = seriesCode, vehicleVin = vin),
-                VehicleRequest(vin),
+                "$base/download", OtaActionRequest(vehicleModelNo = series, vehicleVin = vin), VehicleRequest(vin),
             ).requireAcknowledgement("Download request unconfirmed.")
-            // Re-read status straight after so the UI reflects the new phase (DOWNLOAD-STARTED/PROGRESS).
-            val resp = client.api.otaVersion(
-                "$base/overseas-app/ota/os/versionV2",
-                com.openzeekr.app.net.model.OtaVersionRequest(
-                    modelCode = info.appYearCode.orEmpty(),
-                    seriesCode = seriesCode,
-                    vehicleModelNo = seriesCode,
+        }
+
+    suspend fun install(vehicle: Vehicle, shown: OtaStatus, now: Boolean, scheduledTime: String? = null) =
+        change(vehicle, shown, OtaStatus::canInstall) { status ->
+            if (!now) require(!scheduledTime.isNullOrBlank()) { "Choose an installation time." }
+            client.api.otaInstallation(
+                "$base/installation",
+                OtaInstallRequest(
+                    availableAssignmentId = requireNotNull(status.availableAssignmentId),
+                    installationOperation = if (now) "INSTALL" else "SCHEDULE_INSTALL",
+                    installationOrderId = requireNotNull(status.installationOrderId),
+                    scheduledTime = if (now) null else scheduledTime,
+                    vehicleCurrentVersion = status.currentVersion.orEmpty(),
+                    vehicleModelNo = series,
+                    vehicleTargetVersion = status.targetVersion.orEmpty(),
                     vehicleVin = vin,
                 ),
                 VehicleRequest(vin),
-            )
-            resp.requireAcknowledgement("Vehicle update status unavailable.")
-            com.openzeekr.app.net.model.Ota.parse(resp.data)
-        }
-    }
-
-    /**
-     * Install the downloaded update. [now] = "Install now" (installationOperation INSTALL, scheduledTime
-     * null); else "Schedule install" (SCHEDULE_INSTALL) at [scheduledTime] ("yyyy-MM-dd HH:mm:ss", local).
-     * NO confirm call - the disclaimer is a client-side gate; this one POST schedules/starts it. Reads the
-     * current versionV2 first for the assignment id / order id / versions the body needs. Returns the fresh
-     * status after. The car does the actual flash; HTTP 200 just means the command was accepted.
-     */
-    suspend fun install(vin: String, now: Boolean, scheduledTime: String? = null): CallResult<com.openzeekr.app.net.model.OtaStatus> =
-        withContext(Dispatchers.IO) {
-            guarded {
-                val cfg = store.current()
-                require(vin.isNotBlank() && vin == cfg.vin) { "The selected vehicle changed." }
-                if (!now) require(!scheduledTime.isNullOrBlank()) { "No scheduled time" }
-                val all = VehicleGarage.parseAll(client.api.vehicleList(needSharedCar = true).data)
-                val info = requireNotNull(all.firstOrNull { it.vin == vin }) { "The selected vehicle is missing from your garage." }
-                val seriesCode = info.appModelCode.orEmpty()
-                val base = cfg.azureHost.trimEnd('/')
-                val versionUrl = "$base/overseas-app/ota/os/versionV2"
-                suspend fun check() = com.openzeekr.app.net.model.Ota.parse(
-                    client.api.otaVersion(
-                        versionUrl,
-                        com.openzeekr.app.net.model.OtaVersionRequest(
-                            modelCode = info.appYearCode.orEmpty(),
-                            seriesCode = seriesCode, vehicleModelNo = seriesCode, vehicleVin = vin,
-                        ),
-                        VehicleRequest(vin),
-                    ).also { it.requireAcknowledgement("Vehicle update status unavailable.") }.data
-                )
-                val st = check()
-                val assignId = requireNotNull(st.availableAssignmentId) { "No assignment to install" }
-                val orderId = requireNotNull(st.installationOrderId) { "No installation order" }
-                client.api.otaInstallation(
-                    "$base/overseas-app/ota/os/installation",
-                    com.openzeekr.app.net.model.OtaInstallRequest(
-                        availableAssignmentId = assignId,
-                        installationOperation = if (now) "INSTALL" else "SCHEDULE_INSTALL",
-                        installationOrderId = orderId,
-                        scheduledTime = if (now) null else scheduledTime,
-                        vehicleCurrentVersion = st.currentVersion.orEmpty(),
-                        vehicleModelNo = seriesCode,
-                        vehicleTargetVersion = st.targetVersion.orEmpty(),
-                        vehicleVin = vin,
-                    ),
-                    VehicleRequest(vin),
-                ).requireAcknowledgement("Installation request unconfirmed.")
-                check()   // re-read so the UI reflects INSTALLATION-CONSENT-* immediately
-            }
+            ).requireAcknowledgement("Installation request unconfirmed.")
         }
 
-    /**
-     * Cancel/abort the current assignment (ota/os/cancel). Dev tool to clear a STUCK install: when the car
-     * has finished but the cloud is frozen mid-install (synchronizeStatus=NOK, newStatus INSTALLATION-*),
-     * remote control stays blocked. Cancel aborts the assignment so the cloud can re-sync. Does NOT finalize
-     * the update. Returns the fresh status after. Reads versionV2 first for the assignment id / order / versions.
-     */
-    suspend fun cancel(vin: String): CallResult<com.openzeekr.app.net.model.OtaStatus> = withContext(Dispatchers.IO) {
-        guarded {
-            val cfg = store.current()
-            require(vin.isNotBlank() && vin == cfg.vin) { "The selected vehicle changed." }
-            val all = VehicleGarage.parseAll(client.api.vehicleList(needSharedCar = true).data)
-            val info = requireNotNull(all.firstOrNull { it.vin == vin }) { "The selected vehicle is missing from your garage." }
-            val seriesCode = info.appModelCode.orEmpty()
-            val base = cfg.azureHost.trimEnd('/')
-            val versionUrl = "$base/overseas-app/ota/os/versionV2"
-            suspend fun check() = com.openzeekr.app.net.model.Ota.parse(
-                client.api.otaVersion(
-                    versionUrl,
-                    com.openzeekr.app.net.model.OtaVersionRequest(
-                        modelCode = info.appYearCode.orEmpty(),
-                        seriesCode = seriesCode, vehicleModelNo = seriesCode, vehicleVin = vin,
-                    ),
-                    VehicleRequest(vin),
-                ).also { it.requireAcknowledgement("Vehicle update status unavailable.") }.data
-            )
-            val st = check()
-            val assignId = requireNotNull(st.availableAssignmentId) { "No assignment to cancel" }
-            val orderId = requireNotNull(st.installationOrderId) { "No installation order" }
+    suspend fun cancel(vehicle: Vehicle, shown: OtaStatus) =
+        change(vehicle, shown, OtaStatus::canCancel) { status ->
             client.api.otaCancel(
-                "$base/overseas-app/ota/os/cancel",
-                com.openzeekr.app.net.model.OtaCancelRequest(
-                    availableAssignmentId = assignId,
-                    installationOrderId = orderId,
-                    vehicleCurrentVersion = st.currentVersion.orEmpty(),
-                    vehicleModelNo = seriesCode,
-                    vehicleTargetVersion = st.targetVersion.orEmpty(),
+                "$base/cancel",
+                OtaCancelRequest(
+                    availableAssignmentId = requireNotNull(status.availableAssignmentId),
+                    installationOrderId = requireNotNull(status.installationOrderId),
+                    vehicleCurrentVersion = status.currentVersion.orEmpty(),
+                    vehicleModelNo = series,
+                    vehicleTargetVersion = status.targetVersion.orEmpty(),
                     vehicleVin = vin,
                 ),
                 VehicleRequest(vin),
             ).requireAcknowledgement("Cancellation request unconfirmed.")
-            check()
         }
-    }
 }
 
 /**

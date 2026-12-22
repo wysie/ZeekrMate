@@ -5,7 +5,7 @@ import java.util.Locale
 
 /** Text for display only. Routing, channel selection and message identity use the original event. */
 private val switchReport = Regex(
-    """\b(?:the\s+)?switch\s+is\s+(on|off)[.!]?$""",
+    """\b(?:the\s+)?switch\s+(?:(?:is|turned|was turned)\s+)?(on|off)[.!]?$""",
     RegexOption.IGNORE_CASE,
 )
 private val failedActivation = Regex(
@@ -45,11 +45,15 @@ fun messageQuery(url: String?): Map<String, String> =
 
 /** Apply after formatting, so a matched receipt or an informative warning still reaches the owner. */
 internal fun InboxMessage.isUnnamedSwitchNotice() =
-    body.isNullOrBlank() && (title == "A vehicle setting is on" || title == "A vehicle setting is off")
+    unidentifiedSwitch
 
 fun InboxMessage.forDisplay(receiptName: (SwitchEvent) -> String? = { null }): InboxMessage {
-    val heading = title.orEmpty().trim()
-    val detail = body.orEmpty().trim()
+    val rawTitle = title.orEmpty().trim()
+    // Some data pushes put the entire switch report in the title. A nonempty
+    // body can carry a warning, so never discard it to extract a headline.
+    val titleOnly = body.isNullOrBlank() && switchReport.containsMatchIn(rawTitle)
+    val heading = if (titleOnly) "" else rawTitle
+    val detail = if (titleOnly) rawTitle else body.orEmpty().trim()
     val operation = heading.equals("Operation log", true)
     val generic = operation || heading.isEmpty() || heading.equals("Zeekr", true) ||
         heading.equals("Vehicle activity", true) || heading.equals("Information", true)
@@ -70,8 +74,13 @@ fun InboxMessage.forDisplay(receiptName: (SwitchEvent) -> String? = { null }): I
         }
         val onOff = state.groupValues[1].lowercase(Locale.ROOT)
         return copy(
-            title = "${setting ?: "A vehicle setting"} is $onOff",
+            title = when {
+                setting != null -> "$setting is $onOff"
+                event.reportCodes.isNotEmpty() && event.reportCodes.all { it.startsWith("RSM_") } -> "Vehicle mode turned $onOff"
+                else -> "Setting turned $onOff"
+            },
             body = null,
+            unidentifiedSwitch = setting == null,
         )
     }
     if (!operation) return this

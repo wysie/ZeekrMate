@@ -479,6 +479,8 @@ internal fun AppRoot(
                             Tab.SCHEDULE -> key(cfg.vin) { ScheduleScreen(deps, snackbar, m) }
                             Tab.KEY -> androidx.compose.foundation.layout.Box(m) {
                                 SetupScreen(
+                                    history = deps.proximity.history,
+                                    insideExclusion = deps.parkedInKeyExclusion.collectAsState().value,
                                     provisioning = deps.provisioning,
                                     ble = deps.ble,
                                     config = deps.config,

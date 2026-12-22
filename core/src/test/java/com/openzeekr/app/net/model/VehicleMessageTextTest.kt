@@ -12,7 +12,7 @@ class VehicleMessageTextTest {
 
     @Test fun unnamedSwitchDoesNotBorrowAControlFromTheVehicleCategory() {
         val display = message().copy(categoryHints = listOf("VEHICLE")).forDisplay()
-        assertEquals("A vehicle setting is on", display.title)
+        assertEquals("Setting turned on", display.title)
         assertNull(display.body)
     }
 
@@ -21,7 +21,7 @@ class VehicleMessageTextTest {
             val display = message(body = "The switch is $direction.").copy(
                 switchEvent = switchEvent(mapOf("titleCode" to "RSM_1_1")),
             ).forDisplay()
-            assertEquals("A vehicle setting is $direction", display.title)
+            assertEquals("Vehicle mode turned $direction", display.title)
             assertEquals(true, display.isUnnamedSwitchNotice())
         }
         assertEquals(false, message(title = "Sentry mode").forDisplay().isUnnamedSwitchNotice())
@@ -55,7 +55,7 @@ class VehicleMessageTextTest {
             return message().copy(switchEvent = hints).forDisplay().title
         }
         assertEquals("Sentry is on", withMode(6))
-        assertEquals("A vehicle setting is on", withMode(123456))
+        assertEquals("Setting turned on", withMode(123456))
     }
 
     @Test fun ambiguousMetadataAndUnrelatedUrlPathsCannotIdentifyASwitch() {
@@ -65,7 +65,7 @@ class VehicleMessageTextTest {
             "zeekr-overseas://sentry?data=%invalid",
             "zeekr-overseas://message?controlName=Fridge&data=%7B%22controlName%22%3A%22Sentry%22%7D",
         )) {
-            assertEquals("A vehicle setting is on", message().copy(redirectUrl = url).forDisplay().title)
+            assertEquals("Setting turned on", message().copy(redirectUrl = url).forDisplay().title)
         }
     }
 
@@ -78,7 +78,7 @@ class VehicleMessageTextTest {
         val feature = switchEvent(mapOf("feature" to """{"rsm":"6"}""", "titleCode" to "RSM_1_1"))
         assertEquals("Sentry is on", message().copy(switchEvent = feature).forDisplay().title)
         val mixed = switchEvent(mapOf("serviceId" to "ZAF", "feature" to """{"AC":true,"SH.11":true}"""))
-        assertEquals("A vehicle setting is on", message().copy(switchEvent = mixed).forDisplay().title)
+        assertEquals("Setting turned on", message().copy(switchEvent = mixed).forDisplay().title)
     }
 
     @Test fun exactReceiptsDisambiguateSharedCodesOnlyForTheirVehicleAccountAndLifetime() {
@@ -94,27 +94,59 @@ class VehicleMessageTextTest {
         val first = "operationId" to "first"
         assertEquals("Sentry is on", display(vin, first))
         assertEquals("Comfort mode is on", display(vin, "operationId" to "second"))
-        assertEquals("A vehicle setting is on", display(vin, "messageId" to "first"))
-        assertEquals("A vehicle setting is on", display(vin, first, account = "other"))
-        assertEquals("A vehicle setting is on", display("vin" to "other", first))
-        assertEquals("A vehicle setting is on", display(first))
-        assertEquals("A vehicle setting is on", display(vin, first, "controlName" to "Fridge"))
-        assertEquals("A vehicle setting is on", display(vin, first, "feature" to """{"rsm":"45"}"""))
+        assertEquals("Vehicle mode turned on", display(vin, "messageId" to "first"))
+        assertEquals("Vehicle mode turned on", display(vin, first, account = "other"))
+        assertEquals("Vehicle mode turned on", display("vin" to "other", first))
+        assertEquals("Vehicle mode turned on", display(first))
+        assertEquals("Vehicle mode turned on", display(vin, first, "controlName" to "Fridge"))
+        assertEquals("Vehicle mode turned on", display(vin, first, "feature" to """{"rsm":"45"}"""))
         receipts.record("account", "car", "first", "Defrost")
-        assertEquals("A vehicle setting is on", display(vin, first))
+        assertEquals("Vehicle mode turned on", display(vin, first))
         clock += 16 * 60_000
-        assertEquals("A vehicle setting is on", display(vin, "operationId" to "second"))
+        assertEquals("Vehicle mode turned on", display(vin, "operationId" to "second"))
     }
 
     @Test fun aLockCannotExplainAnAnonymousSwitchEvenIfItJustHappened() {
         val receipts = SwitchReceipts { 100L }
         receipts.record("owner", "car", "lock-id", Command.LOCK.switchName(emptyList()))
         val event = switchEvent(mapOf("vin" to "car", "operationId" to "lock-id", "titleCode" to "RSM_1_1"))
-        assertEquals("A vehicle setting is on", message().copy(switchEvent = event)
+        assertEquals("Vehicle mode turned on", message().copy(switchEvent = event)
             .forDisplay { receipts.lookup("owner", it) }.title)
         assertEquals("Sentry", Command.SENTINEL_ON.switchName(emptyList()))
         assertEquals("Fridge", Command.FRIDGE_ADVANCED_ON.switchName(emptyList()))
         assertNull(Command.CLIMATE_ZAF.switchName(listOf(ServiceParameter("AC","true"), ServiceParameter("DF","true"))))
+    }
+
+    @Test fun titleOnlySwitchNotificationsStillNeedANameAndCannotHideWarnings() {
+        val notice = message(title = "The switch is off", body = "")
+        assertEquals(true, notice.forDisplay().isUnnamedSwitchNotice())
+        assertEquals("Sentry is off", notice.copy(switchEvent = switchEvent(mapOf("rsm" to "6"))).forDisplay().title)
+        val warning = notice.copy(body = "Check the car.")
+        assertEquals(warning, warning.forDisplay())
+    }
+
+    @Test fun wrappedControlParametersIdentifyOneFeatureWithoutGuessing() {
+        val payloads = listOf(
+            """{"feature":{"setting":{"serviceParameters":{"rsm":6}}}}""" to "Sentry",
+            """{"setting":{"rsm":"6"}}""" to "Sentry",
+            """{"serviceId":"ZAF","setting":{"serviceParameters":[{"SV.11":true}]}}""" to "Seat ventilation",
+        )
+        for ((payload, name) in payloads) {
+            val event = switchEvent(mapOf("data" to payload))
+            val display = message(body = "The switch was turned on.").copy(switchEvent = event).forDisplay()
+            assertEquals("$name is on", display.title)
+            assertEquals(false, display.isUnnamedSwitchNotice())
+        }
+        val conflict = switchEvent(mapOf("vin" to "one", "feature" to """{"vehicleVin":"two","rsm":6}"""))
+        assertEquals(true, message().copy(switchEvent = conflict).forDisplay().isUnnamedSwitchNotice())
+    }
+
+    @Test fun switchDiagnosticsKeepOnlyAllowlistedHintsAndNoIdentifiers() {
+        val event = SwitchEvent(setOf("private"), setOf("vehicle-private"), setOf("operation-private"),
+            setOf("mode-private"), setOf("RSM_1_1", "private"))
+        val text = com.openzeekr.app.net.HttpLog.scrub(event.diagnosticSummary())
+        assertEquals(true, text.contains("RSM_1_1"))
+        assertEquals(false, text.contains("private"))
     }
 
     @Test fun failureKeepsTheReasonAndDoesNotBecomeASuccess() {

@@ -303,6 +303,7 @@ class Deps(context: Context) {
         // Also capture an already connected key when the owner enables Bluetooth logging.
         appScope.launch {
             combine(ble.state, config.config) { state, cfg ->
+                proximity.history.clearIfKeyChanged()
                 if (cfg.logBle && state == DkBleManager.State.SESSION_READY) ble.session.establishedVin else null
             }.distinctUntilChanged().collect { vin ->
                 if (vin != null) logPassiveEntry(PassiveEvent.SESSION_READY, vin)

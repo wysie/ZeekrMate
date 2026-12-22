@@ -1,6 +1,7 @@
 package com.openzeekr.app.ble
 
 import android.content.Context
+import kotlinx.coroutines.flow.first
 import com.openzeekr.app.wear.WearLinkArbiter
 import android.os.SystemClock
 import com.openzeekr.app.config.ConfigStore
@@ -39,13 +40,15 @@ class WalkAwayControllerTest {
     private var stopId: String? = null
     private var alert = ""
 
-    private fun exercise(block: TestScope.(ProximityController) -> Unit) = runTest {
-        val key = PassiveKeyTarget(cfg.userId, cfg.accountUuid, cfg.baseUrl, cfg.vin, "phone", "key")
+    private val key = PassiveKeyTarget(cfg.userId, cfg.accountUuid, cfg.baseUrl, cfg.vin, "phone", "key")
+    private fun exercise(block: suspend TestScope.(ProximityController) -> Unit) = runTest {
         val radio = mock(DkBleManager::class.java)
         val session = mock(RealDkSession::class.java)
         val motion = mock(MotionMonitor::class.java)
         val store = mock(ConfigStore::class.java)
         doReturn(cfg).`when`(store).current()
+        doReturn(MutableStateFlow(cfg)).`when`(store).config
+        doReturn(MutableStateFlow(false)).`when`(radio).presence
         doReturn(session).`when`(radio).session
         doReturn(link).`when`(radio).state
         doReturn(MutableStateFlow(true)).`when`(radio).adapterEnabled
@@ -80,7 +83,7 @@ class WalkAwayControllerTest {
         }
     }
 
-    @Test fun watchHandoverDoesNotLockButNextRealDepartureDoes() = exercise {
+    @Test fun watchHandoverDoesNotLockButNextRealDepartureDoes() = exercise { controller ->
         rssi = -55
         cloud = ProximityController.LockState(false, emptyList())
         runCurrent()
@@ -96,6 +99,7 @@ class WalkAwayControllerTest {
         link.value = DkBleManager.State.IDLE
         advanceTimeBy(8_000)
         assertEquals(1, cloudLocks)
+        assertEquals(AutomaticKeyEvent.Outcome.LOCK_VERIFIED, controller.history.forKey(key).first().single().outcome)
     }
 
     @Test fun rejectedConnectedLockAndFallbackWarnTheOwner() = exercise {
@@ -109,7 +113,7 @@ class WalkAwayControllerTest {
         assertEquals("Lock unconfirmed", alert)
     }
 
-    @Test fun rejectedLinkLossLockWarnsTheOwner() = exercise {
+    @Test fun rejectedLinkLossLockWarnsTheOwner() = exercise { controller ->
         reject = true
         rssi = -55
         runCurrent()
@@ -117,6 +121,9 @@ class WalkAwayControllerTest {
         advanceTimeBy(8_000)
         assertEquals(1, cloudLocks)
         assertEquals("Lock unconfirmed", alert)
+        val event = controller.history.forKey(key).first().single()
+        assertEquals(AutomaticKeyEvent.Trigger.LINK_LOSS, event.trigger)
+        assertEquals(AutomaticKeyEvent.Outcome.LOCK_UNCONFIRMED, event.outcome)
     }
 
     private fun TestScope.walkAwayWithOpenDoor(controller: ProximityController): String {
@@ -231,6 +238,7 @@ class WalkAwayControllerTest {
         advanceTimeBy(10_000)
         assertEquals(0, bluetoothLocks)
         assertEquals(0, cloudLocks)
+        assertEquals(AutomaticKeyEvent.Outcome.EXCLUDED, controller.history.forKey(key).first().single().outcome)
     }
 
     @Test fun freshCloudUnlockWinsOverEarlierBluetoothLock() = exercise {

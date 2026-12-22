@@ -1,6 +1,7 @@
 package com.openzeekr.app.ble
 
 import android.content.Context
+import kotlinx.coroutines.flow.first
 import android.os.SystemClock
 import com.openzeekr.app.ble.MotionMonitor.Motion
 import com.openzeekr.app.config.ConfigStore
@@ -32,6 +33,9 @@ class ApproachControllerTest {
     private var lastStepAtMs = 0L
     private var resets = 0
     private var samples = 0
+    private var idleChecks = 0
+    private val presence = MutableStateFlow(false)
+    private val key = PassiveKeyTarget(cfg.userId, cfg.accountUuid, cfg.baseUrl, cfg.vin, "phone", "key")
     private var zoneDelay = 0L
     private var zoneChecks = 0
     private var statusReads = 0
@@ -51,14 +55,16 @@ class ApproachControllerTest {
         }), now)
     }
 
-    private fun exercise(initialAge: Long = 133_094, block: TestScope.(ProximityController) -> Unit) = runTest {
-        val key = PassiveKeyTarget(cfg.userId, cfg.accountUuid, cfg.baseUrl, cfg.vin, "phone", "key")
+    private fun exercise(initialAge: Long = 133_094, block: suspend TestScope.(ProximityController) -> Unit) = runTest {
         val store = mock(ConfigStore::class.java)
         doReturn(settings).`when`(store).config
         doAnswer { settings.value }.`when`(store).current()
         val radio = mock(DkBleManager::class.java)
         val session = mock(RealDkSession::class.java)
         doReturn(link).`when`(radio).state
+        doReturn(presence).`when`(radio).presence
+        doAnswer { presence.value }.`when`(radio).carInRange
+        doAnswer { idleChecks++; true }.`when`(radio).hasCredential
         doAnswer { resets++; link.value = DkBleManager.State.IDLE; Unit }.`when`(radio).disconnect()
         doReturn(session).`when`(radio).session
         doReturn(MutableStateFlow(true)).`when`(radio).adapterEnabled
@@ -157,10 +163,40 @@ class ApproachControllerTest {
         assertEquals(1, writes.size)
     }
 
-    @Test fun freshLockNeedsNoWait() = exercise(initialAge = 2_000) {
+    @Test fun noCarInRangeWaitsForAnEvent() = exercise { controller ->
+        link.value = DkBleManager.State.IDLE
+        advanceTimeBy(60_000)
+        assertEquals(0, samples)
+        assertEquals(0, statusReads)
+        assertFalse(controller.wakeLockNeeded.value)
+        assertEquals(1, idleChecks)
+        presence.value = true
+        runCurrent()
+        assertTrue(controller.wakeLockNeeded.value)
+        link.value = DkBleManager.State.SESSION_READY
+        advanceTimeBy(1_100)
+        assertTrue(samples > 0)
+    }
+
+    @Test fun idlePresenceWaitEndsWhenScanOffloadIsDisabled() = exercise { controller ->
+        link.value = DkBleManager.State.IDLE
+        advanceTimeBy(2_000)
+        assertFalse(controller.wakeLockNeeded.value)
+        settings.value = cfg.copy(presenceOffloadEnabled = false)
+        runCurrent()
+        assertTrue(controller.wakeLockNeeded.value)
+        assertEquals(0, statusReads)
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun freshLockNeedsNoWait() = exercise(initialAge = 2_000) { controller ->
         walkToDoor()
         assertEquals(listOf(7_200L), writes)
         assertEquals(0, statusReads)
+        val event = controller.history.forKey(key).first().single()
+        assertEquals(AutomaticKeyEvent.Trigger.APPROACH, event.trigger)
+        assertEquals(AutomaticKeyEvent.Outcome.UNLOCK_ACCEPTED, event.outcome)
+        assertTrue(controller.history.forKey(key.copy(vin = "other")).first().isEmpty())
     }
 
     @Test fun authenticationDuringAnApproachStartsFreshReadsImmediately() = exercise(initialAge = 1_000) { controller ->
@@ -558,10 +594,11 @@ class ApproachControllerTest {
         assertEquals(1, writes.size)
     }
 
-    @Test fun staleServerResponseCannotUnlockOrStartAPollLoop() = exercise {
+    @Test fun staleServerResponseCannotUnlockOrStartAPollLoop() = exercise { controller ->
         readStatus = { parkedReport(age = 88_703) }
         walkToDoor()
         advanceTimeBy(12_000)
+        assertEquals(AutomaticKeyEvent.Outcome.STALE, controller.history.forKey(key).first().single().outcome)
         assertEquals(1, statusReads)
         assertTrue(writes.isEmpty())
     }
@@ -768,6 +805,7 @@ class ApproachControllerTest {
         advanceTimeBy(1_000)
         assertTrue(queued)
         assertTrue(writes.isEmpty())
+        assertEquals(AutomaticKeyEvent.Outcome.MANUAL, controller.history.forKey(key).first().single().outcome)
     }
 
     @Test fun manualLockAtDoorSupersedesDelayedUnlock() = exercise { controller ->

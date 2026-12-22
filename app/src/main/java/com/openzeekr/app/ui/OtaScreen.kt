@@ -38,6 +38,10 @@ import com.openzeekr.app.Deps
 import com.openzeekr.app.R
 import com.openzeekr.app.net.model.OtaStatus
 import com.openzeekr.app.remote.CallResult
+import com.openzeekr.app.remote.OtaRepository
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.openzeekr.app.ui.theme.Brand
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -48,6 +52,33 @@ private const val OTA_POLL_MS = 10_000L
  *  so the card updates without a manual Refresh (20 x 5s ~= 100s, covers the CONSENT -> PENDING -> STARTED ramp). */
 private const val POST_ACTION_POLL_MS = 5_000L
 private const val POST_ACTION_POLLS = 20
+
+internal data class OtaFollowUp(
+    val before: OtaStatus,
+    val action: Action,
+    val scheduledTime: String? = null,
+) {
+    enum class Action { INSTALL, SCHEDULE, CANCEL }
+
+    fun finished(status: OtaStatus?): Boolean {
+        if (status == null) return false
+        if (status.installed || status.failed || status.availableAssignmentId != before.availableAssignmentId ||
+            status.installationOrderId != before.installationOrderId) return true
+        return when (action) {
+            Action.INSTALL -> status.installing
+            Action.SCHEDULE -> status.installing || (status.installScheduled &&
+                (!before.installScheduled || status.scheduledTime == scheduledTime || status.scheduledTime != before.scheduledTime))
+            Action.CANCEL -> !status.installActioned && !status.canCancel
+        }
+    }
+}
+
+@Composable
+internal fun installDisclaimer(status: OtaStatus): String {
+    val seconds = status.totalInstallationTimeSec
+    return if (seconds == null || seconds <= 0L) stringResource(R.string.ota_duration_unknown)
+    else stringResource(R.string.ota_disclaimer, (seconds / 60).coerceAtLeast(1L))
+}
 
 /** Friendly label for the stock OTA `newStatus` (hyphen or underscore form; see stock enum `rf/b`). */
 private fun phaseLabel(context: Context, newStatus: String?): String = when (newStatus?.trim()?.uppercase()?.replace('-', '_')) {
@@ -85,75 +116,101 @@ private fun phaseLabel(context: Context, newStatus: String?): String = when (new
 @Composable
 fun OtaScreen(deps: Deps, modifier: Modifier = Modifier) {
     val config by deps.config.config.collectAsState()
-    androidx.compose.runtime.key(config.vin, config.accountUuid) {
-        VehicleOtaScreen(deps, config.vin, modifier)
+    val vehicle = OtaRepository.Vehicle(config.vin, config.accountUuid, config.userId)
+    androidx.compose.runtime.key(vehicle) {
+        VehicleOtaScreen(deps, vehicle, modifier)
     }
 }
 
 @Composable
-private fun VehicleOtaScreen(deps: Deps, vin: String, modifier: Modifier) {
+private fun VehicleOtaScreen(deps: Deps, vehicle: OtaRepository.Vehicle, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
     var checking by remember { mutableStateOf(false) }
     var downloading by remember { mutableStateOf(false) }
     var installing by remember { mutableStateOf(false) }
     var cancelling by remember { mutableStateOf(false) }
-    var disclaimerAccepted by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<OtaStatus?>(null) }
-    var showCancelConfirm by remember(status?.availableAssignmentId, status?.canCancel) { mutableStateOf(false) }
+    // Capture the offer rendered with these controls, even if a reply arrives before the next frame.
+    val reviewed = status
+    var disclaimerAccepted by remember { mutableStateOf(false) }
+    var showCancelConfirm by remember { mutableStateOf(false) }
+    var refreshing by remember { mutableStateOf(false) }
+    var followUp by remember { mutableStateOf<OtaFollowUp?>(null) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    fun isBusy() = checking || downloading || installing || cancelling || refreshing || followUp != null
     var error by remember { mutableStateOf<String?>(null) }
-    // When the cloud last answered a check (shown by the Studio look only).
+    // Time of the last successful read.
     var checkedAt by remember { mutableStateOf<Long?>(null) }
 
-    suspend fun refresh() {
-        when (val r = deps.ota.checkUpdate(vin)) {
-            is CallResult.Ok -> { status = r.value; error = null; checkedAt = System.currentTimeMillis() }
-            is CallResult.Err -> { error = context.getString(R.string.ota_err_check, r.message) }
+    fun currentOffer() = reviewed?.takeIf { it.actionState == status?.actionState && !isBusy() }
+
+    fun display(updated: OtaStatus) {
+        if (status?.actionState != updated.actionState) {
+            disclaimerAccepted = false
+            showCancelConfirm = false
         }
+        status = updated
+        error = null
+        checkedAt = System.currentTimeMillis()
+    }
+
+    suspend fun refresh() {
+        if (refreshing || installing || downloading || cancelling) return
+        refreshing = true
+        try {
+            when (val r = deps.ota.checkUpdate(vehicle)) {
+                is CallResult.Ok -> display(r.value)
+                is CallResult.Err -> {
+                    disclaimerAccepted = false
+                    showCancelConfirm = false
+                    error = context.getString(R.string.ota_err_check, r.message)
+                }
+            }
+        } finally { refreshing = false }
     }
 
     // The Refresh button (both looks).
     fun doRefresh() {
+        if (isBusy()) return
         checking = true; error = null
         scope.launch { refresh(); checking = false }
     }
 
     // Manual download kick (both looks).
     fun doStartDownload() {
+        val shown = currentOffer()?.takeIf { it.canStartDownload } ?: return
         downloading = true; error = null
         scope.launch {
-            when (val r = deps.ota.startDownload(vin)) {
-                is CallResult.Ok -> { status = r.value; error = null }
+            when (val r = deps.ota.startDownload(vehicle, shown)) {
+                is CallResult.Ok -> display(r.value)
                 is CallResult.Err -> error = context.getString(R.string.ota_err_download_start, r.message)
             }
             downloading = false
         }
     }
 
-    fun doInstall(now: Boolean, scheduledTime: String?) {
+    fun doInstall(shown: OtaStatus, now: Boolean, scheduledTime: String?) {
+        if (isBusy() || !shown.canInstall || shown.actionState != status?.actionState || (now && !disclaimerAccepted)) return
+        disclaimerAccepted = false
         installing = true; error = null
         scope.launch {
-            when (val r = deps.ota.install(vin, now = now, scheduledTime = scheduledTime)) {
-                is CallResult.Ok -> { status = r.value; error = null }
+            when (val r = deps.ota.install(vehicle, shown, now = now, scheduledTime = scheduledTime)) {
+                is CallResult.Ok -> display(r.value)
                 is CallResult.Err -> error = if (now) context.getString(R.string.ota_err_install_start, r.message)
                     else context.getString(R.string.ota_err_install_schedule, r.message)
             }
             installing = false
-            // The server takes ~20s to actually move the assignment (INSTALLATION-CONSENT-SCHEDULED ->
-            // GRANTED -> PENDING -> STARTED), so the install()'s immediate re-read comes back stale. Keep
-            // polling for a short window so the card updates on its own - no manual Refresh. Once the car
-            // is actively installing, the active-poll effect takes over; a schedule stops once confirmed.
-            if (error == null) repeat(POST_ACTION_POLLS) {
-                delay(POST_ACTION_POLL_MS)
-                refresh()
-                val s = status ?: return@repeat
-                if (s.active || s.installed || s.failed || (!now && s.installScheduled)) return@launch
+            if (error == null) {
+                val action = if (now) OtaFollowUp.Action.INSTALL else OtaFollowUp.Action.SCHEDULE
+                followUp = OtaFollowUp(shown, action, scheduledTime)
             }
         }
     }
 
     // Native date+time picker chain -> "yyyy-MM-dd HH:mm:ss" (the format stock sends for SCHEDULE_INSTALL).
     fun pickScheduleAndInstall() {
+        val shown = currentOffer()?.takeIf { it.canInstall } ?: return
         val cal = java.util.Calendar.getInstance()
         android.app.DatePickerDialog(
             context,
@@ -163,7 +220,11 @@ private fun VehicleOtaScreen(deps: Deps, vin: String, modifier: Modifier) {
                     { _, h, min ->
                         cal.set(y, m, d, h, min, 0)
                         val fmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
-                        doInstall(now = false, scheduledTime = fmt.format(cal.time))
+                        when {
+                            cal.timeInMillis <= System.currentTimeMillis() -> error = context.getString(R.string.ota_future_time)
+                            status?.actionState != shown.actionState || isBusy() -> error = context.getString(R.string.ota_review_again)
+                            else -> doInstall(shown, now = false, scheduledTime = fmt.format(cal.time))
+                        }
                     },
                     cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE), true,
                 ).show()
@@ -175,55 +236,52 @@ private fun VehicleOtaScreen(deps: Deps, vin: String, modifier: Modifier) {
     // DEV: abort the assignment to clear a STUCK install (car done but cloud frozen mid-install,
     // synchronizeStatus=NOK, blocking remote control). Aborts - does not finalize the update.
     fun doCancel() {
+        val shown = currentOffer()?.takeIf { it.canCancel && showCancelConfirm && deps.config.current().devMode } ?: return
+        showCancelConfirm = false
         cancelling = true; error = null
         scope.launch {
-            when (val r = deps.ota.cancel(vin)) {
-                is CallResult.Ok -> { status = r.value; error = null }
+            when (val r = deps.ota.cancel(vehicle, shown)) {
+                is CallResult.Ok -> display(r.value)
                 is CallResult.Err -> error = context.getString(R.string.ota_err_cancel, r.message)
             }
             cancelling = false
-            // Poll briefly - the cloud takes a moment to drop out of the INSTALLATION-* state after a cancel.
-            if (error == null) repeat(POST_ACTION_POLLS) {
-                delay(POST_ACTION_POLL_MS)
-                refresh()
-                val s = status ?: return@repeat
-                if (!s.installActioned && !s.installing) return@launch
+            if (error == null) followUp = OtaFollowUp(shown, OtaFollowUp.Action.CANCEL)
+        }
+    }
+
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            refresh()
+            com.openzeekr.app.push.OtaStatusBus.events.collect { event ->
+                // Pushes carry no assignment identity. Refresh instead of applying an
+                // old phase to a newer package. A concurrent read already covers it.
+                if (event.vin == null || event.vin == vehicle.vin) refresh()
             }
         }
     }
 
-    // Load the current status when the tab opens - the update card should populate on its own, no tap needed.
-    LaunchedEffect(Unit) {
-        checking = true
-        refresh()
-        checking = false
-    }
-
-    // Auto-poll while the car is actively working (downloading OR installing), so the phase/percent track
-    // the whole update without re-tapping. Scheduled-but-not-started installs don't poll (could be hours off).
-    LaunchedEffect(status?.active) {
-        while (status?.active == true) {
-            delay(OTA_POLL_MS)
-            refresh()
+    // A single visible-screen loop owns both cadences. Stop fast checks when the
+    // cloud acknowledges the request, and never run a second loop alongside it.
+    LaunchedEffect(lifecycle, status?.active, followUp) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val action = followUp
+            if (action != null) {
+                repeat(POST_ACTION_POLLS) {
+                    if (action.finished(status)) { followUp = null; return@repeatOnLifecycle }
+                    delay(POST_ACTION_POLL_MS)
+                    refresh()
+                }
+                if (!action.finished(status)) error = context.getString(R.string.ota_check_again)
+                followUp = null
+            } else while (status?.active == true) {
+                delay(OTA_POLL_MS)
+                refresh()
+            }
         }
     }
 
-    // LIVE updates: the car's OTA status pushes (FCM) arrive several seconds ahead of versionV2 polling, so
-    // track them for an instant, lag-free lifecycle. The push is authoritative for the phase/percent; we
-    // still re-fetch to keep versions / release notes / assignment info current. Filtered to the active car.
     val cfg by deps.config.config.collectAsState()
-    LaunchedEffect(Unit) {
-        com.openzeekr.app.push.OtaStatusBus.events.collect { e ->
-            if (e.vin != null && e.vin != cfg.vin) return@collect
-            refresh()
-            val pct = e.reason?.trim()?.toDoubleOrNull()?.toInt()?.takeIf { it in 0..100 }
-            status = status?.copy(
-                newStatus = e.status ?: status?.newStatus,
-                scheduledTime = e.scheduledTime ?: status?.scheduledTime,
-                progressPercent = pct ?: status?.progressPercent,
-            )
-        }
-    }
+    val busy = isBusy()
 
     // Studio: its own layout over the same state and the same calls (OtaStudio.kt).
     if (Brand.isStudio) StudioOta(
@@ -232,17 +290,17 @@ private fun VehicleOtaScreen(deps: Deps, vin: String, modifier: Modifier) {
             phase = phaseLabel(context, status?.newStatus),
             checkedAt = checkedAt?.let { android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(it)) },
             error = error,
-            checking = checking, downloading = downloading, installing = installing, cancelling = cancelling,
+            checking = checking || (refreshing && status == null), downloading = downloading, installing = installing, cancelling = cancelling,
             disclaimerAccepted = disclaimerAccepted,
-            devMode = cfg.devMode,
+            devMode = cfg.devMode, refreshing = refreshing, confirming = followUp != null,
         ),
         StudioOtaActions(
             onRefresh = { doRefresh() },
             onStartDownload = { doStartDownload() },
-            onDisclaimer = { disclaimerAccepted = it },
-            onInstallNow = { doInstall(now = true, scheduledTime = null) },
+            onDisclaimer = { disclaimerAccepted = it && currentOffer()?.canInstall == true },
+            onInstallNow = { reviewed?.let { doInstall(it, now = true, scheduledTime = null) } },
             onSchedule = { pickScheduleAndInstall() },
-            onCancelUpdate = { showCancelConfirm = true },
+            onCancelUpdate = { if (currentOffer()?.canCancel == true) showCancelConfirm = true },
         ),
         modifier,
     ) else Column(
@@ -250,6 +308,7 @@ private fun VehicleOtaScreen(deps: Deps, vin: String, modifier: Modifier) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         SectionHeader(stringResource(R.string.ota_section_title))
+        if (followUp != null) Text(stringResource(R.string.ota_confirming), color = Brand.accent)
 
         // Status card.
         CockpitCard {
@@ -295,8 +354,8 @@ private fun VehicleOtaScreen(deps: Deps, vin: String, modifier: Modifier) {
                         // STARTED with no percent yet - indeterminate until *_PROGRESS reports one.
                         LinearProgressIndicator(Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)))
                     }
-                    s.totalInstallationTimeSec?.takeIf { s.downloading || s.readyToInstall }?.let {
-                        Text(stringResource(R.string.ota_est_install_time, it / 60), color = Brand.faint, fontSize = 11.sp)
+                    s.totalInstallationTimeSec?.takeIf { it > 0 && (s.downloading || s.readyToInstall) }?.let {
+                        Text(stringResource(R.string.ota_est_install_time, (it / 60).coerceAtLeast(1L)), color = Brand.faint, fontSize = 11.sp)
                     }
                     if (s.installing) Text(stringResource(R.string.ota_installing_warning),
                         color = Brand.faint, fontSize = 11.sp)
@@ -304,7 +363,10 @@ private fun VehicleOtaScreen(deps: Deps, vin: String, modifier: Modifier) {
 
                 // Install controls - the car has the package (ready) OR an install is already scheduled.
                 // From a scheduled state the same endpoint overrides it: Install now, or pick a new time.
-                if (s.readyToInstall || s.installScheduled) {
+                if ((s.readyToInstall || s.installScheduled) && !s.canInstall) {
+                    Text(stringResource(R.string.ota_missing_order), color = Brand.muted)
+                }
+                if (s.canInstall) {
                     Spacer(Modifier.height(8.dp))
                     if (s.installScheduled) {
                         s.scheduledTime?.takeIf { it.isNotBlank() }?.let {
@@ -313,17 +375,17 @@ private fun VehicleOtaScreen(deps: Deps, vin: String, modifier: Modifier) {
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        androidx.compose.material3.Checkbox(checked = disclaimerAccepted, onCheckedChange = { disclaimerAccepted = it })
-                        Text(stringResource(R.string.ota_disclaimer, (s.totalInstallationTimeSec ?: 0L) / 60),
+                        androidx.compose.material3.Checkbox(checked = disclaimerAccepted, onCheckedChange = { disclaimerAccepted = it && currentOffer()?.canInstall == true })
+                        Text(installDisclaimer(s),
                             color = Brand.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
                     }
                     // Install now needs the disclaimer (starts the flash immediately); rescheduling is for later
                     // so it isn't gated behind it.
                     PrimaryButton(if (installing) stringResource(R.string.ota_working) else stringResource(R.string.ota_install_now), Modifier.fillMaxWidth(),
-                        enabled = disclaimerAccepted && !installing) { doInstall(now = true, scheduledTime = null) }
+                        enabled = disclaimerAccepted && !busy) { reviewed?.let { doInstall(it, now = true, scheduledTime = null) } }
                     Spacer(Modifier.height(6.dp))
                     PrimaryButton(if (s.installScheduled) stringResource(R.string.ota_change_schedule) else stringResource(R.string.ota_schedule_install),
-                        Modifier.fillMaxWidth(), tint = Brand.muted, enabled = !installing) { pickScheduleAndInstall() }
+                        Modifier.fillMaxWidth(), tint = Brand.muted, enabled = !busy) { pickScheduleAndInstall() }
                 }
                 if (s.installed) {
                     Spacer(Modifier.height(6.dp))
@@ -344,7 +406,6 @@ private fun VehicleOtaScreen(deps: Deps, vin: String, modifier: Modifier) {
             }
             error?.let { Text(it, color = Brand.crit, fontSize = 12.5.sp) }
 
-            val busy = checking || downloading || installing
             PrimaryButton(if (checking) stringResource(R.string.ota_checking) else stringResource(R.string.ota_refresh), Modifier.fillMaxWidth(), enabled = !busy) {
                 doRefresh()
             }
@@ -358,17 +419,19 @@ private fun VehicleOtaScreen(deps: Deps, vin: String, modifier: Modifier) {
             // and only when there's an assignment to cancel. Destructive, so it confirms first.
             if (cfg.devMode && status?.canCancel == true) {
                 androidx.compose.material3.TextButton(
-                    onClick = { showCancelConfirm = true },
-                    enabled = !busy && !cancelling,
+                    onClick = { if (currentOffer()?.canCancel == true) showCancelConfirm = true },
+                    enabled = !busy,
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(if (cancelling) stringResource(R.string.ota_cancelling) else stringResource(R.string.ota_cancel_update_dev), color = Brand.crit, fontSize = 13.sp) }
             }
         }
     }
 
-    if (showCancelConfirm && status?.canCancel == true) {
+    if (showCancelConfirm && cfg.devMode && status?.canCancel == true) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { showCancelConfirm = false },
+            containerColor = Brand.surface,
+            shape = androidx.compose.material3.MaterialTheme.shapes.small,
             title = { Text(stringResource(R.string.ota_cancel_title)) },
             text = {
                 Text(
@@ -377,7 +440,7 @@ private fun VehicleOtaScreen(deps: Deps, vin: String, modifier: Modifier) {
                 )
             },
             confirmButton = {
-                androidx.compose.material3.TextButton(onClick = { showCancelConfirm = false; doCancel() }) {
+                androidx.compose.material3.TextButton(enabled = !busy, onClick = { doCancel() }) {
                     Text(stringResource(R.string.ota_cancel_confirm), color = Brand.crit)
                 }
             },

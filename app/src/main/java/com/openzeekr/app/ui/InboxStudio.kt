@@ -19,10 +19,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.NotificationsNone
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -60,9 +58,8 @@ internal class StudioInboxState(
     val hasUnread: Boolean,
     /** "Mark all read" is on its way to the server. */
     val markingAll: Boolean,
-    /** The message that is open, and its web link if it has one. */
+    /** The message that is open. */
     val open: InboxMessage?,
-    val openLink: String?,
 )
 
 internal class StudioInboxActions(
@@ -85,8 +82,8 @@ internal fun StudioInbox(s: StudioInboxState, a: StudioInboxActions, modifier: M
             backDescription = stringResource(R.string.inbox_cd_back),
             onBack = a.onBack,
             modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
-            trailing = { StudioIconButton(androidx.compose.material.icons.Icons.Filled.Refresh,
-                stringResource(R.string.carshare_reload), onClick = a.onReload) },
+            trailing = { StudioIconButton(Icons.Filled.Refresh,
+                stringResource(R.string.carshare_reload), enabled = !s.loading && !s.markingAll, onClick = a.onReload) },
             subtitle = when {
                 s.hasUnread -> stringResource(R.string.inbox_studio_has_unread)
                 s.messages.isNotEmpty() -> stringResource(R.string.inbox_studio_all_read)
@@ -99,7 +96,7 @@ internal fun StudioInbox(s: StudioInboxState, a: StudioInboxActions, modifier: M
             val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             LazyColumn(
                 Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 20.dp + navBar),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 20.dp + navBar),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (s.error != null && s.messages.isNotEmpty()) item {
@@ -140,23 +137,7 @@ internal fun StudioInbox(s: StudioInboxState, a: StudioInboxActions, modifier: M
         }
     }
 
-    s.open?.let { m ->
-        StudioSheet(
-            onDismiss = a.onClose,
-            title = m.title?.takeIf { it.isNotBlank() } ?: stringResource(R.string.inbox_message_fallback_title),
-            subtitle = m.timeMs?.let { inboxRelativeTime(ctx, it) },
-        ) {
-            m.body?.takeIf { it.isNotBlank() }?.let {
-                StudioCard { Text(it, fontSize = 14.5.sp, color = Brand.text) }
-            }
-            // Only a real web link is offered, and only on an explicit tap.
-            if (s.openLink != null) StudioButton(
-                stringResource(R.string.inbox_open_link), Modifier.fillMaxWidth(), icon = Icons.AutoMirrored.Filled.OpenInNew,
-                onClick = { a.onOpenLink(s.openLink) },
-            )
-            StudioButton(stringResource(R.string.inbox_close), Modifier.fillMaxWidth(), StudioButtonStyle.Tonal, onClick = a.onClose)
-        }
-    }
+    s.open?.let { MessageDetailSheet(it, a.onClose, a.onOpenLink) }
 }
 
 /** One message: what it is about (icon), the title, a preview that wraps, and when it came. */
@@ -166,13 +147,11 @@ private fun StudioMessageCard(m: InboxMessage, time: String?, onClick: () -> Uni
     val unread = stringResource(R.string.inbox_studio_unread_cd)
     StudioCard(padding = PaddingValues(14.dp), onClick = onClick) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(40.dp).clip(CircleShape).background(Brand.tint(tint)), contentAlignment = Alignment.Center) {
-                Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp))
-            }
+            Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        m.title ?: stringResource(R.string.inbox_message_fallback_title),
+                        m.title?.takeIf { it.isNotBlank() } ?: stringResource(R.string.inbox_message_fallback_title),
                         fontSize = 15.sp, fontWeight = if (m.read) FontWeight.SemiBold else FontWeight.Bold,
                         color = if (m.read) Brand.muted else Brand.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
@@ -181,7 +160,7 @@ private fun StudioMessageCard(m: InboxMessage, time: String?, onClick: () -> Uni
                     if (!m.read) Box(Modifier.size(9.dp).clip(CircleShape).background(Brand.accent).semantics { contentDescription = unread })
                 }
                 m.body?.let { Text(it, fontSize = 13.sp, color = Brand.muted, maxLines = 3, overflow = TextOverflow.Ellipsis) }
-                if (time != null) Text(time, fontSize = 12.sp, color = Brand.faint)
+                if (time != null) Text(time, fontSize = 12.sp, color = Brand.muted)
             }
         }
     }

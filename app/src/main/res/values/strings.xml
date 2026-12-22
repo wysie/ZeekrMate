@@ -131,18 +131,25 @@
     <string name="ota_err_download_start">Couldn\'t start the download (%1$s).</string>
     <string name="ota_section_title">Software updates</string>
     <string name="ota_vehicle_software">Vehicle software</string>
-    <string name="ota_check_subtitle">Check the cloud for a new software version for your car.</string>
+    <string name="ota_check_subtitle">Check for a newer version of your car’s software.</string>
+    <string name="ota_target_version" tools:ignore="MissingTranslation">Update version</string>
     <string name="ota_current_version">Current version</string>
     <string name="ota_unknown">Unknown</string>
     <string name="ota_update_available">Update available</string>
     <string name="ota_version_suffix">" - %1$s"</string>
     <string name="ota_up_to_date">Up to date</string>
     <string name="ota_percent">%1$d%%</string>
-    <string name="ota_est_install_time">Est. install time once downloaded: ~%1$d min</string>
+    <string name="ota_est_install_time">Estimated installation time · %1$d min</string>
     <string name="ota_installing_warning">Keep the car parked - it\'s installing and will be unavailable briefly.</string>
     <string name="ota_scheduled_for">Scheduled for %1$s</string>
     <string name="ota_scheduled_hint">You can install it now or pick a different time.</string>
-    <string name="ota_disclaimer">I understand that installing now takes the car offline for about %1$d min, and it should be parked.</string>
+    <string name="ota_duration_unknown" tools:ignore="MissingTranslation">I understand the car must stay parked and will be offline during installation.</string>
+    <string name="ota_missing_order" tools:ignore="MissingTranslation">Installation details are missing. Refresh to check again.</string>
+    <string name="ota_review_again" tools:ignore="MissingTranslation">The update changed. Review it again before scheduling.</string>
+    <string name="ota_confirming" tools:ignore="MissingTranslation">Waiting for confirmation…</string>
+    <string name="ota_check_again" tools:ignore="MissingTranslation">No confirmation yet. Check the car before trying again.</string>
+    <string name="ota_future_time" tools:ignore="MissingTranslation">Choose a time in the future.</string>
+    <string name="ota_disclaimer">I understand the car must stay parked and will be offline for about %1$d min.</string>
     <string name="ota_working">Working…</string>
     <string name="ota_install_now">Install now</string>
     <string name="ota_change_schedule">Change schedule…</string>
@@ -155,9 +162,9 @@
     <string name="ota_starting">Starting…</string>
     <string name="ota_start_download">Start download</string>
     <string name="ota_cancelling">Cancelling…</string>
-    <string name="ota_cancel_update_dev">Cancel update (dev)</string>
+    <string name="ota_cancel_update_dev">Cancel update</string>
     <string name="ota_cancel_title">Cancel update?</string>
-    <string name="ota_cancel_body">Developer tool. This ABORTS the update assignment on the cloud to clear a stuck install - it does not finish the update. Only use it if the car has actually completed the update but the app is frozen (e.g. stuck at a percentage) and remote control is blocked.</string>
+    <string name="ota_cancel_body">Only cancel if installation has finished in the car and remote controls are still blocked. This cancels the pending update in Zeekr’s cloud.</string>
     <string name="ota_cancel_confirm">Cancel update</string>
     <string name="ota_keep">Keep</string>
 
@@ -1247,4 +1254,32 @@
     <string name="settings_wallet_copied" tools:ignore="MissingTranslation">Private pairing link copied. Open it on your iPhone.</string>
     <string name="settings_support_copy" tools:ignore="MissingTranslation">Copy only the region, theme and units for support?</string>
     <string name="settings_support_copied" tools:ignore="MissingTranslation">Support settings copied.</string>
+
+    <string name="key_activity" tools:ignore="MissingTranslation">Phone key activity</string>
+    <string name="key_activity_empty" tools:ignore="MissingTranslation">No automatic attempts in this app session.</string>
+    <string name="key_activity_session" tools:ignore="MissingTranslation">Last attempt for each action in this app session.</string>
+    <string name="key_activity_approach" tools:ignore="MissingTranslation">Approach unlock</string>
+    <string name="key_activity_walk" tools:ignore="MissingTranslation">Walk-away lock</string>
+    <string name="key_activity_loss" tools:ignore="MissingTranslation">Bluetooth disconnected. %1$s</string>
+    <string name="key_activity_when" tools:ignore="MissingTranslation">%1$s · %2$s</string>
+    <string name="inbox_unknown_switch" tools:ignore="MissingTranslation">Zeekr reported a change without identifying the setting.</string>
+    <string name="key_event_unlock_accepted" tools:ignore="MissingTranslation">The car accepted the Bluetooth unlock request.</string>
+    <string name="key_event_lock_verified" tools:ignore="MissingTranslation">The car confirmed the doors were locked.</string>
+    <string name="key_event_already_unlocked" tools:ignore="MissingTranslation">Skipped because the car was already unlocked.</string>
+    <string name="key_event_already_locked" tools:ignore="MissingTranslation">Skipped because the car was already locked.</string>
+    <string name="key_event_rejected" tools:ignore="MissingTranslation">The car declined the unlock request.</string>
+    <string name="key_event_no_reply" tools:ignore="MissingTranslation">The car didn’t answer the unlock request.</string>
+    <string name="key_event_write_failed" tools:ignore="MissingTranslation">Bluetooth couldn’t send the unlock request.</string>
+    <string name="key_event_lock_unconfirmed" tools:ignore="MissingTranslation">Locking wasn’t confirmed. Check the doors.</string>
+    <string name="key_event_still_unlocked" tools:ignore="MissingTranslation">The car reported unlocked after the lock request.</string>
+    <string name="key_event_door_open" tools:ignore="MissingTranslation">The car reported an open door or compartment.</string>
+    <string name="key_event_excluded" tools:ignore="MissingTranslation">Automatic actions paused in an exclusion zone.</string>
+    <string name="key_event_in_use" tools:ignore="MissingTranslation">Skipped because the car reported it was in use.</string>
+    <string name="key_event_no_approach" tools:ignore="MissingTranslation">The phone couldn’t confirm you were approaching the car.</string>
+    <string name="key_event_motion_blocked" tools:ignore="MissingTranslation">Your movement didn’t match an approach on foot.</string>
+    <string name="key_event_stale" tools:ignore="MissingTranslation">No recent lock reading arrived in time.</string>
+    <string name="key_event_unavailable" tools:ignore="MissingTranslation">The phone couldn’t verify the vehicle state.</string>
+    <string name="key_event_manual" tools:ignore="MissingTranslation">A manual door command took priority.</string>
+    <string name="key_event_wait_for_departure" tools:ignore="MissingTranslation">Waiting for you to walk away before unlocking again.</string>
+    <string name="key_event_interrupted" tools:ignore="MissingTranslation">The approach ended before the phone confirmed a result.</string>
 </resources>
