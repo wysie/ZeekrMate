@@ -256,4 +256,27 @@ class PassiveEntryControlsTest {
             assertEquals(PassiveEntryMode.PHONE, mode.value)
         }
     }
+
+    @Test fun studioActiveKeyShowsOnlyAnAvailableWatchAction() {
+        val enabled = mutableStateOf(false)
+        var shared = 0
+        val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val label = context.getString(com.openzeekr.core.R.string.share_watch_key)
+        compose.setContent {
+            OpenZeekrTheme(ThemeKeys.DARK) {
+                StudioKeyPage(
+                    StudioKeyState(true, false, true, com.openzeekr.app.ble.DkProvisioning.Step.DONE,
+                        null, "Active", StudioKeyLink.OFF, "Offline", false, -60, -80, PassiveEntryMode.MANUAL,
+                        false, false, "close", "Close", "far", true, false),
+                    StudioKeyActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {},
+                        onShareToWatch = if (enabled.value) ({ shared++ }) else null),
+                    zones = {}, modeSelector = {},
+                )
+            }
+        }
+        compose.onNodeWithText(label).assertDoesNotExist()
+        compose.runOnIdle { enabled.value = true }
+        compose.onNodeWithText(label).performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(1, shared) }
+    }
 }

@@ -14,17 +14,19 @@ object PhoneKeyPush {
     /** Tell any paired watch to purge its cached key (on Remove key / sign-out). Best-effort. */
     fun purgeWatches(context: Context, removedId: String?) {
         val ctx = context.applicationContext
-        val path = removedId?.takeIf(String::isNotBlank)?.let(WearKeyProtocol::revocationPath)
-        if (path != null) {
-            val marker = com.google.android.gms.wearable.PutDataRequest.create(path).setData(byteArrayOf(1)).setUrgent()
-            Wearable.getDataClient(ctx).putDataItem(marker)
-                .addOnFailureListener { failure -> Log.w(TAG, "Could not queue watch key removal", failure) }
-        }
+        val path = WearKeyProtocol.purgePath(removedId)
+        // Use phone time for both the cutoff and key delivery. Delayed data items
+        // must not erase a newer key sent after signing back in.
+        val all = path == WearKeyProtocol.REVOKED_ALL
+        val data = if (all) System.currentTimeMillis().toString().toByteArray() else byteArrayOf(1)
+        val marker = com.google.android.gms.wearable.PutDataRequest.create(path).setData(data).setUrgent()
+        Wearable.getDataClient(ctx).putDataItem(marker)
+            .addOnFailureListener { failure -> Log.w(TAG, "Could not queue watch key removal", failure) }
         Wearable.getNodeClient(ctx).connectedNodes
             .addOnSuccessListener { nodes ->
                 val mc = Wearable.getMessageClient(ctx)
                 nodes.forEach { node ->
-                    mc.sendMessage(node.id, WearKeyProtocol.PATH_PURGE, path.orEmpty().toByteArray(Charsets.UTF_8))
+                    mc.sendMessage(node.id, WearKeyProtocol.PATH_PURGE, if (all) byteArrayOf() else path.toByteArray(Charsets.UTF_8))
                         .addOnFailureListener { Log.w(TAG, "Watch key removal message failed") }
                 }
             }
@@ -51,7 +53,9 @@ object PhoneKeyPush {
             result(false)
             return
         }
+        val delivery = blob + (WearKeyProtocol.SENT_AT to System.currentTimeMillis().toString())
         Wearable.getMessageClient(ctx).sendMessage(nodeId, WearKeyProtocol.PATH_KEY,
-            Json.encodeToString(blob).toByteArray(Charsets.UTF_8)).addOnCompleteListener { result(it.isSuccessful) }
+            Json.encodeToString(delivery).toByteArray(Charsets.UTF_8))
+            .addOnCompleteListener { result(it.isSuccessful) }
     }
 }

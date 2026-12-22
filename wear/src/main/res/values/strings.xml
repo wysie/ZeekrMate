@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name" translatable="false">ZeekrMate</string>
 
     <!-- Formats that are the same in every language. -->
@@ -102,4 +102,5 @@
     <string name="wear_vehicle_vin">Vehicle · VIN ending %1$s</string>
     <string name="wear_update_phone_charging">Update ZeekrMate on your phone to check the charge port and cable.</string>
     <string name="watch_key_recovery">The watch lost access to its saved key. Open ZeekrMate on your phone to sync it again.</string>
+    <string name="wear_key_incomplete" tools:ignore="MissingTranslation">Incomplete key. Send it again from your phone.</string>
 </resources>

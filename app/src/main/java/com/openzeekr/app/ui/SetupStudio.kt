@@ -104,6 +104,7 @@ internal class StudioKeyActions(
     val onUnlockDistance: (String) -> Unit,
     val onLockDistance: (String) -> Unit,
     val onShortcut: (Boolean) -> Unit,
+    val onShareToWatch: (() -> Unit)? = null,
 )
 
 /**
@@ -185,6 +186,10 @@ private fun KeyActiveCard(s: StudioKeyState, a: StudioKeyActions) {
         KeyButtonPair {
             StudioButton(stringResource(R.string.setup_reprovision), Modifier.weight(1f).fillMaxHeight(), StudioButtonStyle.Tonal, onClick = a.onProvision)
             StudioButton(stringResource(R.string.setup_remove_key_btn), Modifier.weight(1f).fillMaxHeight(), StudioButtonStyle.Danger, onClick = a.onRemove)
+        }
+        a.onShareToWatch?.let { share ->
+            StudioButton(stringResource(com.openzeekr.core.R.string.share_watch_key),
+                Modifier.fillMaxWidth(), StudioButtonStyle.Tonal, onClick = share)
         }
     }
 }

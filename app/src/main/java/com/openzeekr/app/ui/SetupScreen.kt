@@ -233,6 +233,36 @@ fun SetupScreen(
             }
         }
     }
+    var watches by remember(cfg.vin, cfg.userId, dkId, ready) {
+        mutableStateOf(emptyList<com.google.android.gms.wearable.Node>())
+    }
+    val onShareToWatch: (() -> Unit)? = if (!ready || dkId.isNullOrBlank()) null else ({
+        com.google.android.gms.wearable.Wearable.getNodeClient(context).connectedNodes
+            .addOnSuccessListener { nodes ->
+                watches = nodes.filter { it.isNearby }
+                if (watches.isEmpty()) snackbar(context.getString(R.string.watch_connect_first))
+            }.addOnFailureListener { snackbar(context.getString(R.string.watch_lookup_failed)) }
+        Unit
+    })
+    if (watches.isNotEmpty() && !dkId.isNullOrBlank()) AlertDialog(
+        onDismissRequest = { watches = emptyList() },
+        title = { Text(stringResource(R.string.watch_copy_title)) },
+        text = {
+            Column {
+                Text(stringResource(R.string.watch_copy_explanation))
+                watches.forEach { node ->
+                    TextButton(onClick = {
+                        watches = emptyList()
+                        com.openzeekr.app.wear.PhoneKeyPush.sendToWatch(context, node.id, cfg.vin, dkId) {
+                            snackbar(context.getString(if (it) R.string.watch_sent else R.string.watch_send_failed))
+                        }
+                    }) { Text(stringResource(R.string.watch_send_to, node.displayName, node.id.takeLast(4))) }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { watches = emptyList() }) { Text(stringResource(R.string.setup_cancel)) } },
+    )
+
     if (Brand.isStudio) {
         StudioKeyPage(
             StudioKeyState(
@@ -250,6 +280,7 @@ fun SetupScreen(
                 deviceSecure = deviceSecure, shortcutOn = shortcutOn,
             ),
             StudioKeyActions(
+                onShareToWatch = onShareToWatch,
                 onProvision = { provision() },
                 onRemove = { confirmRemove = true },
                 onToggleLink = { toggleLink() },
@@ -286,33 +317,8 @@ fun SetupScreen(
                     GhostButton(stringResource(R.string.setup_reprovision), Modifier.weight(1f), tint = Brand.muted) { provision() }
                     GhostButton(stringResource(R.string.setup_remove_key_btn), Modifier.weight(1f), tint = Brand.crit) { confirmRemove = true }
                 }
-                if (!dkId.isNullOrBlank()) {
-                    var watches by remember(cfg.vin, dkId) { mutableStateOf(emptyList<com.google.android.gms.wearable.Node>()) }
-                    GhostButton(stringResource(com.openzeekr.core.R.string.share_watch_key), Modifier.fillMaxWidth()) {
-                        com.google.android.gms.wearable.Wearable.getNodeClient(context).connectedNodes
-                            .addOnSuccessListener {
-                                watches = it.filter { node -> node.isNearby }
-                                if (watches.isEmpty()) snackbar("Connect your watch first.")
-                            }.addOnFailureListener { snackbar("Couldn’t find your watch.") }
-                    }
-                    if (watches.isNotEmpty()) AlertDialog(
-                        onDismissRequest = { watches = emptyList() },
-                        title = { Text("Copy digital key to watch?") },
-                        text = {
-                            Column {
-                                Text("The selected watch will be able to unlock this car without your phone.")
-                                watches.forEach { node ->
-                                    TextButton(onClick = {
-                                        watches = emptyList()
-                                        com.openzeekr.app.wear.PhoneKeyPush.sendToWatch(context, node.id, cfg.vin, dkId) {
-                                            snackbar(if (it) "Key sent. Check your watch." else "Couldn’t send the key.")
-                                        }
-                                    }) { Text("Send to ${node.displayName} · ${node.id.takeLast(4)}") }
-                                }
-                            }
-                        },
-                        confirmButton = { TextButton(onClick = { watches = emptyList() }) { Text(stringResource(R.string.setup_cancel)) } },
-                    )
+                onShareToWatch?.let { share ->
+                    GhostButton(stringResource(com.openzeekr.core.R.string.share_watch_key), Modifier.fillMaxWidth()) { share() }
                 }
             } else {
                 SectionHeader(stringResource(R.string.setup_provision_phone))
@@ -455,7 +461,7 @@ fun SetupScreen(
                 val canShow = android.os.Build.VERSION.SDK_INT < 34 ||
                     context.getSystemService(android.app.NotificationManager::class.java)?.canUseFullScreenIntent() == true
                 snackbar(if (canShow) context.getString(R.string.setup_force_enabled_snack)
-                    else "Full-screen alerts are off. Tap the notification to continue.")
+                    else context.getString(R.string.setup_fullscreen_off))
             }) { Text(stringResource(R.string.setup_enable), color = Brand.crit) }
         },
         dismissButton = { TextButton(onClick = { confirmForceUnlock = false }) { Text(stringResource(R.string.setup_cancel)) } },

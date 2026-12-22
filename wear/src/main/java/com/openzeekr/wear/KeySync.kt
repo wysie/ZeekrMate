@@ -35,20 +35,30 @@ class KeySyncService : WearableListenerService() {
             if (event.type != com.google.android.gms.wearable.DataEvent.TYPE_CHANGED) continue
             val path = event.dataItem.uri.path ?: continue
             if (!path.startsWith(WearKeyProtocol.REVOKED_KEY_PREFIX)) continue
-            purgeIfMatching(path)
+            if (path == WearKeyProtocol.REVOKED_ALL) {
+                event.dataItem.data?.toString(Charsets.UTF_8)?.toLongOrNull()?.let(::applyCutoff)
+            } else purgeIfMatching(path)
         }
     }
 
     private val revocations by lazy { getSharedPreferences("revoked-watch-keys", MODE_PRIVATE) }
 
     @Synchronized
+    private fun applyCutoff(cutoff: Long) {
+        if (cutoff <= revocations.getLong(WearKeyProtocol.REVOKED_ALL, 0)) return
+        revocations.edit().putLong(WearKeyProtocol.REVOKED_ALL, cutoff).apply()
+        if (WearKeyProtocol.revokedByCutoff(revocations.getLong(WearKeyProtocol.SENT_AT, 0), cutoff)) purgeKey()
+    }
+
+    @Synchronized
     private fun purgeIfMatching(path: String) {
-        if (!path.startsWith(WearKeyProtocol.REVOKED_KEY_PREFIX)) return
+        if (!path.startsWith(WearKeyProtocol.REVOKED_KEY_PREFIX) || path == WearKeyProtocol.REVOKED_ALL) return
         revocations.edit().putBoolean(path, true).apply()
         val key = DkIdentity.get(this).credential() ?: return
         if (path == WearKeyProtocol.revocationPath(key.dkId)) purgeKey()
     }
 
+    @Synchronized
     private fun purgeKey() {
         DkIdentity.get(this).wipeAll()
         val ble = com.openzeekr.app.ble.DkBleManager.get(this)
@@ -70,11 +80,14 @@ class KeySyncService : WearableListenerService() {
             return
         }
         val id = blob["book_id"] ?: return
+        val sent = blob[WearKeyProtocol.SENT_AT]?.toLongOrNull() ?: 0L
+        if (WearKeyProtocol.revokedByCutoff(sent, revocations.getLong(WearKeyProtocol.REVOKED_ALL, 0))) return
         if (revocations.getBoolean(WearKeyProtocol.revocationPath(id), false)) return
-        if (runCatching { DkIdentity.get(this).importCredentialBlob(blob) }.isFailure) {
-            WearKeyState.status.value = "Incomplete key. Send it again from your phone."
+        if (runCatching { DkIdentity.get(this).importCredentialBlob(blob - WearKeyProtocol.SENT_AT) }.isFailure) {
+            WearKeyState.status.value = getString(R.string.wear_key_incomplete)
             return
         }
+        revocations.edit().putLong(WearKeyProtocol.SENT_AT, sent).apply()
         com.openzeekr.app.ble.DkBleManager.get(this).disconnect()
         WearKeyState.status.value = null
         WearKeyState.refresh(this)

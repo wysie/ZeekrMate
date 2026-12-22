@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<lint>
+    <!-- Only the phone calls this shared helper. Both posting paths check permission.
+         Keep the watch manifest free of POST_NOTIFICATIONS, and flag any new caller. -->
+    <issue id="NotificationPermission">
+        <ignore regexp="usage from com\.openzeekr\.app\.util\.CarNotifier\)" />
+    </issue>
+</lint>

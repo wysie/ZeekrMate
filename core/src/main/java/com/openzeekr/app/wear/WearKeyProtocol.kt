@@ -16,6 +16,11 @@ object WearKeyProtocol {
     const val PATH_PURGE = "/openzeekr/purge-key"
     const val REVOKED_KEY_PREFIX = "/openzeekr/revoked/"
 
+    const val REVOKED_ALL = REVOKED_KEY_PREFIX + "all"
+    const val SENT_AT = "phone_sent_at"
+    fun purgePath(keyId: String?) = keyId?.takeIf(String::isNotBlank)?.let(::revocationPath) ?: REVOKED_ALL
+    fun revokedByCutoff(sentAt: Long, cutoff: Long) = cutoff > 0 && sentAt <= cutoff
+
     /** A durable watch revocation identifies only the removed key, even after another key is issued. */
     fun revocationPath(keyId: String): String {
         val digest = java.security.MessageDigest.getInstance("SHA-256").digest(keyId.toByteArray(Charsets.UTF_8))
