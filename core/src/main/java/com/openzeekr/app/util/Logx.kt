@@ -52,7 +52,8 @@ object Logx {
 
     /** Areas that belong to the HTTP-logging category (gated by [httpOn]) - cloud request/response
      *  and cloud-side results: transport, auth, vehicle status, FCM push. */
-    private val HTTP_TAGS = setOf("http", "login", "net", "session", "tsp", "push", "status", "fcm")
+    private val HTTP_TAGS = setOf("http", "login", "net", "session", "tsp", "push", "status", "fcm",
+        "veh", "share", "sentry", "journey", "messages", "caps", "update", "config", "ccc", "app")
     /** Areas that belong to the BLE-logging category (gated by [bleOn]) - the DK/BLE session,
      *  proximity, and control dispatch ("ctl": BLE-first lock/unlock, so it reads next to prox/lock). */
     private val BLE_TAGS = setOf("ble", "carprox", "dk", "dkframe", "lock", "motion", "provision", "prox", "svc", "ctl")

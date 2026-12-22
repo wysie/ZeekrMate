@@ -37,6 +37,7 @@ class ApiClient private constructor(private val store: ConfigStore) {
         val logging = HttpLog.interceptor().apply { level = HttpLoggingInterceptor.Level.BASIC }
         return OkHttpClient.Builder()
             .followRedirects(false)
+            .callTimeout(45, TimeUnit.SECONDS)
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .addInterceptor(HeaderInterceptor(store))
@@ -116,12 +117,12 @@ object HttpLog {
         "signature", "sign", "appSecret", "secret",
         "openId", "deviceIdentifier", "deviceId", "email", "userId", "uuid", "bleMac", "authCode",
         "cmacKey", "digitalKey", "privateKey", "priKey", "csr", "cert",
-        "phoneNumber", "mobile", "vin", "code", "dkId", "bookId", "clientId", "endpoint",
+        "phoneNumber", "mobile", "vin", "dkId", "bookId", "clientId", "endpoint",
         "latitude", "longitude", "address", "sessionId", "authorization", "appInstanceId",
-        "sk", "ak",
+        "tspCode",
     )
 
-    private val keyAlt = SENSITIVE_KEYS.joinToString("|") +
+    private val keyAlt = "(?:ak|sk|code)(?![a-z0-9_])|" + SENSITIVE_KEYS.joinToString("|") +
         "|[a-z0-9_-]{1,48}(?:email|token|password|secret|vin|deviceId|userId|uuid|signature|KeyCert)"
     private val privateValue = Regex(
         """(?i)(?:\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b|\b(?:[a-f0-9]{2}:){5}[a-f0-9]{2}\b|\b[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\b|(?<![a-z0-9])(?=[a-z0-9]{0,16}[0-9])[a-z0-9]{17}(?![a-z0-9])|\bBearer\s+[^\s,]+|\beyJ[\w.-]+)"""
@@ -135,6 +136,7 @@ object HttpLog {
     // "key":123 / true / null (unquoted scalar)  ->  "key":***
     private val jsonScalar = Regex("(\"(?:$keyAlt)[A-Za-z0-9_]*\"\\s*:\\s*)(?!\")[^,}\\]\\s]+", RegexOption.IGNORE_CASE)
     // key=value (form body / query string)  ->  key=***
+    private val resultCode = Regex("[0-9]{1,6}")
     private val formKv = Regex("\\b((?:$keyAlt)[A-Za-z0-9_]*)=[^&\\s\"]*", RegexOption.IGNORE_CASE)
 
     /** Scrub secret VALUES out of a single log line before it is logged. */
@@ -143,7 +145,14 @@ object HttpLog {
             m.groupValues[1] + "***" + if (m.value.length > m.groupValues[1].length && m.value.endsWith('"')) "\"" else ""
         }
         s = jsonScalar.replace(s) { m -> m.groupValues[1] + "***" }
-        s = formKv.replace(s) { m -> m.groupValues[1] + "=***" }
+        // Public numeric result codes are useful in diagnostics. Keep OAuth/form
+        // values masked, including numeric ones, along with all JSON "code" fields.
+        s = formKv.replace(s) { m ->
+            if (m.groupValues[1] == "code" && m.value.substringAfter('=').matches(resultCode) &&
+                (m.range.first == 0 || s[m.range.first - 1].isWhitespace()) &&
+                s.getOrNull(m.range.last + 1) != '&' && !s.contains("oauth", ignoreCase = true)) m.value
+            else m.groupValues[1] + "=***"
+        }
         return privateValue.replace(s, "***")
     }
 

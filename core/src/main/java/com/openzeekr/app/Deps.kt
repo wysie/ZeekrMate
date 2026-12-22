@@ -83,7 +83,7 @@ class Deps(context: Context) {
 
     init {
         // One quiet check on launch (off the main thread); failures are ignored (offline is fine).
-        appScope.launch { runCatching { checkForUpdate() } }
+        appScope.launch { com.openzeekr.app.util.catchingFailure { checkForUpdate() } }
     }
 
     val config: ConfigStore = ConfigStore.get(context)
@@ -94,7 +94,9 @@ class Deps(context: Context) {
     val apiClient: ApiClient = ApiClient.get(config)
 
     val auth = AuthRepository(config, apiClient)
-    val control = RemoteControlRepository(config, apiClient)
+    val control: RemoteControlRepository = RemoteControlRepository(config, apiClient) { vin ->
+        capabilities.state.value.forVehicle(vin).takeIf { it.known }
+    }
     val simStore = com.openzeekr.app.remote.SimStoreRepository(config, apiClient)
     val sentry = SentryRepository(config, apiClient)
     /** Journey log: trip history (distance / energy / duration) with CSV export. */
@@ -134,7 +136,7 @@ class Deps(context: Context) {
         onLocked = { vin, reportedAt -> onVehicleLocked(vin, reportedAt) },
     )
     /** Per-VIN supported functions — drives which controls the UI shows. */
-    val capabilities = CapabilityHolder(control, appScope) { config.current().vin }
+    val capabilities: CapabilityHolder = CapabilityHolder(control, appScope) { config.current().vin }
 
     val ble: DkBleManager = DkBleManager.get(context)
     /** BLE-first, cloud-fallback dispatcher for actions the DK session can actuate directly. */

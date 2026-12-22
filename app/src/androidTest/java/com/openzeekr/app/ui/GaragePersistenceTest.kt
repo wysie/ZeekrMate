@@ -54,14 +54,13 @@ class GaragePersistenceTest {
     @Test fun overseasConfigurationSurvivesReopeningAndFillsOnlyMissingDefaults() {
         val store = reopen()
         store.update { it.copy(countryCode = "SG", baseUrl = "https://unit.invalid/",
-            overseasAccessKey = "custom-access", overseasSecretKey = "custom-secret", inboxAuthSecret = "custom-inbox",
+            overseasAccessKey = "custom-access", overseasSecretKey = "custom-secret",
             hmacAccessKey = "custom-hmac", vinKey = "") }
         val saved = reopen().current()
         assertEquals("SG", saved.countryCode)
         assertEquals("https://unit.invalid/", saved.baseUrl)
         assertEquals("custom-access", saved.overseasAccessKey)
         assertEquals("custom-secret", saved.overseasSecretKey)
-        assertEquals("custom-inbox", saved.inboxAuthSecret)
         assertEquals("custom-hmac", saved.hmacAccessKey)
         assertTrue(saved.vinKey == com.openzeekr.app.config.SecretsConfig.fromBuildDefaults().vinKey)
     }
@@ -187,5 +186,21 @@ class GaragePersistenceTest {
         assertEquals("", saved.vin)
         assertEquals("", saved.carNickname)
         assertTrue(saved.vehicles.isEmpty())
+    }
+
+    @Test fun expiredIdentityCanSignOutAndNoStoredPasswordOrDamagedConfigSurvives() {
+        val store = reopen()
+        store.update { it.copy(userId = "owner", accessToken = "token", password = "transient") }
+        assertTrue(!prefs.getString("config_json", "")!!.contains("transient"))
+        val old = org.json.JSONObject(prefs.getString("config_json", null)!!).put("password", "obsolete")
+        prefs.edit().putString("config_json", old.toString()).putString("unreadable_backup", "old").commit()
+        val migrated = reopen()
+        assertTrue(migrated.current().password.isEmpty())
+        assertTrue(!prefs.getString("config_json", "")!!.contains("obsolete"))
+        assertTrue(migrated.expireSession("token"))
+        assertTrue(migrated.current().canSignOut)
+        migrated.signOut()
+        assertTrue(!reopen().current().canSignOut)
+        assertTrue(!prefs.contains("unreadable_backup"))
     }
 }

@@ -36,19 +36,19 @@ class SendToCarActivity : Activity() {
             val dest = withContext(Dispatchers.IO) { runCatching { parseDestination(intent) }.getOrNull() }
             withContext(Dispatchers.Main) {
                 if (dest == null) {
-                    Toast.makeText(applicationContext, "Couldn’t read a shared location.",
+                    Toast.makeText(applicationContext, getString(R.string.send_car_unreadable),
                         Toast.LENGTH_SHORT).show()
                     finish(); return@withContext
                 }
                 if (isFinishing || isDestroyed) return@withContext
                 val cfg = deps.config.current()
                 val vin = cfg.vin
-                if (vin.isBlank()) { toast("Select a vehicle first."); finish(); return@withContext }
-                val target = cfg.carNickname.ifBlank { "Zeekr" } + " · " + vin.takeLast(4)
+                if (vin.isBlank()) { toast(getString(R.string.send_car_choose_vehicle)); finish(); return@withContext }
+                val target = cfg.carNickname.ifBlank { getString(R.string.send_car_brand) } + " · " + vin.takeLast(4)
                 android.app.AlertDialog.Builder(this@SendToCarActivity)
-                    .setTitle("Send to $target?")
+                    .setTitle(getString(R.string.send_car_confirm, target))
                     .setMessage("${dest.name.take(100)}\n${dest.address.take(180)}\n${dest.lat}, ${dest.lon}")
-                    .setPositiveButton("Send") { _, _ ->
+                    .setPositiveButton(getString(R.string.send_car_send)) { _, _ ->
                         deps.appScope.launch {
                             when (val r = deps.nav.sendToCar(dest.lat, dest.lon, dest.name, dest.address, dest.city, vin)) {
                                 is CallResult.Ok -> toast(getString(R.string.result_destination_queued))
@@ -57,7 +57,7 @@ class SendToCarActivity : Activity() {
                         }
                         finish()
                     }
-                    .setNegativeButton("Cancel") { _, _ -> finish() }
+                    .setNegativeButton(getString(R.string.nav_cancel)) { _, _ -> finish() }
                     .setOnCancelListener { finish() }
                     .show()
             }
@@ -189,7 +189,7 @@ class SendToCarActivity : Activity() {
             }
         }
         return candidates.firstOrNull { it.isNotBlank() && !it.startsWith("http") && !hasCoord(it) && it.length in 2..80 }
-            ?: "Destination"
+            ?: getString(R.string.send_car_destination)
     }
 
     /** Follow a (short) maps link's redirects and return the URL chain + a slice of the final body,

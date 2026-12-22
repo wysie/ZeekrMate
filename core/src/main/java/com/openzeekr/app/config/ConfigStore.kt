@@ -55,7 +55,9 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
             }
         }
 
-        return loaded.let(::backfillBakedSecrets)
+        val safe = loaded.withoutPassword()
+        if (loaded !== safe) prefs.edit().putString(KEY_CONFIG, json.encodeToString(SecretsConfig.serializer(), safe)).apply()
+        return safe.let(::backfillBakedSecrets)
             .let(::ensureDeviceId)
             .let(::migrateDebugLogging)
             .apply {
@@ -92,7 +94,6 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
             xchangerSignSecret = cfg.xchangerSignSecret.ifBlank { d.xchangerSignSecret },
             overseasAccessKey = cfg.overseasAccessKey.ifBlank { d.overseasAccessKey },
             overseasSecretKey = cfg.overseasSecretKey.ifBlank { d.overseasSecretKey },
-            inboxAuthSecret = cfg.inboxAuthSecret.ifBlank { d.inboxAuthSecret },
             email = cfg.email.trim().ifBlank { d.email },
             userId = cfg.userId.ifBlank { d.userId },
             accountUuid = cfg.accountUuid.ifBlank { d.accountUuid },
@@ -126,9 +127,14 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
      * account (email/password), every session token, the VIN, the car nickname, and the device
      * identifiers (so a re-login mints a fresh device slot). Keeps only the region-static extracted
      * app keys (so the app stays configured and can log in again) - NOT the account. The digital key
-     * is wiped separately via Remove key (which also revokes it cloud-side).
+     * is wiped separately by DkProvisioning, with cloud revocation for a signed-in account.
      */
-    fun signOut() = update { it.signedOut() }
+    @Synchronized
+    fun signOut() {
+        val editor = prefs.edit()
+        prefs.all.keys.filter { it.startsWith("unreadable_") }.forEach { editor.remove(it) }
+        persist(ensureDeviceId(current().signedOut()), editor)
+    }
 
     /** Persist the proximity calibration anchors measured during the smart-calibration walk (dBm).
      *  All-zero clears the calibration (falls back to the fixed sensitivity presets). */
@@ -301,10 +307,11 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
         persist(next)
     }
 
-    private fun persist(next: SecretsConfig) {
+    private fun persist(input: SecretsConfig, editor: SharedPreferences.Editor = prefs.edit()) {
+        val next = input.withoutPassword()
         // A change of car, owner or device must never transfer or later revive car control.
         val cfg = if (next.carPassiveKey?.matches(next) == false) next.withPhoneControl(false) else next
-        prefs.edit().putString(KEY_CONFIG, json.encodeToString(SecretsConfig.serializer(), cfg)).apply()
+        editor.putString(KEY_CONFIG, json.encodeToString(SecretsConfig.serializer(), cfg)).apply()
         _config.value = cfg
     }
 
@@ -339,9 +346,8 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
             xchangerSignSecret = incoming.xchangerSignSecret.ifBlank { cur.xchangerSignSecret },
             overseasAccessKey = incoming.overseasAccessKey.ifBlank { cur.overseasAccessKey },
             overseasSecretKey = incoming.overseasSecretKey.ifBlank { cur.overseasSecretKey },
-            inboxAuthSecret = incoming.inboxAuthSecret.ifBlank { cur.inboxAuthSecret },
             email = incoming.email.ifBlank { cur.email },
-            password = incoming.password.ifBlank { cur.password },
+            password = "",
             vin = incoming.vin.ifBlank { cur.vin },
             accessToken = incoming.accessToken.ifBlank { cur.accessToken },
             azureToken = incoming.azureToken.ifBlank { cur.azureToken },
@@ -389,3 +395,5 @@ internal fun SecretsConfig.supportExport() = kotlinx.serialization.json.buildJso
     put("tempUnit", kotlinx.serialization.json.JsonPrimitive(tempUnit))
     put("distanceUnit", kotlinx.serialization.json.JsonPrimitive(distanceUnit))
 }
+
+internal fun SecretsConfig.withoutPassword() = if (password.isEmpty()) this else copy(password = "")

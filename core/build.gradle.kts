@@ -32,7 +32,6 @@ val nativeSecretKeys =
         "XCHANGER_SIGN_SECRET",
         "OVERSEAS_ACCESS_KEY",
         "OVERSEAS_SECRET_KEY",
-        "INBOX_AUTH_SECRET",
         "VIN_KEY",
         "VIN_IV",
         // Per-region signing sets (only the 3 signing secrets differ by region; everything else is

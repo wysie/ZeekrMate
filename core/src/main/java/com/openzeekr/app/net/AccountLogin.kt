@@ -84,13 +84,14 @@ class AccountLogin(private val store: ConfigStore) {
         }
     }
 
-    suspend fun login(): Result<Unit> = loginMutex.withLock {
-        try { loginOnce() } finally { ucToken = "" }
+    suspend fun login(email: String, password: String): Result<Unit> = loginMutex.withLock {
+        try { loginOnce(email, password) } finally { ucToken = "" }
     }
 
-    private suspend fun loginOnce(): Result<Unit> = withContext(Dispatchers.IO) {
+    private suspend fun loginOnce(email: String, password: String): Result<Unit> = withContext(Dispatchers.IO) {
         catchingFailure {
-            val cfg = store.current().let { it.copy(email = it.email.trim()) }
+            val starting = store.current()
+            val cfg = starting.copy(email = email.trim())
             require(listOf(cfg.azureHost, cfg.xchangerHost, cfg.baseUrl).all {
                 com.openzeekr.app.config.validGateway(it)
             }) { "Invalid sign-in server address" }
@@ -102,7 +103,7 @@ class AccountLogin(private val store: ConfigStore) {
             Logx.d("login", "passwordPublicKey=${Logx.preview(cfg.passwordPublicKey)} prodSecret=${Logx.preview(cfg.prodSecret)}")
             Logx.d("login", "region=${cfg.regionCode} usercenter=${cfg.usercenterUrl} tsp=${cfg.baseUrl}")
 
-            require(cfg.email.isNotBlank() && cfg.password.isNotBlank()) { "email/password not set (enter them in Settings → Account)" }
+            require(cfg.email.isNotBlank() && password.isNotBlank()) { "email/password not set (enter them in Settings → Account)" }
             require(cfg.hmacAccessKey.isNotBlank() && cfg.hmacSecretKey.isNotBlank()) { "hmac keys not set" }
             require(cfg.prodSecret.isNotBlank()) { "prod_secret not set" }
             require(cfg.passwordPublicKey.isNotBlank()) { "password_public_key not set" }
@@ -120,7 +121,7 @@ class AccountLogin(private val store: ConfigStore) {
 
             // 2. login (RSA-encrypted password) -> user-center token
             Logx.d("login", "step 2/6 loginByEmailEncrypt …")
-            val encPw = encryptPassword(cfg.password, cfg.passwordPublicKey)
+            val encPw = encryptPassword(password, cfg.passwordPublicKey)
             val loginData = ucPost("$uc${ZeekrConst.LOGIN_URL}", buildJsonObject {
                 put("code", ""); put("codeId", ""); put("email", cfg.email); put("password", encPw)
             })
@@ -137,6 +138,13 @@ class AccountLogin(private val store: ConfigStore) {
                 ?: info?.get("id")?.jsonPrimitive?.contentOrNull
             val accountUuid = info?.get("uuid")?.jsonPrimitive?.contentOrNull
 
+            // Check the retained identity before obtaining a vehicle session or registering push.
+            val active = store.current()
+            check(active.appInstanceId == cfg.appInstanceId && active.email == starting.email &&
+                active.azureHost == cfg.azureHost && active.baseUrl == cfg.baseUrl && active.xchangerHost == cfg.xchangerHost &&
+                active.userId == cfg.userId && active.accountUuid == cfg.accountUuid &&
+                active.accessToken == cfg.accessToken) { "Account changed during sign-in" }
+            requireSameAccount(cfg, userId, accountUuid)
 
             // 3b. Adopt the account's OWN country for the usercenter DEFAULT_HEADERS when it reports one, so
             //     a non-EU user on a region whose DEFAULT country isn't theirs (e.g. an Australian on the
@@ -300,15 +308,15 @@ class AccountLogin(private val store: ConfigStore) {
             require(!id.isNullOrBlank()) { "Account ID unavailable" }
             // Commit all tokens together, only to the account that began sign-in.
             store.updateChecked { current ->
-                check(current.email.trim() == cfg.email && current.password == cfg.password &&
+                check(current.email == starting.email && current.accountUuid == cfg.accountUuid &&
                     current.baseUrl == cfg.baseUrl && current.azureHost == cfg.azureHost &&
                     current.xchangerHost == cfg.xchangerHost && current.accessToken == cfg.accessToken &&
                     current.userId == cfg.userId && current.appInstanceId == cfg.appInstanceId) {
                     "Account changed during sign-in"
                 }
                 check(current.userId.isBlank() || current.userId == id) { "Sign out before changing accounts" }
-                current.copy(accessToken = bearer, userId = id, azureToken = tokenValue,
-                    accountUuid = accountUuid.orEmpty(), countryCode = country,
+                current.copy(email = cfg.email, password = "", accessToken = bearer, userId = id, azureToken = tokenValue,
+                    accountUuid = accountUuid?.takeIf { it.isNotBlank() } ?: cfg.accountUuid, countryCode = country,
                     xchangerClientId = sessionClient, xchangerToken = sessionToken)
             }.getOrThrow()
 
@@ -535,7 +543,8 @@ class AccountLogin(private val store: ConfigStore) {
         private var lastReport: Long? = null
 
         private const val MAX_RESPONSE_BYTES = 4 * 1024 * 1024
-        private val sharedTransport = OkHttpClient.Builder().followRedirects(false).build()
+        private val sharedTransport = OkHttpClient.Builder().followRedirects(false)
+            .callTimeout(45, java.util.concurrent.TimeUnit.SECONDS).build()
         private val xchangerClient = sharedTransport.newBuilder().addInterceptor { chain ->
             if (Logx.isHttpEnabled) {
                 HttpLog.interceptor().apply { level = okhttp3.logging.HttpLoggingInterceptor.Level.BASIC }.intercept(chain)
@@ -563,5 +572,16 @@ class AccountLogin(private val store: ConfigStore) {
                 else -> null
             }
         }
+    }
+}
+
+/** One matching identifier is sufficient when the service omits the other.
+ * Never accept contradictory or entirely absent identity for a retained account. */
+internal fun requireSameAccount(cfg: com.openzeekr.app.config.SecretsConfig, id: String?, uuid: String?) {
+    if (cfg.userId.isBlank() && cfg.accountUuid.isBlank()) return
+    val hasId = cfg.userId.isNotBlank() && !id.isNullOrBlank()
+    val hasUuid = cfg.accountUuid.isNotBlank() && !uuid.isNullOrBlank()
+    check((hasId || hasUuid) && (!hasId || cfg.userId == id) && (!hasUuid || cfg.accountUuid == uuid)) {
+        "Sign out before changing accounts"
     }
 }

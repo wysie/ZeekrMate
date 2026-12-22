@@ -11,7 +11,7 @@ class SignedOutConfigTest {
 
     private val signedIn = SecretsConfig(
         hmacAccessKey = "ak", hmacSecretKey = "sk", prodSecret = "prod",
-        vinKey = "k", vinIv = "iv", inboxAuthSecret = "inbox",
+        vinKey = "k", vinIv = "iv",
         email = "a@b.c", password = "pw", accessToken = "tsp-token",
         azureToken = "azure-token", xchangerToken = "xc-token", xchangerClientId = "xc-client",
         userId = "123", accountUuid = "uuid", isOwner = true,
@@ -61,7 +61,6 @@ class SignedOutConfigTest {
         assertEquals("prod", out.prodSecret)
         assertEquals("k", out.vinKey)
         assertEquals("iv", out.vinIv)
-        assertEquals("inbox", out.inboxAuthSecret)
         assertEquals("EM", out.regionCode)
         assertEquals(-50, out.calibNearRssi)
         assertEquals(-80, out.calibFarRssi)

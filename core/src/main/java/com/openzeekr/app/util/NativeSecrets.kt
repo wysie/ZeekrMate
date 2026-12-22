@@ -38,7 +38,6 @@ object NativeSecrets {
     fun xchangerSignSecret(): String = guarded { nXchangerSignSecret() }
     fun overseasAccessKey(): String = guarded { nOverseasAccessKey() }
     fun overseasSecretKey(): String = guarded { nOverseasSecretKey() }
-    fun inboxAuthSecret(): String = guarded { nInboxAuthSecret() }
     fun vinKey(): String = guarded { nVinKey() }
     fun vinIv(): String = guarded { nVinIv() }
 
@@ -74,7 +73,6 @@ object NativeSecrets {
     private external fun nXchangerSignSecret(): String
     private external fun nOverseasAccessKey(): String
     private external fun nOverseasSecretKey(): String
-    private external fun nInboxAuthSecret(): String
     private external fun nVinKey(): String
     private external fun nVinIv(): String
     private external fun nHmacAccessKeySea(): String

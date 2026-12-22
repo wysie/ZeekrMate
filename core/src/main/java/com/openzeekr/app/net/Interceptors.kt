@@ -57,9 +57,9 @@ internal fun reportExpiredSession(store: ConfigStore, requestToken: String?, cod
 internal fun okhttp3.Request.isOverseasApp(): Boolean = url.encodedPath.startsWith("/overseas-app/")
 
 internal fun okhttp3.Request.requireGateway(expected: String) {
-    val base = expected.trimEnd('/')
-    if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() ||
-        url.newBuilder().encodedPath("/").query(null).fragment(null).build().toString().trimEnd('/') != base)
+    val base = com.openzeekr.app.config.gateway(expected)
+    if (base == null || !url.isHttps || url.host != base.host || url.port != base.port ||
+        url.username.isNotEmpty() || url.password.isNotEmpty() || url.fragment != null)
         throw java.io.IOException("Unexpected service destination")
 }
 
@@ -139,6 +139,7 @@ class SignInterceptor(private val store: ConfigStore) : Interceptor {
         }
 
         val headers: Map<String, String> = req.headers.names().associateWith { req.header(it) ?: "" }
+        if (cfg.signSecret.isBlank()) throw java.io.IOException("Signing secret not configured")
         val signature = Signing.tspSignature(
             req.method, req.url.toString(), headers, signedBody, cfg.signSecret,
         )
@@ -210,11 +211,8 @@ class OverseasAppAuthInterceptor(private val store: ConfigStore) : Interceptor {
         // Authorization for /overseas-app is the SERVER-ISSUED azure token (the loginByEmailEncrypt
         // `tokenValue`), sent verbatim with NO "Bearer" prefix — NOT the TSP bearer (rejected 401
         // here) and NOT a client-minted token (that whole approach was wrong; the server signs it).
-        // Confirmed 2026-09-16 (full_trace.log). Fall back to the bearer only before azure login.
-        when {
-            cfg.azureToken.isNotBlank() -> b.header("Authorization", cfg.azureToken)
-            cfg.accessToken.isNotBlank() -> b.header("Authorization", cfg.accessToken)
-        }
+        b.removeHeader("Authorization")
+        if (cfg.azureToken.isNotBlank()) b.header("Authorization", cfg.azureToken)
         return chain.proceed(b.build())
     }
 

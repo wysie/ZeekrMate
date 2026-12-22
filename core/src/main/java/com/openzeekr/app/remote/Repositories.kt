@@ -101,8 +101,8 @@ class AuthRepository(private val store: ConfigStore, private val client: ApiClie
      * checkUser → loginByEmailEncrypt → user/info → tspCode → bearer_login →
      * vehicle-list. Writes accessToken + userId + vin into config.
      */
-    suspend fun login(): CallResult<String> = withContext(Dispatchers.IO) {
-        val r = com.openzeekr.app.net.AccountLogin(store).login()
+    suspend fun login(email: String, password: String): CallResult<String> = withContext(Dispatchers.IO) {
+        val r = com.openzeekr.app.net.AccountLogin(store).login(email, password)
         r.fold(
             onSuccess = { CallResult.Ok(store.current().accessToken) },
             onFailure = { CallResult.Err(it.message ?: it.javaClass.simpleName) },
@@ -110,7 +110,13 @@ class AuthRepository(private val store: ConfigStore, private val client: ApiClie
     }
 }
 
-class RemoteControlRepository(private val store: ConfigStore, private val client: ApiClient) {
+class RemoteControlRepository(
+    private val store: ConfigStore,
+    private val client: ApiClient,
+    private val cachedCapabilities: (String) -> com.openzeekr.app.net.model.VehicleCapabilities? = { null },
+) {
+    internal suspend fun equipmentFor(vin: String) =
+        cachedCapabilities(vin)?.takeIf { it.known } ?: (capabilities(vin) as? CallResult.Ok)?.value
 
     private val switchReceipts = SwitchReceipts()
 
@@ -177,18 +183,18 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
                 val cfg = store.current()
                 require(cfg.vin.isNotBlank()) { "Select a vehicle and try again." }
                 require(vehicle == null || vehicle.vin == cfg.vin) { "Selected vehicle changed" }
-                val target = vehicle ?: VehicleRequest(cfg.vin)
+                val target = VehicleRequest(cfg.vin, vehicle?.userId ?: cfg.userId)
                 if (cmd == Command.SET_CHARGE_CURRENT) {
                     val amps = cmd.toRequest(extraParams = extraParams).setting.serviceParameters
                         .singleOrNull { it.key == "rcs.ac.current" }?.value?.toIntOrNull()
-                    val bounds = (capabilities(cfg.vin) as? CallResult.Ok)?.value?.acCurrentRange
+                    val bounds = equipmentFor(cfg.vin)?.acCurrentRange
                     require(cfg.devMode && bounds != null && amps != null && amps in bounds) {
                         "This charging current is unavailable for the selected car."
                     }
                 }
                 cmd.securityControl?.let { feature ->
                     require(!feature.ownerOnly || cfg.isOwner) { "Only the vehicle owner can use this control." }
-                    val equipment = (capabilities(cfg.vin) as? CallResult.Ok)?.value
+                    val equipment = equipmentFor(cfg.vin)
                     require(equipment?.known == true) { "Couldn’t check which controls this car supports. Try again." }
                     require(feature.available(equipment, cfg.isOwner)) { "This control is unavailable for this car." }
                 }
@@ -466,7 +472,7 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
     private suspend fun vehicleConfigInfo(vin: String): VehicleConfigInfo? {
         configCache[vin]?.let { return it }
         val info = catchingFailure {
-            val url = "${store.current().azureHost}/overseas-app/ucd/service/vehicle/config/$vin"
+            val url = "${store.current().azureHost.trimEnd('/')}/overseas-app/ucd/service/vehicle/config/$vin"
             val data = client.api.vehicleConfig(url).data as? kotlinx.serialization.json.JsonObject
                 ?: return@catchingFailure null
             fun str(v: kotlinx.serialization.json.JsonElement?) =
@@ -695,7 +701,7 @@ class OtaRepository(
                 "$base/versionV2",
                 OtaVersionRequest(modelCode = year, seriesCode = series,
                     vehicleModelNo = series, vehicleVin = vin),
-                VehicleRequest(vin),
+                VehicleRequest(vin, vehicle.userId),
             )
             vehicle.selected()
             if (response.success == false && (response.code == "3000013" ||
@@ -762,7 +768,7 @@ class OtaRepository(
     suspend fun startDownload(vehicle: Vehicle, shown: OtaStatus) =
         change(vehicle, shown, OtaStatus::canStartDownload) {
             client.api.otaDownload(
-                "$base/download", OtaActionRequest(vehicleModelNo = series, vehicleVin = vin), VehicleRequest(vin),
+                "$base/download", OtaActionRequest(vehicleModelNo = series, vehicleVin = vin), VehicleRequest(vin, vehicle.userId),
             ).requireAcknowledgement("Download request unconfirmed.")
         }
 
@@ -781,7 +787,7 @@ class OtaRepository(
                     vehicleTargetVersion = status.targetVersion.orEmpty(),
                     vehicleVin = vin,
                 ),
-                VehicleRequest(vin),
+                VehicleRequest(vin, vehicle.userId),
             ).requireAcknowledgement("Installation request unconfirmed.")
         }
 
@@ -797,7 +803,7 @@ class OtaRepository(
                     vehicleTargetVersion = status.targetVersion.orEmpty(),
                     vehicleVin = vin,
                 ),
-                VehicleRequest(vin),
+                VehicleRequest(vin, vehicle.userId),
             ).requireAcknowledgement("Cancellation request unconfirmed.")
         }
 }
@@ -1246,6 +1252,8 @@ class ScheduleRepository(private val store: ConfigStore, private val client: Api
     private val departuresMutex = Mutex()
     private val pendingDepartureSlots = mutableMapOf<String, MutableSet<Int>>()
 
+    suspend fun clearPendingDepartures() = departuresMutex.withLock { pendingDepartureSlots.clear() }
+
     suspend fun hasPendingDeparture(vin: String): Boolean =
         departuresMutex.withLock { !pendingDepartureSlots[vin].isNullOrEmpty() }
 
@@ -1317,7 +1325,7 @@ class ScheduleRepository(private val store: ConfigStore, private val client: Api
                     val sessionId = resp.data?.sessionId ?: resp.sessionId
                     try {
                         resp.requireVehicleAcceptance("The car didn’t accept the departure schedule.")
-                        require(resp.success == true || resp.code == "000000" || sessionId != null) {
+                        check(resp.success == true || resp.code == "000000" || sessionId != null) {
                             "Zeekr’s service didn’t confirm receipt of the departure schedule."
                         }
                     } catch (rejection: IllegalStateException) {

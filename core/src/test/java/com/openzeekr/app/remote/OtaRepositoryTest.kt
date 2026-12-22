@@ -29,6 +29,9 @@ class OtaRepositoryTest {
         doAnswer { selected }.`when`(config).current()
         val client = mock(ApiClient::class.java)
         val api = Proxy.newProxyInstance(TspApi::class.java.classLoader, arrayOf(TspApi::class.java)) { _, method, args ->
+            if (method.name.startsWith("ota")) {
+                assertEquals(VehicleRequest(vehicle.vin, vehicle.userId), args.filterIsInstance<VehicleRequest>().single())
+            }
             if (method.name == "vehicleList") garageReads++
             if (method.name == "otaVersion") statusReads++
             val payload = when (method.name) {

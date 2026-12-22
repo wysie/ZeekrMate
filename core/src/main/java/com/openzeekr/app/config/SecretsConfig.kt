@@ -8,6 +8,7 @@ import com.openzeekr.core.BuildConfig
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 enum class PassiveEntryMode { PHONE, CAR, MANUAL }
 
@@ -76,13 +77,6 @@ data class SecretsConfig(
     @SerialName("overseas_access_key") val overseasAccessKey: String = "",
     @SerialName("overseas_secret_key") val overseasSecretKey: String = "",
 
-    /** Baked HS256 secret that signs the client-minted `Authorization` token for the message
-     *  inbox on the overseas-app host (see [com.openzeekr.app.net.InboxAuthToken]). A THIRD credential,
-     *  separate from the TSP bearer and the overseas X-HMAC AK/SK. Not a plaintext constant in
-     *  the stock APK — Frida-dumped at runtime and supplied here. Blank = fall back to the bearer
-     *  on inbox requests (which the gateway rejects with 401). */
-    @SerialName("inbox_auth_secret") val inboxAuthSecret: String = "",
-
     // ---- account / vehicle ----
     val email: String = "",
     val password: String = "",
@@ -103,8 +97,7 @@ data class SecretsConfig(
     val isOwner: Boolean = false,
     /** Numeric account id (IOVContext.getUserId), Frida-confirmed. */
     val userId: String = "",
-    /** Account openId (user-center user/info `uuid`, 32-hex) — the `uuid` claim of the inbox
-     *  HS256 [com.openzeekr.app.net.InboxAuthToken]. Captured + persisted at login; NOT [userId]. */
+    /** Account openId returned by user/info, distinct from the numeric user ID. */
     val accountUuid: String = "",
     /** A pre-captured bearer/access token, if you already have one (skips login). */
     val accessToken: String = "",
@@ -403,11 +396,6 @@ data class SecretsConfig(
     /** True once the overseas-app HMAC AK/SK are present, i.e. the message inbox can auth. */
     val overseasReady: Boolean get() = overseasAccessKey.isNotBlank() && overseasSecretKey.isNotBlank()
 
-    /** True once the inbox `Authorization` HS256 token can actually be minted (openId captured
-     *  at login + the baked inbox HS256 secret present). Without both, inbox calls fall back to
-     *  the bearer and the gateway returns 401. */
-    val inboxAuthReady: Boolean get() = accountUuid.isNotBlank() && inboxAuthSecret.isNotBlank()
-
     /**
      * Effective unlock threshold (dBm): the user's [unlockRssi] clamped so it can
      * never be weaker than [UNLOCK_RSSI_FLOOR]. Unlock fires when the connected
@@ -532,16 +520,21 @@ data class SecretsConfig(
             xchangerSignSecret = NativeSecrets.xchangerSignSecret(),
             overseasAccessKey = NativeSecrets.overseasAccessKey(),
             overseasSecretKey = NativeSecrets.overseasSecretKey(),
-            inboxAuthSecret = NativeSecrets.inboxAuthSecret(),
             // NOTE: email / password / vin / userId are intentionally NOT baked    
             // in (see build.gradle.kts). They start blank and are entered on the
-            // Settings screen, then persisted only in encrypted on-device prefs.
+            // Settings screen. The password is used only during sign-in.
         )
     }
+
+    val canSignOut: Boolean get() = accessToken.isNotBlank() || userId.isNotBlank() || accountUuid.isNotBlank()
 }
 
-internal fun validGateway(value: String): Boolean = runCatching {
-    val url = java.net.URI(value)
-    url.scheme == "https" && !url.host.isNullOrEmpty() && url.rawUserInfo == null &&
-        url.rawQuery == null && url.rawFragment == null && url.path in listOf("", "/")
-}.getOrDefault(false)
+private val rootAddress = Regex("""https://[^/?#@\\\s]+/?""", RegexOption.IGNORE_CASE)
+
+internal fun gateway(value: String): okhttp3.HttpUrl? =
+    value.takeIf(rootAddress::matches)?.toHttpUrlOrNull()?.takeIf {
+        it.isHttps && it.username.isEmpty() && it.password.isEmpty() && it.encodedPath == "/" &&
+            it.query == null && it.fragment == null
+    }
+
+internal fun validGateway(value: String): Boolean = gateway(value) != null

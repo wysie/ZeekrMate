@@ -373,14 +373,16 @@ class DkProvisioning(
      * Revoke + fully remove the digital key. Tells the cloud to delete it (the car then forgets it
      * too), drops the BLE session, and wipes ALL local key material — including the keypair and
      * deviceId. A cloud-issued key and account are kept for retry if revocation fails. The caller
-     * purges the watch copy after removal succeeds.
+     * purges the watch copy after removal succeeds. An explicitly confirmed expired-session
+     * sign-out can only wipe the local key. Regular removal always requires revocation.
      */
-    suspend fun removeKey(): Result<String?> = withContext(Dispatchers.IO) {
+    suspend fun removeKey(expiredSignOut: Boolean = false): Result<String?> = withContext(Dispatchers.IO) {
         keyLifecycle.withLock {
             catchingFailure {
                 val cfg = store.current()
                 val credential = identity.credential()
-                if (credential != null && credential.cloudDkId.isNotBlank()) {
+                val localOnly = expiredSignOut && cfg.accessToken.isBlank() && cfg.canSignOut
+                if (!localOnly && credential != null && credential.cloudDkId.isNotBlank()) {
                     check(cfg.userId.isNotBlank() && cfg.accessToken.isNotBlank()) {
                         "Sign in again to revoke the digital key"
                     }

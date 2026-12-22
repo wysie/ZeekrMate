@@ -142,18 +142,11 @@ fun SettingsScreen(
     // ---- actions: written once, called by both looks ----
 
     fun signIn() {
-        if (signingIn || cfg.email.isBlank() || cfg.password.isBlank()) return
+        if (signingOut || signingIn || cfg.email.isBlank() || cfg.password.isBlank()) return
         signingIn = true; say(SettingsStatusArea.Account, ctx.getString(R.string.settings_signing_in))
         scope.launch {
             try {
-                // Persist ONLY the typed credentials onto the LIVE store config. Replacing with the
-                // whole stale `cfg` snapshot (captured when this screen opened) reverted the region
-                // and gateway hosts - e.g. a region the user had just switched to SEA - back to EU,
-                // so login ran against the wrong gateway (issue #77). Region/hosts/units are written
-                // live by their own controls; only email/password flow through the snapshot here.
-                // Matches OnboardingScreen.signIn.
-                store.update { it.copy(email = cfg.email.trim(), password = cfg.password) }
-                say(SettingsStatusArea.Account, when (val r = deps.auth.login()) {
+                say(SettingsStatusArea.Account, when (val r = deps.auth.login(cfg.email, cfg.password)) {
                     is CallResult.Ok -> { cfg = store.current(); ctx.getString(R.string.settings_signed_in) }
                     is CallResult.Err -> ctx.getString(R.string.settings_sign_in_failed, r.message)
                 })
@@ -229,12 +222,10 @@ fun SettingsScreen(
         // host overrides since this screen opened) are preserved rather than reverted by the
         // stale snapshot (issue #77).
         store.updateChecked { live -> live.copy(
-            email = cfg.email.trim(), password = cfg.password,
             hmacAccessKey = cfg.hmacAccessKey, hmacSecretKey = cfg.hmacSecretKey,
             passwordPublicKey = cfg.passwordPublicKey, prodSecret = cfg.prodSecret,
             vinKey = cfg.vinKey, vinIv = cfg.vinIv, xchangerSignSecret = cfg.xchangerSignSecret,
             overseasAccessKey = cfg.overseasAccessKey, overseasSecretKey = cfg.overseasSecretKey,
-            inboxAuthSecret = cfg.inboxAuthSecret,
             vin = cfg.vin,
         ) }
             .onSuccess { cfg = store.current(); deps.onEndpointChanged(); say(SettingsStatusArea.Secrets, ctx.getString(R.string.settings_saved)) }
@@ -308,7 +299,7 @@ fun SettingsScreen(
         if (liveCfg.vin.isNotBlank()) { if (isNotEmpty()) append(accountSeparator); append(vinPrefix).append(liveCfg.vin.takeLast(4)) }
         if (isEmpty()) append(accountConnected)
     } else signInPrompt
-    val canSignIn = !signingIn && cfg.email.isNotBlank() && cfg.password.isNotBlank()
+    val canSignIn = !signingOut && !signingIn && cfg.email.isNotBlank() && cfg.password.isNotBlank()
     val signInLabel = if (signingIn) stringResource(R.string.settings_signing_in) else stringResource(R.string.settings_sign_in)
 
     val units = listOf(
@@ -365,8 +356,8 @@ fun SettingsScreen(
                         if (!Brand.isStudio) messages[SettingsStatusArea.Secrets]?.let { SettingsStatusNote(it) }
                         importExport(store) { cfg = store.current() }
                     }
-                    if (loggedIn) TextButton(
-                        onClick = { confirmSignOut = true }, enabled = !signingOut,
+                    if (liveCfg.canSignOut) TextButton(
+                        onClick = { confirmSignOut = true }, enabled = !signingOut && !signingIn,
                         colors = ButtonDefaults.textButtonColors(contentColor = Brand.crit),
                     ) { Text(stringResource(R.string.settings_sign_out)) }
                 }
@@ -485,7 +476,7 @@ fun SettingsScreen(
             title = { Text(stringResource(R.string.settings_sign_out_confirm_title)) },
             text = {
                 Text(
-                    stringResource(R.string.settings_sign_out_confirm_body),
+                    stringResource(if (loggedIn) R.string.settings_sign_out_confirm_body else R.string.settings_sign_out_expired),
                 )
             },
             confirmButton = {
@@ -494,7 +485,7 @@ fun SettingsScreen(
                     signingOut = true
                     deps.appScope.launch {
                         try {
-                            val removal = deps.provisioning.removeKey()
+                            val removal = deps.provisioning.removeKey(expiredSignOut = !loggedIn)
                             val failure = removal.exceptionOrNull()
                             if (failure != null) {
                                 say(SettingsStatusArea.Account, ctx.getString(
@@ -507,6 +498,7 @@ fun SettingsScreen(
                             // Unregister our FCM token while the account can still authenticate.
                             runCatching { (ctx.applicationContext as App).push.disableOnLogout() }
                             store.signOut()
+                            deps.schedule.clearPendingDepartures()
                             cfg = store.current()
                             deps.onEndpointChanged()
                             say(SettingsStatusArea.Account, ctx.getString(R.string.settings_signed_out))
@@ -641,7 +633,6 @@ private fun SecretsSection(cfg: SecretsConfig, set: ((SecretsConfig) -> SecretsC
         SettingsField(stringResource(R.string.settings_secret_vin_iv), cfg.vinIv, secret = true, supportingText = if (vinIvBad) err16 else stringResource(R.string.settings_vin_iv_hint), isError = vinIvBad) { v -> set { it.copy(vinIv = v) } },
         SettingsField(stringResource(R.string.settings_secret_xchanger_sign_secret), cfg.xchangerSignSecret, secret = true) { v -> set { it.copy(xchangerSignSecret = v) } },
         SettingsField(stringResource(R.string.settings_secret_overseas_access_key), cfg.overseasAccessKey, secret = true, supportingText = overseasErr, isError = overseasErr != null) { v -> set { it.copy(overseasAccessKey = v) } },
-        SettingsField(stringResource(R.string.settings_secret_inbox), cfg.inboxAuthSecret, secret = true) { v -> set { it.copy(inboxAuthSecret = v) } },
         SettingsField(stringResource(R.string.settings_secret_overseas_secret_key), cfg.overseasSecretKey, secret = true, supportingText = overseasErr, isError = overseasErr != null) { v -> set { it.copy(overseasSecretKey = v) } },
         SettingsField(stringResource(R.string.settings_secret_vin), cfg.vin, supportingText = if (cfg.vin.isBlank()) requiredHint else null) { v -> set { it.copy(vin = v) } },
     )

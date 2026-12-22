@@ -275,9 +275,8 @@ private fun LoginStep(deps: Deps, studio: OnbStudioNav? = null) {
         busy = true; status = ctx.getString(R.string.onb_login_logging_in)
         scope.launch {
             try {
-                store.update { it.copy(email = email.trim(), password = password) }
-                status = when (val r = deps.auth.login()) {
-                    is CallResult.Ok -> { runCatching { autofillManager?.commit() }; loginFailed = false; ctx.getString(R.string.onb_login_ok) }
+                status = when (val r = deps.auth.login(email, password)) {
+                    is CallResult.Ok -> { runCatching { autofillManager?.commit() }; password = ""; loginFailed = false; ctx.getString(R.string.onb_login_ok) }
                     is CallResult.Err -> { loginFailed = true; ctx.getString(R.string.onb_login_err, r.message) }
                 }
             } finally {
