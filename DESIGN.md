@@ -67,13 +67,13 @@ typography:
     fontSize: "11.5px"
     fontWeight: 600
 rounded:
-  extra-small: "2px"
-  small: "4px"
-  medium: "4px"
-  large: "6px"
-  extra-large: "8px"
-  control: "4px"
-  field: "4px"
+  extra-small: "6px"
+  small: "10px"
+  medium: "12px"
+  large: "16px"
+  extra-large: "22px"
+  control: "10px"
+  field: "10px"
 spacing:
   inset-small: "4px"
   gap-small: "8px"
@@ -162,7 +162,7 @@ The vehicle render retains its soft light pool in Dark to keep dark paint and ro
 
 ## Shapes
 
-Shared panels use 6 dp corners and controls use 4 dp corners. The selected navigation destination uses accent colour and a bold label. Vehicle appearance lives in Settings.
+Shared panels use 16 dp corners, controls use 10 dp corners, and status pills use capsule corners. The selected navigation destination uses accent colour and a bold label. Vehicle appearance lives in Settings.
 
 ## Components
 

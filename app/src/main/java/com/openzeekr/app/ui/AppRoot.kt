@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -431,15 +432,23 @@ internal fun AppRoot(
                             }
                         }
                         Spacer(Modifier.width(6.dp))
+                        val connShape = CircleShape
                         Row(
-                            Modifier.then(if (studio) Modifier else Modifier.clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape))
+                            Modifier.clip(connShape)
+                                .then(if (studio) Modifier.background(Brand.tint(connColor))
+                                    .border(1.dp, connColor.copy(alpha = 0.42f), connShape)
+                                else Modifier.background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .border(1.dp, MaterialTheme.colorScheme.outline, connShape))
+                                .let { m ->
+                                    if (studio && loggedIn) m.clickable(role = Role.Button) { selectedTab = Tab.KEY } else m
+                                }
+                                .heightIn(min = if (studio) 36.dp else 0.dp)
                                 .padding(horizontal = 11.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
                         ) {
                             Box(Modifier.size(7.dp).clip(CircleShape).background(connColor))
-                            Text(connText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                            Text(connText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false,
+                                color = if (studio) Brand.text else Color.Unspecified)
                         }
                     }
                 },

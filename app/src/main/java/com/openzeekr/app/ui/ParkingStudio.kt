@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -121,38 +122,39 @@ internal fun StudioLocationPage(
         val stackActions = maxWidth < 300.dp * fontScale
         StudioPage {
             StudioPageHeader(stringResource(R.string.nav_tab_location))
-            LocationSummary(
-                known = known,
-                place = s.address ?: coords,
-                placeDetail = listOfNotNull(
-                    stringResource(R.string.vehicle_state_parked).takeIf { known && s.parked },
-                    if (s.approximate) stringResource(R.string.location_approximate) else null,
-                    s.locationIssue?.let { stringResource(it) },
-                    s.updated?.let { stringResource(R.string.location_updated_fmt, it) },
-                ).joinToString(stringResource(R.string.vehicle_join_dot)),
-            )
-            if (findEnabled) ButtonPair(
-                stacked = stackActions,
-                first = { m -> StudioButton(stringResource(R.string.design_directions), m,
-                    icon = Icons.Filled.Navigation, enabled = known, onClick = onNavigate) },
-                second = { m -> StudioButton(stringResource(R.string.design_find_car), m, StudioButtonStyle.Outline,
-                    icon = Icons.Filled.FlashOn, enabled = findEnabled, busy = findBusy, onClick = onFind) },
-            ) else StudioButton(stringResource(R.string.design_directions), Modifier.fillMaxWidth(),
-                icon = Icons.Filled.Navigation, enabled = known, onClick = onNavigate)
-            if (known) {
-                CarMap(lat, lng, Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small),
-                    interactive = true, darkMap = Brand.isDark, showLoadStatus = true, previewHeight = mapHeight)
+            val placeLabel = s.address ?: coords
+            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+            val context = androidx.compose.ui.platform.LocalContext.current
+            StudioCard {
+                LocationSummary(
+                    known = known,
+                    place = placeLabel,
+                    placeDetail = listOfNotNull(
+                        stringResource(R.string.vehicle_state_parked).takeIf { known && s.parked },
+                        if (s.approximate) stringResource(R.string.location_approximate) else null,
+                        s.locationIssue?.let { stringResource(it) },
+                        s.updated?.let { stringResource(R.string.location_updated_fmt, it) },
+                    ).joinToString(stringResource(R.string.vehicle_join_dot)),
+                    onCopy = placeLabel?.let { label ->
+                        {
+                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(label))
+                            if (android.os.Build.VERSION.SDK_INT < 33)
+                                android.widget.Toast.makeText(context, R.string.location_copied, android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                )
+                if (findEnabled) ButtonPair(
+                    stacked = stackActions,
+                    first = { m -> StudioButton(stringResource(R.string.design_directions), m,
+                        icon = Icons.Filled.Navigation, enabled = known, onClick = onNavigate) },
+                    second = { m -> StudioButton(stringResource(R.string.design_find_car), m, StudioButtonStyle.Tonal,
+                        icon = Icons.Filled.FlashOn, enabled = findEnabled, busy = findBusy, onClick = onFind) },
+                ) else StudioButton(stringResource(R.string.design_directions), Modifier.fillMaxWidth(),
+                    icon = Icons.Filled.Navigation, enabled = known, onClick = onNavigate)
             }
-            (s.address ?: coords)?.let { label ->
-                val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-                val context = androidx.compose.ui.platform.LocalContext.current
-                androidx.compose.material3.TextButton(onClick = {
-                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(label))
-                    if (android.os.Build.VERSION.SDK_INT < 33)
-                        android.widget.Toast.makeText(context, R.string.location_copied, android.widget.Toast.LENGTH_SHORT).show()
-                }) {
-                    Text(stringResource(R.string.location_copy_address))
-                }
+            if (known) {
+                CarMap(lat, lng, Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large),
+                    interactive = true, darkMap = Brand.isDark, showLoadStatus = true, previewHeight = mapHeight)
             }
             if (s.devMode) {
                 RemoteParkingCard(
@@ -172,7 +174,7 @@ private fun coordinate(v: Double): String = String.format(Locale.US, "%.5f", v)
 // -------------------------------------------------------------------------------------------- where the car is
 
 @Composable
-private fun LocationSummary(known: Boolean, place: String?, placeDetail: String) {
+private fun LocationSummary(known: Boolean, place: String?, placeDetail: String, onCopy: (() -> Unit)? = null) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -180,9 +182,17 @@ private fun LocationSummary(known: Boolean, place: String?, placeDetail: String)
         Icon(if (known) Icons.Filled.Place else Icons.Filled.LocationOff, contentDescription = null,
             tint = Brand.accent, modifier = Modifier.size(25.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(place ?: stringResource(R.string.map_location_unavailable), fontSize = 19.sp,
+            Text(place ?: stringResource(R.string.map_location_unavailable), fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold, color = Brand.text)
-            if (placeDetail.isNotEmpty()) Text(placeDetail, fontSize = 14.sp, color = Brand.muted)
+            if (placeDetail.isNotEmpty()) Text(placeDetail, fontSize = 13.5.sp, color = Brand.muted)
+        }
+        if (onCopy != null) {
+            StudioIconButton(
+                Icons.Filled.ContentCopy,
+                stringResource(R.string.location_copy_address),
+                tint = Brand.muted,
+                onClick = onCopy,
+            )
         }
     }
 }

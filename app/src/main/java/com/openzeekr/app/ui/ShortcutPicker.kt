@@ -1,6 +1,14 @@
 package com.openzeekr.app.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -42,21 +50,79 @@ import com.openzeekr.app.ui.theme.Brand
 @Composable
 internal fun ShortcutBar(controls: List<QuickControl>, busy: VehicleShortcut?, edit: () -> Unit, tap: (QuickControl) -> Unit) {
     val editLabel = stringResource(R.string.shortcut_edit)
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+    val haptic = LocalHapticFeedback.current
+    if (!Brand.isStudio) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            controls.forEach { item ->
+                val description = if (item.state == item.actionLabel) item.state else
+                    stringResource(R.string.widget_shortcut_description, item.state, item.actionLabel)
+                Box(Modifier.weight(1f).heightIn(min = 48.dp).combinedClickable(
+                    role = Role.Button, onLongClickLabel = editLabel, onLongClick = edit,
+                    onClick = { if (busy == null) tap(item) },
+                ), contentAlignment = Alignment.Center) {
+                    if (item.id == busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    else Icon(painterResource(item.icon), description, Modifier.size(24.dp), tint = when (item.tone) {
+                        ControlTone.ACTIVE -> Brand.accent
+                        ControlTone.GOOD -> Brand.good
+                        ControlTone.WARNING -> Brand.energy
+                        ControlTone.IDLE -> Brand.muted
+                    })
+                }
+            }
+        }
+        return
+    }
+    val shape = RoundedCornerShape(14.dp)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         controls.forEach { item ->
             val description = if (item.state == item.actionLabel) item.state else
                 stringResource(R.string.widget_shortcut_description, item.state, item.actionLabel)
-            Box(Modifier.weight(1f).heightIn(min = 48.dp).combinedClickable(
-                role = Role.Button, onLongClickLabel = editLabel, onLongClick = edit,
-                onClick = { if (busy == null) tap(item) },
-            ), contentAlignment = Alignment.Center) {
-                if (item.id == busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                else Icon(painterResource(item.icon), description, Modifier.size(24.dp), tint = when (item.tone) {
-                    ControlTone.ACTIVE -> Brand.accent
-                    ControlTone.GOOD -> Brand.good
-                    ControlTone.WARNING -> Brand.energy
-                    ControlTone.IDLE -> Brand.muted
-                })
+            val toneColor = when (item.tone) {
+                ControlTone.ACTIVE -> Brand.accent
+                ControlTone.GOOD -> Brand.good
+                ControlTone.WARNING -> Brand.energy
+                ControlTone.IDLE -> Brand.muted
+            }
+            val highlighted = item.tone != ControlTone.IDLE
+            val bg by animateColorAsState(if (highlighted) Brand.tint(toneColor) else Brand.surface, label = "scBg")
+            val edge by animateColorAsState(
+                if (highlighted) toneColor.copy(alpha = 0.42f) else if (Brand.isDark) Color.Transparent else Brand.cardBorder,
+                label = "scEdge",
+            )
+            val tint by animateColorAsState(if (highlighted) toneColor else Brand.text, label = "scTint")
+            Column(
+                Modifier.weight(1f).heightIn(min = 64.dp).clip(shape).background(bg).border(1.dp, edge, shape)
+                    .combinedClickable(
+                        role = Role.Button,
+                        onLongClickLabel = editLabel,
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            edit()
+                        },
+                        onClick = {
+                            if (busy == null) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                tap(item)
+                            }
+                        },
+                    )
+                    .semantics(mergeDescendants = true) { contentDescription = description }
+                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+            ) {
+                Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                    if (item.id == busy) CircularProgressIndicator(Modifier.size(20.dp), color = tint, strokeWidth = 2.dp)
+                    else Icon(painterResource(item.icon), null, Modifier.size(22.dp), tint = tint)
+                }
+                AutoSizeText(
+                    stringResource(item.id.label),
+                    color = if (highlighted) tint else Brand.muted,
+                    maxFontSize = 11.sp,
+                    minFontSize = 8.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }

@@ -121,23 +121,25 @@ internal fun StudioKeyPage(
     StudioPage {
         KeyStatusPill(s)
 
-        if (s.ready && !s.busy) KeyActiveCard(s, a) else KeyProvisionCard(s, a)
-        if (s.ready) KeyLinkCard(s, a)
+        if (s.ready && !s.busy) KeyActiveAndLinkCard(s, a) else KeyProvisionCard(s, a)
 
         StudioGroupLabel(stringResource(R.string.setup_passive_entry))
         StudioCard { modeSelector() }
         if (s.mode == PassiveEntryMode.PHONE) {
             KeyPassiveCard(s, a)
-            KeyDistanceCard(
-                Icons.Filled.LockOpen, stringResource(R.string.setup_toggle_approach_title), stringResource(R.string.setup_toggle_approach_sub),
-                s.autoUnlock, a.onAutoUnlock,
-                stringResource(R.string.setup_sensitivity_label), s.unlockDistance, s.unlockDistanceHint, a.onUnlockDistance,
-            )
-            KeyDistanceCard(
-                Icons.Filled.Lock, stringResource(R.string.setup_toggle_walkaway_title), stringResource(R.string.setup_toggle_walkaway_sub),
-                s.autoLock, a.onAutoLock,
-                stringResource(R.string.setup_lock_sensitivity_label), s.lockDistance, stringResource(R.string.setup_lock_sensitivity_hint), a.onLockDistance,
-            )
+            StudioCard {
+                KeyDistanceSection(
+                    Icons.Filled.LockOpen, stringResource(R.string.setup_toggle_approach_title), stringResource(R.string.setup_toggle_approach_sub),
+                    s.autoUnlock, a.onAutoUnlock,
+                    stringResource(R.string.setup_sensitivity_label), s.unlockDistance, s.unlockDistanceHint, a.onUnlockDistance,
+                )
+                StudioDivider()
+                KeyDistanceSection(
+                    Icons.Filled.Lock, stringResource(R.string.setup_toggle_walkaway_title), stringResource(R.string.setup_toggle_walkaway_sub),
+                    s.autoLock, a.onAutoLock,
+                    stringResource(R.string.setup_lock_sensitivity_label), s.lockDistance, stringResource(R.string.setup_lock_sensitivity_hint), a.onLockDistance,
+                )
+            }
         }
         StudioCard { zones() }
 
@@ -180,7 +182,13 @@ private fun KeyButtonPair(content: @Composable RowScope.() -> Unit) {
 }
 
 @Composable
-private fun KeyActiveCard(s: StudioKeyState, a: StudioKeyActions) {
+private fun KeyActiveAndLinkCard(s: StudioKeyState, a: StudioKeyActions) {
+    val color = when (s.link) {
+        StudioKeyLink.CONNECTED -> Brand.good
+        StudioKeyLink.CONNECTING -> Brand.accent
+        StudioKeyLink.ERROR -> Brand.crit
+        StudioKeyLink.OFF -> Brand.muted
+    }
     StudioCard {
         KeyLead(stringResource(R.string.setup_key_active), s.keyLine, on = true)
         KeyButtonPair {
@@ -191,6 +199,32 @@ private fun KeyActiveCard(s: StudioKeyState, a: StudioKeyActions) {
             StudioButton(stringResource(com.openzeekr.core.R.string.share_watch_key),
                 Modifier.fillMaxWidth(), StudioButtonStyle.Tonal, onClick = share)
         }
+        StudioDivider()
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            when (s.link) {
+                StudioKeyLink.CONNECTED -> StudioIconDot(Icons.Filled.BluetoothConnected, tint = Brand.good)
+                StudioKeyLink.CONNECTING -> Box(Modifier.size(40.dp).clip(CircleShape).background(Brand.surface2), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(18.dp), color = Brand.accent, strokeWidth = 2.dp)
+                }
+                StudioKeyLink.ERROR -> StudioIconDot(Icons.Filled.Warning, tint = Brand.crit)
+                StudioKeyLink.OFF -> StudioIconDot(Icons.Filled.Bluetooth)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(stringResource(R.string.setup_at_the_car), fontFamily = Brand.display, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
+                Text(s.linkText, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = color)
+            }
+        }
+        // Connect is the thing to do here until the link is up; after that the button steps back.
+        val idle = s.link == StudioKeyLink.OFF || s.link == StudioKeyLink.ERROR
+        StudioButton(
+            stringResource(when (s.link) {
+                StudioKeyLink.CONNECTED -> R.string.setup_cd_disconnect
+                StudioKeyLink.CONNECTING -> R.string.setup_cancel
+                else -> R.string.setup_cd_connect
+            }),
+            Modifier.fillMaxWidth(), if (idle) StudioButtonStyle.Primary else StudioButtonStyle.Tonal,
+            icon = if (idle) Icons.Filled.Bluetooth else null, onClick = a.onToggleLink,
+        )
     }
 }
 
@@ -244,46 +278,6 @@ private fun KeyStepRow(label: String, mark: ProvStepMark) {
     }
 }
 
-// --------------------------------------------------------------------------------------- at the car
-
-@Composable
-private fun KeyLinkCard(s: StudioKeyState, a: StudioKeyActions) {
-    val color = when (s.link) {
-        StudioKeyLink.CONNECTED -> Brand.good
-        StudioKeyLink.CONNECTING -> Brand.accent
-        StudioKeyLink.ERROR -> Brand.crit
-        StudioKeyLink.OFF -> Brand.muted
-    }
-    StudioCard {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            when (s.link) {
-                StudioKeyLink.CONNECTED -> StudioIconDot(Icons.Filled.BluetoothConnected, tint = Brand.good)
-                StudioKeyLink.CONNECTING -> Box(Modifier.size(40.dp).clip(CircleShape).background(Brand.surface2), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.size(18.dp), color = Brand.accent, strokeWidth = 2.dp)
-                }
-                StudioKeyLink.ERROR -> StudioIconDot(Icons.Filled.Warning, tint = Brand.crit)
-                StudioKeyLink.OFF -> StudioIconDot(Icons.Filled.Bluetooth)
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(stringResource(R.string.setup_at_the_car), fontFamily = Brand.display, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
-                Text(s.linkText, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = color)
-            }
-        }
-        // Connect is the thing to do here until the link is up; after that the button steps back.
-        val idle = s.link == StudioKeyLink.OFF || s.link == StudioKeyLink.ERROR
-        StudioButton(
-            stringResource(when (s.link) {
-                StudioKeyLink.CONNECTED -> R.string.setup_cd_disconnect
-                StudioKeyLink.CONNECTING -> R.string.setup_cancel
-                else -> R.string.setup_cd_connect
-            }),
-            Modifier.fillMaxWidth(), if (idle) StudioButtonStyle.Primary else StudioButtonStyle.Tonal,
-            icon = if (idle) Icons.Filled.Bluetooth else null, onClick = a.onToggleLink,
-        )
-
-    }
-}
-
 // ------------------------------------------------------------------------------------ passive entry
 
 @Composable
@@ -311,13 +305,12 @@ private fun KeyPassiveCard(s: StudioKeyState, a: StudioKeyActions) {
 
 /** One half of passive entry: its switch, and how far from the car it acts. */
 @Composable
-private fun KeyDistanceCard(
+private fun KeyDistanceSection(
     icon: ImageVector, title: String, subtitle: String, checked: Boolean, onChecked: (Boolean) -> Unit,
     distanceLabel: String, distance: String, distanceHint: String, onDistance: (String) -> Unit,
 ) {
-    StudioCard {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         StudioSwitchRow(title, checked, subtitle = subtitle, icon = icon, onCheckedChange = onChecked)
-        StudioDivider()
         Text(distanceLabel, fontSize = 13.sp, color = Brand.muted)
         // The distance stays adjustable while the switch is off: the unlock distance also bounds the lock distance.
         StudioSegmented(

@@ -3,6 +3,12 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.56
+
+- **Studio UI polish** — softened corner radii across cards, controls, sheets, and status pills, added subtle color transitions and haptic feedback on switches, sliders, steppers, and lock gestures.
+- **Vehicle Home upgrades** — added pull-to-refresh, upgraded quick shortcuts to tactile labelled buttons with active state highlights, added dividers in the main control card, framed the Health/Tyres card, hid duplicate Find Car tiles when Find is pinned, and made the top-bar `BLE + Cloud` status pill open Digital Key in one tap.
+- **Climate, Digital Key & Location refinements** — added cool/warm ambient cabin tint, a direct temperature slider, and Heat/Vent active dots in Climate; consolidated cards on Digital Key; framed Location actions in a card with an inline address copy button.
+
 ## ZeekrMate 0.4.55
 
 - **Tighter Bluetooth stale-session recovery** — requires an uninterrupted locked session (`lockedThroughout`) and a fresh `0x0121` Bluetooth lock reading after link reset, never falling back to an earlier cloud snapshot or retrying after an unlock-then-relock during reconnection.

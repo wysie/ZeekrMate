@@ -2,7 +2,14 @@ package com.openzeekr.app.ui
 
 import com.openzeekr.app.net.model.FindCarMode
 import com.openzeekr.app.net.model.WindowState
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.Animatable
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -144,6 +151,7 @@ internal class StudioHomeState(
     val trunkOpen: Boolean,
     val trunkStatus: String,
     val findCarModes: Set<FindCarMode>,
+    val showFindTiles: Boolean = true,
     val hasFrunk: Boolean,
     val hasFridge: Boolean,
     val fridgeOn: Boolean?,
@@ -182,7 +190,7 @@ internal fun StudioHome(s: StudioHomeState, a: StudioHomeActions, shortcuts: @Co
             s.plugged == false -> R.string.vehicle_status_unplugged
             else -> R.string.vehicle_status_unknown
         }
-        Column(Modifier.fillMaxWidth().cardSurface().padding(horizontal = 14.dp)) {
+        Column(Modifier.fillMaxWidth().cardSurface().padding(horizontal = 14.dp, vertical = 4.dp)) {
             StudioNavRow(
                 stringResource(R.string.vehicle_climate),
                 icon = ImageVector.vectorResource(if (s.acOn == true) R.drawable.ic_widget_climate else R.drawable.ic_widget_climate_off),
@@ -190,38 +198,47 @@ internal fun StudioHome(s: StudioHomeState, a: StudioHomeActions, shortcuts: @Co
                     .joinToString(stringResource(R.string.vehicle_join_dot)),
                 valueColor = climateColor, onClick = a.onClimate,
             )
+            StudioDivider()
             StudioNavRow(stringResource(R.string.vehicle_charging), icon = Icons.Filled.Bolt,
                 value = stringResource(chargeStatus), valueColor = if (s.charging) Brand.energy else Brand.muted, onClick = a.onCharge)
+            StudioDivider()
             StudioNavRow(stringResource(R.string.vehicle_label_windows), icon = OzIcons.CarWindow,
                 value = stringResource(s.windowState.label), valueColor = if (s.windowState == WindowState.OPEN || s.windowState == WindowState.VENTING) Brand.energy else Brand.muted,
                 onClick = a.onWindows)
+            StudioDivider()
             StudioNavRow(stringResource(R.string.vehicle_trunk),
                 icon = ImageVector.vectorResource(if (s.trunkOpen) R.drawable.ic_widget_trunk_open else R.drawable.ic_widget_trunk),
                 value = s.trunkStatus, valueColor = if (s.trunkOpen) Brand.energy else Brand.muted, onClick = a.onTrunk)
             if (s.hasFridge) {
+                StudioDivider()
                 StudioNavRow(stringResource(R.string.vehicle_fridge), icon = Icons.Filled.Kitchen,
                     value = stringResource(when (s.fridgeOn) { true -> R.string.vehicle_state_on; false -> R.string.vehicle_fridge_off; null -> R.string.vehicle_status_unknown }), onClick = a.onFridge)
             }
         }
 
         s.avgConsumption?.let {
-            Text(stringResource(R.string.vehicle_avg_consumption_fmt, it), color = Brand.muted, fontSize = 12.sp)
+            Text(stringResource(R.string.vehicle_avg_consumption_fmt, it), color = Brand.muted, fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 4.dp))
         }
 
         // One-tap actions, only the ones this car supports. They always fill the row: two tiles share it in
         // halves, three in thirds, four in quarters, and more than four split into even rows (5 = 3 + 2).
         val small = buildList<@Composable (Modifier, Boolean) -> Unit> {
-            for (mode in s.findCarModes) {
-                add { m, wide -> SmallTile(mode.icon, stringResource(mode.label), false, wide, m) { a.onFindMode(mode) } }
+            if (s.showFindTiles) {
+                for (mode in s.findCarModes) {
+                    add { m, wide -> SmallTile(mode.icon, stringResource(mode.label), false, wide, m) { a.onFindMode(mode) } }
+                }
             }
             if (s.hasFrunk) add { m, wide -> SmallTile(Icons.Filled.Inventory2, stringResource(R.string.vehicle_frunk), false, wide, m, a.onFrunk) }
         }
-        val rows = (small.size + 3) / 4
-        val perRow = if (rows == 0) 1 else (small.size + rows - 1) / rows
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            small.chunked(perRow).forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    row.forEach { it(Modifier.weight(1f), row.size <= 2) }
+        if (small.isNotEmpty()) {
+            val rows = (small.size + 3) / 4
+            val perRow = (small.size + rows - 1) / rows
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                small.chunked(perRow).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { it(Modifier.weight(1f), row.size <= 2) }
+                    }
                 }
             }
         }
@@ -278,7 +295,11 @@ private fun StudioHeroCard(s: StudioHomeState, onChargeLimit: (Int) -> Unit, onC
         }
         VehicleReportRow(listOfNotNull(motionStatus, if (expanded) s.detailedStatus else s.statusLine)
             .joinToString(stringResource(R.string.vehicle_join_dot)), onRefresh)
-        if (expanded || s.pendingChargeLimit != null) {
+        AnimatedVisibility(
+            visible = expanded || s.pendingChargeLimit != null,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
             val limitLabel = s.pendingChargeLimit?.let { stringResource(R.string.vehicle_charge_limit_pending, it) }
                 ?: chargeLimitLabel(previewLimit?.toFloat() ?: s.chargeLimitPct)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -409,6 +430,7 @@ internal fun ChargeLimitBar(
     val commit by rememberUpdatedState(onLimit)
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     val insetPx = with(density) { 10.dp.toPx() }            // half the handle, so it stays inside at 100 %
     var widthPx by remember { mutableIntStateOf(0) }
     fun xOf(pct: Float): Float {
@@ -464,7 +486,13 @@ internal fun ChargeLimitBar(
                     },
                     onDragCancel = { active = false; dragPct = null; preview(null) },
                 ) { change, _ ->
-                    if (active) { change.consume(); val p = pctAt(change.position.x); dragPct = p; preview(p) }
+                    if (active) {
+                        change.consume()
+                        val p = pctAt(change.position.x)
+                        if (p != dragPct) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        dragPct = p
+                        preview(p)
+                    }
                 }
             },
     ) {
@@ -529,6 +557,7 @@ internal fun SlideToLock(locked: Boolean, busy: Boolean, onToggle: () -> Unit) {
     val thumb = if (locked) Brand.lockThumb else Brand.energy
     val onThumb = if (locked) Brand.onLockThumb else Brand.onEnergy
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     val thumbPx = with(density) { 46.dp.toPx() }
     val padPx = with(density) { 5.dp.toPx() }
     var widthPx by remember { mutableIntStateOf(0) }
@@ -552,7 +581,10 @@ internal fun SlideToLock(locked: Boolean, busy: Boolean, onToggle: () -> Unit) {
             .pointerInput(locked, travel, rtl) {
                 detectHorizontalDragGestures(
                     onDragEnd = {
-                        if (drag.value >= travel * 0.72f && !commandOut) onToggle()
+                        if (drag.value >= travel * 0.72f && !commandOut) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onToggle()
+                        }
                         scope.launch { drag.animateTo(0f) }
                     },
                     onDragCancel = { scope.launch { drag.animateTo(0f) } },
@@ -626,11 +658,11 @@ private fun SmallTile(icon: ImageVector, label: String, active: Boolean, wide: B
 @Composable
 private fun StudioHealthCard(s: StudioHomeState) {
     val dash = stringResource(R.string.vehicle_dash)
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    StudioCard(spacing = 16.dp) {
         Text(stringResource(R.string.vehicle_tyre_pressure, Units.pressureSuffix(s.pressureUnit)), fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold, color = Brand.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         TyreDiagram(s)
-
+        StudioDivider()
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Fact(stringResource(R.string.vehicle_stat_odometer), s.odometer ?: dash, Brand.text, Modifier.weight(1f))
             // 12 V rests around 12.4-12.8 V; under about 11.9 V a weak auxiliary battery can leave the car unable to wake.

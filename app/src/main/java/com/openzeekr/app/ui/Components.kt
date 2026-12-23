@@ -95,7 +95,7 @@ fun BrandBadge(size: Int = 30) {
 }
 
 /** Corner radius of a content card in the active look. */
-val cardRadius get() = if (Brand.isStudio) 6.dp else 18.dp
+val cardRadius get() = if (Brand.isStudio) 16.dp else 18.dp
 
 /** The fill, shape and (where the look has one) outline of a content card. */
 fun Modifier.cardSurface(radius: androidx.compose.ui.unit.Dp = cardRadius, fill: Color = Brand.surface): Modifier {
@@ -177,7 +177,7 @@ fun SelectChip(label: String, selected: Boolean, modifier: Modifier = Modifier, 
 /** Secondary / outline action, cockpit-styled with a visible disabled state. */
 @Composable
 fun GhostButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, tint: Color = Brand.accent, onClick: () -> Unit) {
-    val ghostRadius = if (Brand.isStudio) 4.dp else 14.dp
+    val ghostRadius = if (Brand.isStudio) 10.dp else 14.dp
     Box(
         modifier.clip(RoundedCornerShape(ghostRadius)).background(Brand.surface2)
             .border(1.dp, if (enabled) Brand.line else Brand.line.copy(alpha = 0.5f), RoundedCornerShape(ghostRadius))

@@ -48,6 +48,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.AcUnit
@@ -595,7 +596,24 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
             StudioNavRow(stringResource(R.string.vehicle_lock), value = lockLabel, onClick = { if (locked == true && !cfg.slideToUnlock) tapDoor() else showLock = true })
         }
     }
-    Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+    var pullRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(snapshot?.checkedAt, snapshot?.error) {
+        pullRefreshing = false
+    }
+    LaunchedEffect(pullRefreshing) {
+        if (!pullRefreshing) return@LaunchedEffect
+        delay(2_000L)
+        pullRefreshing = false
+    }
+    PullToRefreshBox(
+        isRefreshing = pullRefreshing,
+        onRefresh = {
+            pullRefreshing = true
+            deps.vehicleState.foregroundRefresh.requestAll()
+        },
+        modifier = modifier.fillMaxWidth(),
+    ) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
         // Persistent-401 / wrong-region banner (only shows after several consecutive auth rejections).
         AuthAlertBanner(deps)
         if (Brand.isStudio) {
@@ -622,7 +640,9 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
                     cabinTemp = Units.temp(climate?.interiorTemp, cfg.tempUnit, locale),
                     windowState = windowState,
                     trunkOpen = trunkOpen, trunkStatus = trunkStatus,
-                    findCarModes = findModes, hasFrunk = caps.frunk, hasFridge = caps.fridge, fridgeOn = fridgeOn,
+                    findCarModes = findModes,
+                    showFindTiles = controls.none { it.id == VehicleShortcut.FIND },
+                    hasFrunk = caps.frunk, hasFridge = caps.fridge, fridgeOn = fridgeOn,
                     tyresKpa = listOf(maint?.tyreStatusDriver, maint?.tyreStatusPassenger, maint?.tyreStatusDriverRear, maint?.tyreStatusPassengerRear),
                     pressureUnit = cfg.pressureUnit,
                     odometer = maint?.odometer?.let { Units.distance(it.toDouble(), cfg.distanceUnit) },
@@ -756,6 +776,7 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
             deps, cfg,
             Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
         )
+    }
     }
 
     if (showCharge) ChargeSheet(status, soc, powerKw, charging, plugged, elec, caps.batteryConditioning,
@@ -1411,10 +1432,12 @@ internal fun ClimateSheet(
         containerColor = if (Brand.isStudio) Brand.bg else MaterialTheme.colorScheme.surface) {
         feedback()
         if (Brand.isStudio) {
+            val heating = acOn == true && (climate?.interiorTemp?.toDoubleOrNull()?.let { it < temp } == true)
             StudioClimate(
                 StudioClimateState(
-                    cabinTemp = cabinTemp, outsideTemp = outsideTemp, acOn = acOn,
-                    setTemp = targetLabel,
+                    cabinTemp = cabinTemp, outsideTemp = outsideTemp, acOn = acOn, acHeating = heating,
+                    setTemp = targetLabel, setTempC = temp,
+                    minTempC = CabinSetpoint.MIN, maxTempC = CabinSetpoint.MAX, stepTempC = CabinSetpoint.STEP,
                     rapidCool = acOn == true && temp <= 16.01, rapidHeat = acOn == true && temp >= 27.99,
                     ventOn = ventilation.displayed, ventStatus = ventilation.status,
                     defrostOn = defrostOn, wheelHeatOn = steering.displayed, wheelHeatStatus = steering.status,
@@ -1426,6 +1449,7 @@ internal fun ClimateSheet(
                     onPower = ::toggleOrRefresh,
                     onTempDown = { if (temp > CabinSetpoint.MIN) { setTarget(temp - CabinSetpoint.STEP) } },
                     onTempUp = { if (temp < CabinSetpoint.MAX) { setTarget(temp + CabinSetpoint.STEP) } },
+                    onTempSet = { setTarget(it) },
                     onRapidCool = { setTarget(16.0, immediate = true) },
                     onRapidHeat = { setTarget(28.0, immediate = true) },
                     onVent = ::setCabinVentilation,

@@ -4,7 +4,10 @@ import com.openzeekr.app.net.model.ChargeAction
 import com.openzeekr.app.net.model.RoofShadeState
 import com.openzeekr.app.net.model.WindowControls
 import com.openzeekr.app.net.model.WindowState
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -273,11 +276,16 @@ internal fun ColumnScope.StudioFridgeBody(
  */
 @Composable
 internal fun StudioPowerButton(on: Boolean, label: String, onClick: () -> Unit) {
-    val fill = when { on -> Brand.good; Brand.isDark -> Brand.surface3; else -> Brand.strong }
-    val ink = when { on -> Brand.onGood; Brand.isDark -> Brand.text; else -> Brand.onStrong }
+    val haptic = LocalHapticFeedback.current
+    val fill by animateColorAsState(when { on -> Brand.good; Brand.isDark -> Brand.surface3; else -> Brand.strong }, label = "pwrFill")
+    val ink by animateColorAsState(when { on -> Brand.onGood; Brand.isDark -> Brand.text; else -> Brand.onStrong }, label = "pwrInk")
+    val edge by animateColorAsState(if (!on && Brand.isDark) Brand.line else fill, label = "pwrEdge")
     Column(
-        Modifier.size(92.dp).clip(CircleShape).background(fill).border(1.dp, if (!on && Brand.isDark) Brand.line else fill, CircleShape)
-            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 8.dp),
+        Modifier.size(92.dp).clip(CircleShape).background(fill).border(1.dp, edge, CircleShape)
+            .clickable(role = Role.Button) {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                onClick()
+            }.padding(horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
     ) {
         Icon(Icons.Filled.PowerSettingsNew, null, tint = ink, modifier = Modifier.size(26.dp))

@@ -1,5 +1,6 @@
 package com.openzeekr.app.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -40,11 +42,14 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -199,12 +204,17 @@ fun StudioSwitchRow(
     title: String, checked: Boolean, modifier: Modifier = Modifier, subtitle: String? = null, icon: ImageVector? = null,
     enabled: Boolean = true, iconTint: Color = if (checked) Brand.accent else Brand.text, onCheckedChange: (Boolean) -> Unit,
 ) {
+    val haptic = LocalHapticFeedback.current
+    val tint by animateColorAsState(if (enabled) iconTint else Brand.faint, label = "switchIcon")
     Row(
         modifier.fillMaxWidth().heightIn(min = 48.dp).clip(MaterialTheme.shapes.small)
-            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange),
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onCheckedChange(it)
+            },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (icon != null) Icon(icon, null, tint = iconTint, modifier = Modifier.size(22.dp))
+        if (icon != null) Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (enabled) Brand.text else Brand.faint)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = if (enabled) Brand.muted else Brand.faint)
@@ -280,27 +290,43 @@ fun StudioIconButton(icon: ImageVector, description: String, modifier: Modifier 
 fun StudioPill(text: String, color: Color = Brand.muted, modifier: Modifier = Modifier) {
     Text(
         text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1,
-        modifier = modifier.clip(MaterialTheme.shapes.small).background(Brand.tint(color)).padding(horizontal = 10.dp, vertical = 4.dp),
+        modifier = modifier.clip(CircleShape).background(Brand.tint(color)).padding(horizontal = 10.dp, vertical = 4.dp),
     )
 }
 
 /** One choice out of a few, side by side (units, distances, modes). Labels shrink to fit their share. */
 @Composable
-fun StudioSegmented(options: List<String>, selected: Int, modifier: Modifier = Modifier, enabled: Boolean = true, onSelect: (Int) -> Unit) {
-    Row(modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).background(Brand.surface2).padding(4.dp),
+fun StudioSegmented(
+    options: List<String>,
+    selected: Int,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    indicatorColors: List<Color?> = emptyList(),
+    onSelect: (Int) -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    Row(modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(Brand.surface2).padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         options.forEachIndexed { i, label ->
             val on = i == selected
             val shape = MaterialTheme.shapes.small
-            Box(
-                Modifier.weight(1f).heightIn(min = 48.dp).clip(shape)
-                    .background(if (on) Brand.tint(Brand.accent) else Color.Transparent)
-                    .border(1.dp, if (on) Brand.accent else Color.Transparent, shape)
-                    .selectable(selected = on, enabled = enabled, role = Role.RadioButton) { onSelect(i) }.padding(horizontal = 6.dp),
-                contentAlignment = Alignment.Center,
+            val bg by animateColorAsState(if (on) Brand.tint(Brand.accent) else Color.Transparent, label = "segBg")
+            val border by animateColorAsState(if (on) Brand.accent else Color.Transparent, label = "segBorder")
+            val dot = indicatorColors.getOrNull(i)
+            Row(
+                Modifier.weight(1f).heightIn(min = 44.dp).clip(shape)
+                    .background(bg)
+                    .border(1.dp, border, shape)
+                    .selectable(selected = on, enabled = enabled, role = Role.RadioButton) {
+                        if (!on) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelect(i)
+                    }.padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
             ) {
+                if (dot != null) Box(Modifier.size(6.dp).clip(CircleShape).background(dot))
                 AutoSizeText(label, color = if (on) Brand.accent else if (enabled) Brand.muted else Brand.faint, maxFontSize = 13.5.sp,
-                    minFontSize = 10.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.fillMaxWidth())
+                    minFontSize = 10.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false))
             }
         }
     }
@@ -315,12 +341,18 @@ fun StudioChoiceTile(
     icon: ImageVector, label: String, selected: Boolean, modifier: Modifier = Modifier, color: Color = Brand.accent,
     onClick: () -> Unit,
 ) {
-    val shape = MaterialTheme.shapes.small
-    val tint = if (selected) color else Brand.text
+    val haptic = LocalHapticFeedback.current
+    val shape = MaterialTheme.shapes.medium
+    val tint by animateColorAsState(if (selected) color else Brand.text, label = "tileTint")
+    val bg by animateColorAsState(if (selected) Brand.tint(color) else Brand.surface2, label = "tileBg")
+    val edge by animateColorAsState(if (selected) color else Color.Transparent, label = "tileEdge")
     Column(
-        modifier.heightIn(min = 76.dp).clip(shape).background(if (selected) Brand.tint(color) else Brand.surface2)
-            .border(1.dp, if (selected) color else Color.Transparent, shape)
-            .selectable(selected = selected, role = Role.Button, onClick = onClick).padding(horizontal = 6.dp, vertical = 10.dp),
+        modifier.heightIn(min = 76.dp).clip(shape).background(bg)
+            .border(1.dp, edge, shape)
+            .selectable(selected = selected, role = Role.Button) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }.padding(horizontal = 6.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
     ) {
         Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp))
@@ -437,7 +469,10 @@ fun StudioSheet(
     trailing: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit,
 ) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = Brand.bg) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss, sheetState = sheet,
+        containerColor = Brand.bg, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+    ) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 12.dp).padding(bottom = 22.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),

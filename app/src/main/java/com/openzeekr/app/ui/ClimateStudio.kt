@@ -1,6 +1,10 @@
 package com.openzeekr.app.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -67,8 +71,14 @@ internal class StudioClimateState(
     val cabinTemp: String?,
     val outsideTemp: String?,
     val acOn: Boolean?,
+    val acHeating: Boolean = false,
     /** The set-point, already formatted. */
     val setTemp: String,
+    /** Set-point in Celsius for the direct temperature slider. */
+    val setTempC: Double = 22.0,
+    val minTempC: Double = 16.0,
+    val maxTempC: Double = 28.5,
+    val stepTempC: Double = 0.5,
     val rapidCool: Boolean,
     val rapidHeat: Boolean,
     val ventOn: Boolean,
@@ -85,6 +95,7 @@ internal class StudioClimateActions(
     val onPower: () -> Unit,
     val onTempDown: () -> Unit,
     val onTempUp: () -> Unit,
+    val onTempSet: (Double) -> Unit = {},
     val onRapidCool: () -> Unit,
     val onRapidHeat: () -> Unit,
     val onVent: () -> Unit,
@@ -112,12 +123,20 @@ internal fun StudioClimate(s: StudioClimateState, a: StudioClimateActions) {
         }
 
         // Cabin temperature and the power button.
+        val ambientAccent = if (s.acHeating) Brand.energy else Brand.accent
+        val cabinBg by animateColorAsState(if (s.acOn == true) Brand.tint(ambientAccent) else Brand.surface, label = "cabinBg")
+        val cabinEdge by animateColorAsState(
+            if (s.acOn == true) ambientAccent.copy(alpha = 0.45f) else if (Brand.isDark) Color.Transparent else Brand.cardBorder,
+            label = "cabinEdge",
+        )
+        val cabinShape = RoundedCornerShape(cardRadius)
         Row(
-            Modifier.fillMaxWidth().cardSurface().padding(20.dp),
+            Modifier.fillMaxWidth().clip(cabinShape).background(cabinBg).border(1.dp, cabinEdge, cabinShape).padding(20.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.vehicle_cabin), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.muted)
+                Text(stringResource(R.string.vehicle_cabin), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold,
+                    color = if (s.acOn == true) ambientAccent else Brand.muted)
                 ProvideTextStyle(TextStyle(fontFamily = Brand.display, letterSpacing = (-1.5).sp)) {
                     AutoSizeText(s.cabinTemp ?: dash, color = Brand.text, maxFontSize = 62.sp, minFontSize = 22.sp,
                         fontWeight = FontWeight.Bold, textAlign = TextAlign.Start)
@@ -134,8 +153,9 @@ internal fun StudioClimate(s: StudioClimateState, a: StudioClimateActions) {
             }
         }
 
-        // Set-point and the two presets.
-        Column(Modifier.fillMaxWidth().cardSurface().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Set-point, direct temperature slider, and the two presets.
+        val haptic = LocalHapticFeedback.current
+        Column(Modifier.fillMaxWidth().cardSurface().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.vehicle_set_temperature), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold,
                     color = Brand.text, modifier = Modifier.weight(1f))
@@ -144,6 +164,22 @@ internal fun StudioClimate(s: StudioClimateState, a: StudioClimateActions) {
                     textAlign = TextAlign.Center, maxLines = 1, modifier = Modifier.defaultMinSize(minWidth = 84.dp))
                 StepSquare(stringResource(R.string.vehicle_step_plus), stringResource(R.string.vehicle_temp_raise_cd), s.canRaise, a.onTempUp)
             }
+            val sliderSpan = (s.maxTempC - s.minTempC).coerceAtLeast(s.stepTempC)
+            val totalSteps = (sliderSpan / s.stepTempC).roundToInt().coerceAtLeast(1)
+            StudioSlider(
+                value = s.setTempC.toFloat().coerceIn(s.minTempC.toFloat(), s.maxTempC.toFloat()),
+                onValueChange = { raw ->
+                    val snapped = (s.minTempC + ((raw - s.minTempC) / s.stepTempC).roundToInt() * s.stepTempC)
+                        .coerceIn(s.minTempC, s.maxTempC)
+                    if (kotlin.math.abs(snapped - s.setTempC) >= s.stepTempC / 2.0) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        a.onTempSet(snapped)
+                    }
+                },
+                valueRange = s.minTempC.toFloat()..s.maxTempC.toFloat(),
+                steps = (totalSteps - 1).coerceAtLeast(0),
+                color = if (s.acHeating) Brand.energy else Brand.accent,
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Preset(Icons.Filled.AcUnit, stringResource(R.string.vehicle_rapid_cool), s.rapidCool, Brand.accent, Brand.onAccent, Modifier.weight(1f), a.onRapidCool)
                 Preset(Icons.Filled.Whatshot, stringResource(R.string.vehicle_rapid_heat), s.rapidHeat, Brand.energy, Brand.onEnergy, Modifier.weight(1f), a.onRapidHeat)
@@ -180,11 +216,15 @@ internal fun StudioClimate(s: StudioClimateState, a: StudioClimateActions) {
             }
             val hasHeat = seats.any { it.showHeat }
             val hasVent = seats.any { it.showCool }
+            val heatActive = seats.any { it.showHeat && (it.control.heat ?: 0) > 0 }
+            val ventActive = seats.any { it.showCool && (it.control.cool ?: 0) > 0 }
             var ventSelected by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
             val vent = hasVent && (ventSelected || !hasHeat)
             if (hasHeat && hasVent) StudioSegmented(
                 listOf(stringResource(R.string.vehicle_seat_heat), stringResource(R.string.vehicle_label_vent)),
-                selected = if (vent) 1 else 0, onSelect = { ventSelected = it == 1 },
+                selected = if (vent) 1 else 0,
+                indicatorColors = listOf(Brand.energy.takeIf { heatActive }, Brand.accent.takeIf { ventActive }),
+                onSelect = { ventSelected = it == 1 },
             )
             val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
             s.seats.chunked(2).forEach { row ->
@@ -210,22 +250,31 @@ internal fun StudioClimate(s: StudioClimateState, a: StudioClimateActions) {
 
 @Composable
 internal fun StepSquare(symbol: String, description: String, enabled: Boolean, onClick: () -> Unit) {
+    val haptic = LocalHapticFeedback.current
     Box(
         Modifier.size(48.dp).clip(MaterialTheme.shapes.small).background(Brand.surface2)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = description },
+            .clickable(enabled = enabled, role = Role.Button) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }.semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) { Text(symbol, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = if (enabled) Brand.text else Brand.faint) }
 }
 
 @Composable
 private fun Preset(icon: ImageVector, label: String, active: Boolean, color: Color, onColor: Color, modifier: Modifier, onClick: () -> Unit) {
+    val haptic = LocalHapticFeedback.current
     val shape = MaterialTheme.shapes.small
+    val bg by animateColorAsState(if (active) color else Color.Transparent, label = "presetBg")
+    val tint by animateColorAsState(if (active) onColor else color, label = "presetTint")
     Row(
-        modifier.heightIn(min = 48.dp).clip(shape).background(if (active) color else Color.Transparent).border(1.5.dp, color, shape)
-            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 10.dp),
+        modifier.heightIn(min = 48.dp).clip(shape).background(bg).border(1.5.dp, color, shape)
+            .clickable(role = Role.Button) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }.padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
-        val tint = if (active) onColor else color
         Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp))
         Text(label, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -237,12 +286,18 @@ private fun ToggleTile(
     label: String, active: Boolean, modifier: Modifier, onClick: () -> Unit, status: String? = null,
     glyph: @Composable (Color) -> Unit,
 ) {
-    val shape = MaterialTheme.shapes.small
-    val tint = if (active) Brand.accent else Brand.text
+    val haptic = LocalHapticFeedback.current
+    val shape = MaterialTheme.shapes.medium
+    val tint by animateColorAsState(if (active) Brand.accent else Brand.text, label = "toggleTint")
+    val bg by animateColorAsState(if (active) Brand.tint(Brand.accent) else Brand.surface, label = "toggleBg")
+    val edge by animateColorAsState(if (active) Brand.accent else Brand.cardBorder, label = "toggleEdge")
     Column(
-        modifier.heightIn(min = 72.dp).clip(shape).background(if (active) Brand.tint(Brand.accent) else Brand.surface)
-            .border(1.dp, if (active) Brand.accent else Brand.cardBorder, shape)
-            .toggleable(value = active, role = Role.Switch) { onClick() }
+        modifier.heightIn(min = 72.dp).clip(shape).background(bg)
+            .border(1.dp, edge, shape)
+            .toggleable(value = active, role = Role.Switch) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
             .semantics { if (status != null) stateDescription = status }
             .padding(horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
@@ -270,11 +325,15 @@ private fun SeatTile(seat: StudioSeat, vent: Boolean, modifier: Modifier) {
 /** One seat function: tap steps 1, 2, 3, off. The three bars show the level. */
 @Composable
 private fun SeatLevelRow(icon: ImageVector, label: String, level: Int?, requested: Boolean, color: Color, onClick: () -> Unit) {
+    val haptic = LocalHapticFeedback.current
     val tint = if ((level ?: 0) > 0) color else Brand.muted
     val levelText = climateLevelLabel(level, requested)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(MaterialTheme.shapes.small)
-            .clickable(role = Role.Button, onClick = onClick).semantics { stateDescription = levelText },
+            .clickable(role = Role.Button) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }.semantics { stateDescription = levelText },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp))
