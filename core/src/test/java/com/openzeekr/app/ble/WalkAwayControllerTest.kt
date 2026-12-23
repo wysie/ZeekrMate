@@ -209,6 +209,59 @@ class WalkAwayControllerTest {
         assertEquals(0, cloudLocks)
     }
 
+    @Test fun longDistantSessionWithNoNetworkDoesNotSendOrWarn() = exercise { controller ->
+        // The 009 sent one fresh lock at 11:23, then only far signals until 11:37.
+        val at = System.currentTimeMillis() - 846_753
+        readings.record(BluetoothLockReading(true, at), at + 1_420)
+        reject = true
+        advanceTimeBy(15_500)
+        link.value = DkBleManager.State.IDLE
+        advanceTimeBy(10_000)
+        assertEquals(1, cloudReads)
+        assertEquals(0, cloudLocks + bluetoothLocks)
+        assertEquals("", alert)
+        assertTrue(controller.history.forKey(key).first().isEmpty())
+    }
+
+    private fun ProximityController.unlockThenPartialStatus(at: Long) {
+        onVehicleReport(VehicleSnapshot(cfg.vin, VehicleStatusBean(
+            updateTime = at, additionalVehicleStatus = AdditionalStatusVo(
+                drivingSafetyStatus = DrivingSafetyStatusVo(centralLockingStatus = "0")))))
+        onVehicleReport(VehicleSnapshot(cfg.vin, VehicleStatusBean(updateTime = at + 1_000)))
+    }
+
+    @Test fun interveningCloudUnlockKeepsBackupEvenAfterAnIncompleteReport() = exercise { controller ->
+        val at = System.currentTimeMillis() - 900_000
+        readings.record(BluetoothLockReading(true, at), at + 1_000)
+        advanceTimeBy(5_000)
+        controller.unlockThenPartialStatus(at + 100_000)
+        advanceTimeBy(5_000)
+        link.value = DkBleManager.State.IDLE
+        advanceTimeBy(10_000)
+        assertEquals(1, cloudLocks)
+    }
+
+    @Test fun noSignalSamplesAndNoCloudReadingKeepTheFallback() = exercise {
+        movement.value = MotionMonitor.Motion.STILL
+        readings.record(BluetoothLockReading(true, System.currentTimeMillis() - 33_000))
+        runCurrent()
+        link.value = DkBleManager.State.IDLE
+        advanceTimeBy(10_000)
+        assertEquals(1, cloudLocks)
+    }
+
+    @Test fun unlockDuringReconnectWaitCannotBeErasedByAPartialReport() = exercise { controller ->
+        val at = System.currentTimeMillis() - 900_000
+        readings.record(BluetoothLockReading(true, at), at + 1_000)
+        advanceTimeBy(15_500)
+        link.value = DkBleManager.State.IDLE
+        advanceTimeBy(3_000)
+        assertEquals(0, cloudReads)
+        controller.unlockThenPartialStatus(at + 901_000)
+        advanceTimeBy(10_000)
+        assertEquals(1, cloudLocks)
+    }
+
     @Test fun lossDuringParkedCheckKeepsTheCloudFallback() = exercise { controller ->
         controller.onVehicleLocked(cfg.vin, System.currentTimeMillis() - 90_000, manual = true)
         readings.record(BluetoothLockReading(false, System.currentTimeMillis() - 4_000))

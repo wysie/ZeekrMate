@@ -3,6 +3,14 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.51
+
+- **Approach unlock in Phone mode** checks the car as soon as the smoothed Bluetooth signal reaches your chosen distance. You no longer need to keep walking or hold the signal steady at the door.
+- **A stationary car can unlock with the power on.** The phone still needs to detect an approach from farther away and confirm the car is locked and stationary. If the status is missing or old, it requests one update. Use manual unlock if the car doesn’t confirm in time.
+- **Exclusion zones** now recognise a stationary car with the power on. **Walk-away lock** handles interrupted Bluetooth connections and late lock confirmations more reliably.
+- **Wear OS** restores the watch picker in both layouts and queues key removals while a watch is offline. Update both devices before sharing a key.
+- Improved sign-in recovery, vehicle software update checks and optional Android Auto connections.
+
 ## ZeekrMate 0.4.50
 
 - Open **Security → Digital key → Phone key activity** to see the last approach unlock and walk-away lock attempts in this app session, including why the phone skipped an action.

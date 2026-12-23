@@ -56,7 +56,7 @@ class WalkAwaySessionTest {
     }
 
     private fun lockedVisit() = WalkAwayReadings().apply {
-        record(BluetoothLockReading(true, 49_000))
+        record(BluetoothLockReading(true, 49_000), 50_000)
         session.observe(State.SESSION_READY, "009", this)
     }
 
@@ -75,24 +75,80 @@ class WalkAwaySessionTest {
         assertTrue(drop.distantLockedOnly(71_426, cloud(28_170, "1")))
         assertFalse(drop.distantLockedOnly(71_426, cloud(49_000, "0")))
         assertFalse(drop.distantLockedOnly(71_426, cloud(52_000, "0")))
-        assertFalse(drop.distantLockedOnly(109_001, null))
+        assertTrue(drop.distantLockedOnly(109_001, null))
         assertFalse(drop.distantLockedOnly(48_999, null))
         assertNull(session.observe(State.IDLE, null))
     }
 
+    @Test fun silent009StaysDistantAcrossTheWholeAuthenticatedConnection() {
+        // Far samples, age of the locked report at the cloud decision, should skip.
+        // Includes the 11:37 network failure and the unsampled 22:09 connection.
+        for ((samples, age, skip) in listOf(
+            Triple(7, 63_294L, true), Triple(41, 381_024L, true),
+            Triple(0, 44_391L, false), Triple(29, 1_021_777L, true),
+            Triple(7, 97_002L, true), Triple(196, 857_994L, true),
+        )) {
+            val reports = lockedVisit()
+            repeat(samples) {
+                session.observe(State.SESSION_READY, "009", reports)
+                session.sample("009", far = true)
+            }
+            val drop = requireNotNull(session.takeDrop())
+            assertEquals("samples=$samples", skip, drop.distantLockedOnly(49_000 + age, null))
+        }
+    }
+
+    @Test fun delayedOrOutOfOrderBluetoothReportsCannotProveAContinuouslyLockedVisit() {
+        for (case in listOf("stale", "future", "reordered", "missing")) {
+            val readings = WalkAwayReadings()
+            session.observe(State.SESSION_READY, "009", readings)
+            when (case) {
+                "stale" -> readings.record(BluetoothLockReading(true, 49_000), 109_001)
+                "future" -> readings.record(BluetoothLockReading(true, 49_000), 48_999)
+                "reordered" -> {
+                    readings.record(BluetoothLockReading(true, 49_000), 49_300)
+                    readings.record(BluetoothLockReading(true, 48_000), 49_500)
+                }
+            }
+            repeat(2) { session.sample("009", far = true) }
+            val drop = requireNotNull(session.takeDrop())
+            assertFalse(case, drop.distantLockedOnly(120_000, null))
+        }
+    }
+
+    @Test fun aContradictoryDoorReportMattersOnlyForThisCarAndThisVisit() {
+        val reports = lockedVisit()
+        repeat(2) { session.sample("009", far = true) }
+        reports.record(BluetoothLockReading(true, 53_000), 53_200)
+        val drop = requireNotNull(session.takeDrop())
+        fun cloud(at: Long?, doors: DrivingSafetyStatusVo) = VehicleSnapshot("009", VehicleStatusBean(
+            updateTime = at, additionalVehicleStatus = AdditionalStatusVo(drivingSafetyStatus = doors)))
+        for (doors in listOf(
+            DrivingSafetyStatusVo(centralLockingStatus = "0"),
+            DrivingSafetyStatusVo(doorOpenStatusPassengerRear = "1"),
+            DrivingSafetyStatusVo(doorLockStatusDriver = "0"),
+        )) {
+            assertFalse(drop.distantLockedOnly(900_000, cloud(51_000, doors)))
+            assertFalse(drop.distantLockedOnly(900_000, cloud(null, doors)))
+            assertTrue(drop.distantLockedOnly(900_000, cloud(48_000, doors)))
+            assertTrue(drop.distantLockedOnly(900_000, cloud(51_000, doors).copy(vin = "7X")))
+        }
+    }
+
     @Test fun keepFallbackForRealDeparturesAndUncertainEncounters() {
-        for (case in listOf("near", "single", "missing", "split", "unlocked", "relocked", "replacement", "other")) {
+        for (case in listOf("near", "single", "trip", "missing", "split", "unlocked", "relocked", "replacement", "other")) {
             val readings = lockedVisit()
             if (case == "near") session.sample("009", far = false)
             session.sample("009", far = true)
             if (case != "single") session.sample("009", far = true)
             when (case) {
+                "trip" -> session.noteDeparture("009")
                 "missing" -> session.observe(State.SESSION_READY, "009", null)
                 "split" -> readings.record(null)
-                "unlocked" -> readings.record(BluetoothLockReading(false, 58_000))
+                "unlocked" -> readings.record(BluetoothLockReading(false, 58_000), 58_100)
                 "relocked" -> {
-                    readings.record(BluetoothLockReading(false, 58_000))
-                    readings.record(BluetoothLockReading(true, 59_000))
+                    readings.record(BluetoothLockReading(false, 58_000), 58_100)
+                    readings.record(BluetoothLockReading(true, 59_000), 59_100)
                 }
                 "replacement" -> lockedVisit()
                 "other" -> session.observe(State.SESSION_READY, "7X", readings)

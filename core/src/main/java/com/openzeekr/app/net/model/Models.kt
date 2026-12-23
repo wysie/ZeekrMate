@@ -1480,6 +1480,14 @@ data class BasicVehicleStatusVo(
     val danceModeStatus: String? = null,
 )
 
+// The 009 can report zero with the power on and omit the validity flag.
+// Never infer a stop from absent speed or a reading marked invalid.
+internal val BasicVehicleStatusVo.hasStationaryReading: Boolean
+    get() = speed == 0 && when (speedValidity?.trim()?.lowercase()) {
+        "false", "0", "invalid" -> false
+        else -> true
+    }
+
 @Serializable
 data class PositionVo(
     val latitude: Double? = null,

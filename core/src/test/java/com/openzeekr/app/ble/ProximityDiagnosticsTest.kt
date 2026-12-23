@@ -85,7 +85,12 @@ class ProximityDiagnosticsTest {
         val closed = status.copy(additionalVehicleStatus = additional.copy(
             drivingSafetyStatus = requireNotNull(additional.drivingSafetyStatus).copy(doorOpenStatusPassenger = "0")
         ))
-        assertEquals(State.BLE_LOCKED, decide(VehicleSnapshot(cfg.vin, closed, now - 2)))
+        assertEquals(State.INCOMPLETE, decide(VehicleSnapshot(cfg.vin, closed, now - 2)))
+        val consistent = closed.copy(additionalVehicleStatus = additional.copy(
+            drivingSafetyStatus = requireNotNull(closed.additionalVehicleStatus?.drivingSafetyStatus)
+                .copy(doorLockStatusPassenger = "1")
+        ))
+        assertEquals(State.BLE_LOCKED, decide(VehicleSnapshot(cfg.vin, consistent, now - 2)))
     }
 
     @Test fun campStatusKeepsZeroMissingAndRejectedReadsDistinct() {
@@ -134,26 +139,29 @@ class ProximityDiagnosticsTest {
         val path = ApproachPath()
         path.observe(0, now - 2000, entry, far = true, moving = true)
         path.observe(1000, now - 1000, entry, far = true, moving = true)
+        path.observe(2000, now, entry, far = false, moving = true, near = true)
         return ApproachVehicleCheck(cfg.vin, path.take()).state(stage, entry, cached, true, now, 2000)
     }
 
-    @Test fun identifiesWhichInputBlockedTheApproach() {
-        for ((speed, engine, expected) in listOf(
-            Triple(0, "engine-on", "engineStatus"),
-            Triple(5, " ENGINE-OFF ", "speed"),
-            Triple(5, "engine-on", "speed+engineStatus"),
-            Triple(null, "standby", "engineStatus"),
-        )) {
+    @Test fun onlyMovementIsLoggedAsTheApproachInUseTrigger() {
+        for (engine in listOf(" ENGINE-OFF ", "engine-on", "engine-running")) {
             Logx.clear()
-            assertEquals(State.IN_USE, decide(report(speed, engine)))
+            assertEquals(State.IN_USE, decide(report(5, engine)))
             val entry = Logx.dump()
-            assertTrue(entry.contains("state=IN_USE source=bluetooth trigger=$expected speed=${speed ?: "unknown"} "))
+            assertTrue(entry.contains("state=IN_USE source=bluetooth trigger=speed speed=5 "))
             assertTrue(entry.contains("speedUnit=km/h engineStatus=${engine.trim()} locked=true"))
             assertTrue(entry.contains("reportAgeMs=900 checkAgeMs=30"))
             assertTrue(entry.contains("carMode=normal usageMode=inactive keyStatus=absent"))
             assertTrue(entry.contains("parkBrake=engaged driverDoor=0 preClimateActive=false"))
             assertFalse(entry.contains("private-"))
         }
+    }
+
+    @Test fun powerAloneNeverProducesAnInUseDiagnostic() {
+        assertEquals(State.BLE_LOCKED, decide(report(0, "engine-running")))
+        assertEquals(State.WAITING_FOR_STATUS, decide(report(null, "standby")))
+        assertFalse(Logx.dump().contains("trigger="))
+        assertTrue(Logx.dump().contains("engineStatus=engine-running"))
     }
 
     @Test fun bluetoothAndCloudTimesAreKeptSeparateAcrossBothChecks() {
@@ -186,12 +194,12 @@ class ProximityDiagnosticsTest {
 
     @Test fun missingOrUntrustedDataDoesNotLeakOrBecomeZero() {
         var current: VehicleSnapshot? = report(null, " ")
-        assertEquals(State.BLE_LOCKED, decide(current))
+        assertEquals(State.WAITING_FOR_STATUS, decide(current))
         assertTrue(Logx.dump().contains("speed=unknown speedUnit=km/h engineStatus=unknown"))
         for (value in listOf(cfg.vin, "on\nprivate-data")) {
             Logx.clear()
             current = report(0, value)
-            assertEquals(State.IN_USE, decide(current))
+            assertEquals(State.BLE_LOCKED, decide(current))
             assertTrue(Logx.dump().contains("engineStatus=redacted"))
             assertFalse(Logx.dump().contains("private-"))
         }
@@ -202,7 +210,7 @@ class ProximityDiagnosticsTest {
         )) {
             Logx.clear()
             current = snapshot
-            assertEquals(State.BLE_LOCKED, decide(current))
+            assertEquals(State.WAITING_FOR_STATUS, decide(current))
             assertTrue(Logx.dump().contains("report=$reason"))
             assertFalse(Logx.dump().contains("private-"))
             assertFalse(Logx.dump().contains("speed="))
@@ -230,7 +238,7 @@ class ProximityDiagnosticsTest {
     @Test fun httpLoggingAloneDoesNotLogProximityOrSentry() {
         Logx.setHttp(true)
         Logx.setBle(false)
-        assertEquals(State.IN_USE, decide(report(0, "engine-on")))
+        assertEquals(State.BLE_LOCKED, decide(report(0, "engine-on")))
         ProximityDiagnostics.sentry(cfg, cfg, mapOf("vstdModeState" to "1"))
         assertEquals("", Logx.dump())
     }

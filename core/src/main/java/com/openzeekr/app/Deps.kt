@@ -325,8 +325,8 @@ class Deps(context: Context) {
         appScope.launch {
             combine(config.config, vehicleState.snapshot, ::Pair).collect { (cfg, snapshot) ->
                 recordParkingReport(cfg, snapshot)
-                if (snapshot?.vin == cfg.vin && snapshot.error == null && snapshot.locked == true) {
-                    snapshot.status?.updateTime?.let { proximity.onReportedLock(cfg.vin, it) }
+                if (snapshot?.vin == cfg.vin && snapshot.error == null) {
+                    proximity.onVehicleReport(snapshot)
                 }
             }
         }

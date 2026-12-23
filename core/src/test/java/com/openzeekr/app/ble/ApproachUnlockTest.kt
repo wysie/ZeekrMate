@@ -44,8 +44,8 @@ class ApproachUnlockTest {
         assertFalse(command.active)
 
         arrival.onDeparture()
-        assertFalse(arrival.sample(10_000, true, false, true, false))
-        assertTrue(arrival.sample(11_000, true, false, true, false))
+        assertTrue(arrival.sample(10_000, true, false, true, false))
+        assertFalse(arrival.sample(11_000, true, false, true, false))
         command.start(this) { writes++ }
         yield()
         assertEquals(2, writes)

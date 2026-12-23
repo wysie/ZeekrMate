@@ -40,8 +40,8 @@ import kotlin.math.pow
  * Decision model (the tuning the user asked for):
  *  - **Latch**: once we auto-unlock we set [armedUnlocked] and won't unlock again until a lock
  *    happens — so no repeated unlock spam while you stand at the car.
- *  - **Hysteresis**: a walk-away needs sustained far readings. After an automatic lock decision,
- *    a return needs repeated near readings before it can supersede the departure.
+ *  - **Hysteresis**: a walk-away needs sustained far readings. The first filtered near
+ *    reading after an authenticated approach starts the speed and lock check.
  *  - **Cooldown**: after any action, ignore new triggers for [ACTION_COOLDOWN_MS].
  *  - **Adaptive cadence**: briefly sample at least every 500 ms at the start of a walk
  *    or for a possible departure. Motion and distance otherwise determine the interval.
@@ -145,9 +145,12 @@ class ProximityController(
     private val lockFollowUp = WalkAwayFollowUp()
     private var unconfirmedAlert: Pair<String, Long>? = null
 
-    internal fun onReportedLock(vin: String, at: Long) {
+    internal fun onVehicleReport(snapshot: VehicleSnapshot) {
+        walkAwaySession.observeCloud(snapshot)
+        if (snapshot.locked != true) return
         val warning = unconfirmedAlert ?: return
-        if (vin == warning.first && at in warning.second..System.currentTimeMillis()) {
+        val at = snapshot.status?.updateTime ?: return
+        if (snapshot.vin == warning.first && at in warning.second..System.currentTimeMillis()) {
             unconfirmedAlert = null
             clearLockAlert()
         }
@@ -760,20 +763,17 @@ class ProximityController(
             val vin = ble.session.establishedVin
             if (vin != null) observeSeparateUnlock(vin, walkAwaySession.sample(vin, far), now)
         }
-        val offset = if (approachUnlock.active) approachUnlock.doorOffsetDb else approachPath.doorOffsetDb
-        val atDoor = weaker >= unlockThresh + offset
+        val atDoor = smoothed >= unlockThresh
         approachUnlock.observeSignal(ready = ready, far = smoothed <= lockThresh, near = atDoor)
         val eligible = cfg.phoneUnlockEnabled && !armedUnlocked && !approachUnlock.active
         if (eligible && !blocked) {
             val entry = ble.passiveKeyTarget(cfg)?.let { ble.entryReportsFor(it, cfg)?.value }
-            val walking = motion.hasSource && motion.state.value == MotionMonitor.Motion.MOVING && !motion.inVehicle.value
-            val stronger = maxOf(rssi, smoothed)
-            approachPath.observe(tick, now, entry, far, moving = approachMotion(), near = atDoor,
-                still = !motion.inVehicle.value && motion.state.value == MotionMonitor.Motion.STILL,
-                withinEdge = walking && stronger <= lockThresh + ApproachPath.EDGE_DB,
-                withinLateStart = walking && stronger <= lockThresh + ApproachPath.LATE_START_DB,
-                lastStepAtMs = motion.lastStepAtMs,
-                doorMargin = if (walking) weaker - unlockThresh else Int.MIN_VALUE)
+            val walking = motion.hasSource && approachMotion()
+            // Keep the existing 3 dB allowance for a key waking just inside the
+            // outer band. It never changes the driver's chosen unlock threshold.
+            val outside = if (walking) maxOf(rssi, smoothed) <= lockThresh + 3 else far
+            approachPath.observe(tick, now, entry, far = outside, moving = approachMotion(),
+                near = atDoor, rawNear = rssi >= unlockThresh)
             // Gather the start of a walk before the next distant poll would normally run.
             if (walking && approachPath.samplingStart(tick)) {
                 nextIntervalMs = minOf(nextIntervalMs, MONITOR_NEAR_MID_MS)
@@ -790,15 +790,12 @@ class ProximityController(
         }
         if (Logx.isBleEnabled) Logx.d("prox", "rssi=$rssi ema=$smoothed ~${"%.1f".format(dist)}m " +
             "trend=${"%+.1f".format(trend)} zone=$zone armed=$armedUnlocked " +
-            "thr(u/l)=$unlockThresh/$lockThresh motion=${motion.state.value} base=${nextIntervalMs}ms door=${unlockThresh + offset}")
+            "thr(u/l)=$unlockThresh/$lockThresh motion=${motion.state.value} base=${nextIntervalMs}ms door=$unlockThresh")
 
-        if (arrival.sample(tick, near = atDoor, far = far, eligible = eligible, blocked = blocked || cooling,
-                minorDip = approachPath.hasWalk && smoothed >= unlockThresh + offset && rssi >= unlockThresh + offset - 2,
-                resumedAtDoor = approachPath.resumedAtDoor)) {
+        if (arrival.sample(tick, near = atDoor, far = far, eligible = eligible, blocked = blocked || cooling)) {
             val path = approachPath.take()
-            Logx.d("prox", "approach-unlock check (rssi=$smoothed door=${unlockThresh + offset} " +
-                "lastFarMs=${path?.let { tick - it.lastFar } ?: "none"} prevZone=$prevZone " +
-                "lateWalk=${path?.doorOffsetDb == ApproachPath.LATE_START_DB})")
+            Logx.d("prox", "approach-unlock check (rssi=$smoothed door=$unlockThresh " +
+                "lastFarMs=${path?.let { tick - it.lastFar } ?: "none"} prevZone=$prevZone)")
             startApproachUnlock(path)
             return
         }
@@ -827,6 +824,7 @@ class ProximityController(
             }
             return
         }
+        walkAwaySession.noteDeparture(departure.vin)
         Logx.d("prox", "walk-away detected (rssi=$smoothed, check vehicle=${departure.needsReport})")
         if (!departure.needsReport) {
             startLockLoop("walk-away-lock", departure.vin, openReturnWindow = true)
@@ -884,7 +882,7 @@ class ProximityController(
         val key = ble.passiveKeyTarget(owner) ?: return
         val reports = ble.entryReportsFor(key, owner) ?: return
         val session = ble.session as? RealDkSession ?: return
-        approachUnlock.start(scope, doorOffsetDb = evidence?.doorOffsetDb ?: 0) {
+        approachUnlock.start(scope) {
             val attempt = history.begin(targetVin, Trigger.APPROACH)
             coroutineContext.job.invokeOnCompletion {
                 attempt?.finish(when {
@@ -897,6 +895,9 @@ class ProximityController(
             val started = android.os.SystemClock.elapsedRealtime()
             val startedAt = System.currentTimeMillis()
             var waitingSince: Long? = null
+            // When only speed is missing, the current Bluetooth lock is still
+            // usable until it expires. A stale lock needs a new confirmation.
+            val initialLockFresh = reports.value?.lock?.freshAt(startedAt) == true
             fun remaining() = APPROACH_REPORT_WAIT_MS - (android.os.SystemClock.elapsedRealtime() - started)
             fun checkVehicle(stage: Stage): UnlockState {
                 val selected = store.current()
@@ -906,7 +907,7 @@ class ProximityController(
                     handedOver || lockJob?.isActive == true || parkedInside.value || rpaBusy()) return UnlockState.UNAVAILABLE
                 if (waitingSince != null && remaining() <= 0) return UnlockState.STALE
                 return vehicle.state(stage, reports.value, proximitySnapshot.value, approachMotion(evidence?.reachedDoor == true),
-                    System.currentTimeMillis(), android.os.SystemClock.elapsedRealtime(), waitingSince)
+                    System.currentTimeMillis(), android.os.SystemClock.elapsedRealtime(), waitingSince.takeUnless { initialLockFresh })
             }
 
             fun canUnlock(status: UnlockState): Boolean {
@@ -929,7 +930,7 @@ class ProximityController(
 
             var status = checkVehicle(Stage.CHECK)
             if (status.confirmsApproach) status = checkZoneAndVehicle()
-            if (status == UnlockState.WAITING_FOR_LOCK) {
+            if (status == UnlockState.WAITING_FOR_STATUS) {
                 waitingSince = startedAt
                 val updates = combine(reports, ble.state, motion.inVehicle, store.config, proximitySnapshot) { _, _, _, _, _ ->
                     checkVehicle(Stage.RECHECK)
@@ -938,17 +939,17 @@ class ProximityController(
                 // one status read and let either source satisfy the original deadline.
                 // Only the combined checks above can authorize a subsequent proximity check.
                 val refresh = launch {
-                    Logx.d("prox", "approach: requesting current lock status")
+                    Logx.d("prox", "approach: checking speed and lock status")
                     val response = catchingFailure { refreshForKeyAction(targetVin) }.getOrNull()
                     val age = response?.status?.updateTime?.let { System.currentTimeMillis() - it }
                     Logx.d("prox", "approach status read: report age ms=${age ?: "unavailable"}")
                 }
                 status = try {
-                    approachUnlock.awaitLock(remaining(), updates)
+                    approachUnlock.awaitStatus(remaining(), updates)
                 } finally {
                     refresh.cancel()
                 }
-                Logx.d("prox", "approach lock wait ended ($status) after ${APPROACH_REPORT_WAIT_MS - remaining()}ms")
+                Logx.d("prox", "approach status wait ended ($status) after ${APPROACH_REPORT_WAIT_MS - remaining()}ms")
                 if (!approachUnlock.wanted) return@start
                 if (status.confirmsApproach) {
                     // pollRemoteRssi returns the previous callback. Discard the
@@ -1291,9 +1292,8 @@ class ProximityController(
      * walk-away-lock path won't cover (we didn't unlock it). Holds a dedicated ~20s wakelock so the
      * check completes even as the CPU tries to suspend after the drop, waits [LINK_LOSS_LOCK_DELAY_MS]
      * to let a transient drop reconnect, then: if the link is back → skip; else read the cloud lock
-     * state — if the car is already locked, do nothing; otherwise (unlocked or unknown) issue a cloud
-     * lock. Never leaves the car open on a missed lock. Idempotent: a cloud lock on an already-locked
-     * car is harmless, so "unknown" errs toward locking.
+     * state. On an inconclusive read, keep the fallback unless this was only a distant connection
+     * to a locked car. That exception never verifies a lock or authorizes an unlock.
      */
     private fun cloudLockSafetyNet(reason: String, dropped: WalkAwaySession.Drop) {
         val vin = dropped.vin
@@ -1303,6 +1303,7 @@ class ProximityController(
             Logx.d("prox", "$reason: auto-lock-on-walk-away disabled - skipping cloud backstop"); return
         }
         val lostAt = linkLostAtMs
+        proximitySnapshot.value?.let(dropped::observeCloud)
         val connected = lockFollowUp.connectedLockFor(vin)
         val sending = lockJob?.takeIf { it.isActive }
         // A lock retry can itself drop the link. The sender already owns its cloud fallback.
@@ -1367,7 +1368,8 @@ class ProximityController(
                 }
                 if (connected == null && state == null &&
                     dropped.distantLockedOnly(System.currentTimeMillis(), proximitySnapshot.value)) {
-                    Logx.d("prox", "distant connection stayed locked over Bluetooth; skipping duplicate cloud lock")
+                    Logx.d("prox", "distant connection only; skipping duplicate cloud lock " +
+                        "(last Bluetooth lock age ms=${dropped.last?.let { lostAt - it.reportedAtMs }})")
                     return@launch
                 }
                 val activity = history.begin(vin, Trigger.LINK_LOSS)
@@ -1545,23 +1547,40 @@ internal class WalkAwaySession {
     private var authenticatedVin: String? = null
     private var readings: WalkAwayReadings? = null
     private var farSamples = 0
-    private var everCloser = false
+    private var possibleDeparture = false
+    private var pendingDrop: Drop? = null
 
-    data class Drop(val vin: String, val last: BluetoothLockReading?, val distantOnly: Boolean) {
-        // Only used when the normal post-disconnect check was inconclusive.
-        fun distantLockedOnly(now: Long, latest: VehicleSnapshot?): Boolean {
-            if (!distantOnly || last?.locked != true || !last.freshAt(now)) return false
-            if (latest?.vin == vin && latest.locked == false) {
-                val at = latest.status?.updateTime ?: return false
-                if (at / 1000 >= last.reportedAtMs / 1000) return false
-            }
-            return true
+    class Drop(val vin: String, val last: BluetoothLockReading?, private var distantLockedSince: Long?) {
+        fun observeCloud(snapshot: VehicleSnapshot) {
+            val since = distantLockedSince ?: return
+            if (snapshot.vin == vin && snapshot.contradictsLockSince(since)) distantLockedSince = null
         }
+
+        // Freshness was checked when the status arrived. Silence during this same
+        // distant encounter (or a slow cloud check) cannot turn it into a departure.
+        fun distantLockedOnly(now: Long, latest: VehicleSnapshot?): Boolean {
+            val since = distantLockedSince ?: return false
+            if (last?.locked != true || last.reportedAtMs > now) return false
+            return latest?.vin != vin || !latest.contradictsLockSince(since)
+        }
+    }
+
+    // A departure after a drive may be detected even if ranging only began on exit.
+    fun noteDeparture(vin: String) {
+        if (vin == authenticatedVin) possibleDeparture = true
+    }
+
+    // Keep an intervening unlock even if a later partial status replaces the snapshot.
+    fun observeCloud(snapshot: VehicleSnapshot) {
+        pendingDrop?.observeCloud(snapshot)
+        val since = readings?.firstLockedAtMs ?: return
+        if (snapshot.vin == authenticatedVin && snapshot.contradictsLockSince(since)) possibleDeparture = true
     }
 
     fun sample(vin: String, far: Boolean): BluetoothLockReading? {
         if (vin != authenticatedVin) return null
-        if (far) farSamples++ else everCloser = true
+        if (!far) possibleDeparture = true
+        else if (readings?.firstLockedAtMs != null) farSamples++
         return readings?.last
     }
 
@@ -1579,19 +1598,33 @@ internal class WalkAwaySession {
     }
 
     fun takeDrop(): Drop? {
-        val drop = authenticatedVin?.let {
-            Drop(it, readings?.last, farSamples >= 2 && !everCloser && readings?.lockedThroughout == true)
+        val vin = authenticatedVin ?: return null
+        val reports = readings
+        val since = reports?.firstLockedAtMs?.takeIf {
+            farSamples >= 2 && !possibleDeparture && reports.lockedThroughout
         }
+        val drop = Drop(vin, reports?.last, since)
         reset()
+        // Retain only the evidence for this drop through the reconnect wait.
+        pendingDrop = drop
         return drop
     }
 
     fun reset() {
+        pendingDrop = null
         authenticatedVin = null
         readings = null
         farSamples = 0
-        everCloser = false
+        possibleDeparture = false
     }
+}
+
+private fun VehicleSnapshot.contradictsLockSince(since: Long): Boolean {
+    // Bluetooth timestamps have whole-second precision. An unlock wins a tie.
+    val at = status?.updateTime
+    if (at != null && at > 0 && at / 1000 < since / 1000) return false
+    val doors = status?.additionalVehicleStatus?.drivingSafetyStatus
+    return locked == false || doors?.doorsLocked() == false || doors?.anyDoorOpen() == true
 }
 
 internal fun walkAwayVinMatches(encounterVin: String, selectedVin: String) =

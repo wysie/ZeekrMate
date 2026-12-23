@@ -30,7 +30,6 @@ class ApproachControllerTest {
     private var probe = BluetoothEntryProbe().apply { authenticated() }
     private var signal: Int? = -81
     private var bufferedRadio = false
-    private var lastStepAtMs = 0L
     private var resets = 0
     private var passive = false
     private val fallbackLocks = mutableListOf<String>()
@@ -57,7 +56,7 @@ class ApproachControllerTest {
         }), now)
     }
 
-    private fun exercise(initialAge: Long = 133_094, block: suspend TestScope.(ProximityController) -> Unit) = runTest {
+    private fun exercise(initialAge: Long = 133_094, parked: Boolean = false, block: suspend TestScope.(ProximityController) -> Unit) = runTest {
         val store = mock(ConfigStore::class.java)
         doReturn(settings).`when`(store).config
         doAnswer { settings.value }.`when`(store).current()
@@ -89,7 +88,6 @@ class ApproachControllerTest {
         val sensor = mock(MotionMonitor::class.java)
         doReturn(true).`when`(sensor).hasSource
         doAnswer { passive }.`when`(sensor).requiresMotionFallback
-        doAnswer { lastStepAtMs }.`when`(sensor).lastStepAtMs
         doReturn(motion).`when`(sensor).state
         doReturn(inVehicle).`when`(sensor).inVehicle
         doAnswer { onStep = it.getArgument(0); Unit }.`when`(sensor).onMovingEdge = any()
@@ -108,20 +106,19 @@ class ApproachControllerTest {
             })
         mockStatic(SystemClock::class.java).use { clock ->
             clock.`when`<Long> { SystemClock.elapsedRealtime() }.thenAnswer { currentTime + 10_000L }
+            if (parked) dashboard.value = parkedReport()
             reading(age = initialAge)
             controller.start()
             try { block(controller) } finally { controller.stop() }
         }
     }
 
-    // Far at 0 and 3s. Cross -65 dBm at 6.2s. Stop partway through the
-    // one-second close dwell, as the 009 log did at 09:33:56.282.
+    // Cross -65 dBm at 6.2s and optionally stop at the door.
     private fun TestScope.walkToDoor(stop: Boolean = true) {
         advanceTimeBy(6_000)
         signal = -61
         advanceTimeBy(400)
         if (stop) motion.value = Motion.STILL
-        advanceTimeBy(800)
         runCurrent()
     }
 
@@ -153,7 +150,8 @@ class ApproachControllerTest {
         assertEquals(idleSamples, samples)
         assertEquals(0, zoneChecks)
         // The old app slept through this report. Simulate still being at the
-        // door when the updated monitor asks for a fresh distance reading.
+        // door and a recent stationary report when the lock arrives.
+        dashboard.value = parkedReport()
         reading()
         runCurrent()
         assertTrue(writes.isEmpty()) // first RSSI callback may predate the wait
@@ -192,9 +190,9 @@ class ApproachControllerTest {
         assertTrue(writes.isEmpty())
     }
 
-    @Test fun freshLockNeedsNoWait() = exercise(initialAge = 2_000) { controller ->
+    @Test fun freshLockNeedsNoWait() = exercise(initialAge = 2_000, parked = true) { controller ->
         walkToDoor()
-        assertEquals(listOf(7_200L), writes)
+        assertEquals(listOf(6_200L), writes)
         assertEquals(0, statusReads)
         val event = controller.history.forKey(key).first().single()
         assertEquals(AutomaticKeyEvent.Trigger.APPROACH, event.trigger)
@@ -202,7 +200,7 @@ class ApproachControllerTest {
         assertTrue(controller.history.forKey(key.copy(vin = "other")).first().isEmpty())
     }
 
-    @Test fun authenticationDuringAnApproachStartsFreshReadsImmediately() = exercise(initialAge = 1_000) { controller ->
+    @Test fun authenticationDuringAnApproachStartsFreshReadsImmediately() = exercise(initialAge = 1_000, parked = true) { controller ->
         bufferedRadio = true
         link.value = DkBleManager.State.CONNECTED
         advanceTimeBy(900)
@@ -217,7 +215,7 @@ class ApproachControllerTest {
         assertEquals(0, statusReads)
     }
 
-    @Test fun connectingFarAndAuthenticatingInsideCannotReuseTheOldDistance() = exercise(initialAge = 1_000) {
+    @Test fun connectingFarAndAuthenticatingInsideCannotReuseTheOldDistance() = exercise(initialAge = 1_000, parked = true) {
         bufferedRadio = true
         link.value = DkBleManager.State.CONNECTED
         advanceTimeBy(4_000)
@@ -234,74 +232,125 @@ class ApproachControllerTest {
         runCurrent()
     }
 
-    // With the 009's -75 / -65 settings the usual edge starts at -72.
-    // A late wake at -69 must still cover the full 10 dB gap.
-    private fun TestScope.walkFromMiddle(start: Int = -69, steps: Int = 3) {
+    private fun TestScope.walkFromEdge(start: Int = -72) {
         signal = start
-        advanceTimeBy(200)
-        repeat(3) {
-            if (it < steps) lastStepAtMs = SystemClock.elapsedRealtime()
-            advanceTimeBy(500)
+        advanceTimeBy(1_700)
+    }
+
+    @Test fun wakeOutsideTheDoorRangeDoesNotNeedStepCountsOrAnExtraStrongFinish() =
+        exercise(initialAge = 1_000, parked = true) {
+            motion.value = Motion.STILL
+            advanceTimeBy(50_000)
+            bufferedRadio = true
+            signal = -72
+            resumeWalking()
+            walkFromEdge()
+            signal = -61
+            advanceTimeBy(1_800)
+            assertEquals(1, writes.size)
+            signal = -57
+            advanceTimeBy(4_000)
+            assertEquals(1, writes.size)
+            assertEquals(0, statusReads)
         }
-    }
 
-    @Test fun lateWakeWithThreeStepsRequiresStrongerArrivalAndUnlocksOnce() = exercise(initialAge = 1_000) {
-        motion.value = Motion.STILL
-        advanceTimeBy(50_000)
-        bufferedRadio = true
-        signal = -69
-        resumeWalking()
-        advanceTimeBy(200)
-        walkFromMiddle()
-        signal = -61
-        advanceTimeBy(1_800)
-        assertTrue(writes.isEmpty())
-        signal = -57
-        advanceTimeBy(4_000)
-        assertEquals(1, writes.size)
-        assertEquals(0, statusReads)
-    }
-
-    @Test fun middleSignalAndGenericMotionOrRepeatedStepAreInsufficient() = exercise(initialAge = 1_000) {
-        walkFromMiddle(steps = 2)
+    @Test fun aShortSignalSwingInsideTheCabinCannotQualify() = exercise(initialAge = 1_000, parked = true) {
+        walkFromEdge(start = -69)
         signal = -52
         advanceTimeBy(4_000)
         assertTrue(writes.isEmpty())
         assertEquals(0, statusReads)
     }
 
-    @Test fun finalStepCanLandWhileWalkingAcrossTheGap() = exercise(initialAge = 1_000) {
-        walkFromMiddle(steps = 2)
-        signal = -67
-        lastStepAtMs = SystemClock.elapsedRealtime()
-        advanceTimeBy(500)
-        signal = -56
-        advanceTimeBy(2_000)
-        assertEquals(1, writes.size)
-    }
-
-    @Test fun delayedStepsFromBeforeTheWakeCannotFillTheWalk() = exercise(initialAge = 1_000) {
-        signal = -69
-        for (oldStep in listOf(8_000L, 8_500L, 9_000L, 9_500L)) {
-            lastStepAtMs = oldStep
-            advanceTimeBy(500)
+    @Test fun poweredOnStationary009UnlocksOnceAtTheFirstCrossing() = exercise(initialAge = 2_000) {
+        dashboard.value = approachReport(cfg.vin, System.currentTimeMillis(), 500, engine = "engine-running") {
+            copy(electricParkBrakeStatus = "0")
         }
-        signal = -55
-        advanceTimeBy(3_000)
+        walkToDoor(stop = false)
+        assertEquals(listOf(6_200L), writes)
+        advanceTimeBy(6_000)
+        assertEquals(1, writes.size)
+        assertEquals(0, statusReads)
+    }
+
+    @Test fun aSingleRefreshCanConfirmAStationaryPoweredOnCarWithASilentKey() = exercise {
+        readStatus = { delay(500); approachReport(cfg.vin, System.currentTimeMillis(), 100, engine = "engine-on") }
+        walkToDoor()
+        assertTrue(writes.isEmpty())
+        advanceTimeBy(1_500)
+        assertEquals(1, writes.size)
+        assertEquals(1, statusReads)
+    }
+
+    @Test fun movementBeforeTheWriteCancelsAPoweredOnApproach() = exercise(initialAge = 2_000) {
+        dashboard.value = approachReport(cfg.vin, System.currentTimeMillis(), 500, engine = "engine-running")
+        var reachedWrite = false
+        beforeWrite = {
+            reachedWrite = true
+            dashboard.value = approachReport(cfg.vin, System.currentTimeMillis(), 0, speed = 1, engine = "engine-running")
+        }
+        walkToDoor()
+        assertTrue(reachedWrite)
         assertTrue(writes.isEmpty())
     }
 
-    @Test fun threeStepsAfterTheInitialWindowCannotReviveALateStart() = exercise(initialAge = 1_000) {
-        signal = -69
-        advanceTimeBy(3_100)
-        walkFromMiddle()
-        signal = -55
-        advanceTimeBy(3_000)
+    @Test fun poweredOnStationaryCarCannotUnlockOnACabinReconnect() = exercise(initialAge = 1_000) {
+        dashboard.value = approachReport(cfg.vin, System.currentTimeMillis(), 500, engine = "engine-running")
+        link.value = DkBleManager.State.CONNECTED
+        signal = -51
+        advanceTimeBy(1_000)
+        link.value = DkBleManager.State.SESSION_READY
+        advanceTimeBy(6_000)
         assertTrue(writes.isEmpty())
+        assertEquals(0, statusReads)
     }
 
-    @Test fun inVehicleStateCancelsAShortWalk() = exercise(initialAge = 1_000) {
-        walkFromMiddle()
+    @Test fun freshBluetoothLockWithoutSpeedChecksOnceAndWaitsForZero() = exercise(initialAge = 1_000) {
+        readStatus = { delay(1_500); parkedReport(age = 500) }
+        walkToDoor()
+        assertEquals(1, statusReads)
+        assertTrue(writes.isEmpty())
+        advanceTimeBy(3_000)
+        assertEquals(1, writes.size)
+        assertEquals(1, statusReads)
+    }
+
+    @Test fun recentBluetoothCanConfirmDoorsWhenTheParkingUpdateOmitsThem() = exercise(initialAge = 2_000) {
+        readStatus = {
+            delay(500)
+            approachReport(cfg.vin, System.currentTimeMillis(), 100) {
+                copy(centralLockingStatus = null, doorLockStatusDriver = null)
+            }
+        }
+        walkToDoor()
+        assertTrue(writes.isEmpty())
+        advanceTimeBy(1_500)
+        assertEquals(1, writes.size)
+        assertEquals(1, statusReads)
+    }
+
+    @Test fun freshBluetoothLockAloneCannotUnlockWhenSpeedIsUnknown() = exercise(initialAge = 1_000) {
+        walkToDoor()
+        advanceTimeBy(12_000)
+        assertEquals(1, statusReads)
+        assertTrue(writes.isEmpty())
+        dashboard.value = parkedReport()
+        advanceTimeBy(5_000)
+        assertTrue(writes.isEmpty())
+        assertEquals(1, statusReads)
+    }
+
+    @Test fun freshBluetoothLockCannotOverrideMovingCarAtTheDoor() = exercise(initialAge = 1_000) {
+        dashboard.value = parkedReport(speed = 5)
+        walkToDoor(stop = false)
+        dashboard.value = parkedReport()
+        advanceTimeBy(5_000)
+        assertTrue(writes.isEmpty())
+        assertEquals(0, statusReads)
+    }
+
+    @Test fun inVehicleStateCancelsAShortWalk() = exercise(initialAge = 1_000, parked = true) {
+        walkFromEdge()
         inVehicle.value = true
         signal = -55
         advanceTimeBy(2_000)
@@ -310,13 +359,14 @@ class ApproachControllerTest {
         assertTrue(writes.isEmpty())
     }
 
-    @Test fun lateWakeStillRequiresTheStrongerSignalAfterARefresh() = exercise {
-        walkFromMiddle()
+    @Test fun postRefreshRequiresFreshCloseSignalAtTheChosenThreshold() = exercise {
+        walkFromEdge()
         signal = -55
         advanceTimeBy(2_000)
         assertEquals(1, statusReads)
-        signal = -62
-        reading()
+        signal = -70
+        advanceTimeBy(800)
+        dashboard.value = parkedReport()
         advanceTimeBy(1_000)
         assertTrue(writes.isEmpty())
         signal = -55
@@ -325,25 +375,25 @@ class ApproachControllerTest {
         assertEquals(1, statusReads)
     }
 
-    @Test fun walkingFromNearToMiddleAndBackCannotLookLikeALateWake() = exercise(initialAge = 1_000) {
+    @Test fun walkingFromNearToMiddleAndBackCannotLookLikeALateWake() = exercise(initialAge = 1_000, parked = true) {
         signal = -56
         advanceTimeBy(400)
-        walkFromMiddle()
+        walkFromEdge(start = -69)
         signal = -52
         advanceTimeBy(3_000)
         assertTrue(writes.isEmpty())
     }
 
-    @Test fun wakingAlreadyBesideTheCarWithStepsStillCannotUnlock() = exercise(initialAge = 1_000) {
-        walkFromMiddle(start = -52)
+    @Test fun wakingAlreadyBesideTheCarWithStepsStillCannotUnlock() = exercise(initialAge = 1_000, parked = true) {
+        walkFromEdge(start = -52)
         signal = -50
         advanceTimeBy(4_000)
         assertTrue(writes.isEmpty())
         assertEquals(0, statusReads)
     }
 
-    @Test fun enteringAndRelockingBreaksAShortWalk() = exercise(initialAge = 1_000) {
-        walkFromMiddle()
+    @Test fun enteringAndRelockingBreaksAShortWalk() = exercise(initialAge = 1_000, parked = true) {
+        walkFromEdge()
         reading(locks = 0x55)
         reading()
         signal = -53
@@ -352,13 +402,14 @@ class ApproachControllerTest {
     }
 
     @Test fun lateWakeCannotOverrideHomeOrAStaleLock() = exercise {
-        walkFromMiddle()
+        walkFromEdge()
         signal = -55
         advanceTimeBy(2_000)
         assertEquals(1, statusReads)
         assertTrue(writes.isEmpty())
         home.value = true
         runCurrent()
+        dashboard.value = parkedReport()
         reading()
         advanceTimeBy(3_000)
         assertTrue(writes.isEmpty())
@@ -366,6 +417,7 @@ class ApproachControllerTest {
 
     @Test fun replay009At185634AfterAnIdleBluetoothConnection() = exercise(initialAge = 291_325) { controller ->
         dashboard.value = parkedReport(age = 329_906)
+        readStatus = { parkedReport(age = 500) }
         motion.value = Motion.STILL
         advanceTimeBy(50_000)
         // The first value on wake belongs to the previous asynchronous read.
@@ -390,10 +442,10 @@ class ApproachControllerTest {
             advanceTimeBy(202)
         }
         assertEquals(1, writes.size)
-        assertTrue(writes.single() in 57_204L..58_210L)
+        assertTrue(writes.single() in 56_204L..58_210L)
         assertTrue(controller.isUnlocked)
         assertEquals(1, zoneChecks)
-        assertEquals(0, statusReads)
+        assertEquals(1, statusReads)
         advanceTimeBy(6_000)
         assertEquals(1, writes.size)
     }
@@ -428,7 +480,7 @@ class ApproachControllerTest {
         assertTrue(writes.isEmpty())
     }
 
-    @Test fun december22At1718WithCurrentParkedReportUnlocksOnce() = exercise(initialAge = 1000) {
+    @Test fun december22At1718WithCurrentParkedReportUnlocksOnce() = exercise(initialAge = 1000, parked = true) {
         replayDecember22IdleWalk()
         assertEquals(1, writes.size)
         assertEquals(0, statusReads)
@@ -446,7 +498,7 @@ class ApproachControllerTest {
         assertEquals(0, statusReads)
     }
 
-    @Test fun wakingAlreadyInsideAfterStrongFarReadingsIsNotAWalk() = exercise(initialAge = 1200) {
+    @Test fun wakingAlreadyInsideAfterStrongFarReadingsIsNotAWalk() = exercise(initialAge = 1200, parked = true) {
         advanceTimeBy(3_001)
         motion.value = Motion.STILL
         advanceTimeBy(10_773)
@@ -456,7 +508,7 @@ class ApproachControllerTest {
         assertTrue(writes.isEmpty())
     }
 
-    @Test fun silentArmedLinkRecyclesOnceWithoutLeavingTheCar() = exercise(initialAge = 1200) {
+    @Test fun silentArmedLinkRecyclesOnceWithoutLeavingTheCar() = exercise(initialAge = 1200, parked = true) {
         walkToDoor(stop = false)
         signal = null
         advanceTimeBy(31_500)
@@ -464,7 +516,7 @@ class ApproachControllerTest {
         assertEquals(1, writes.size)
     }
 
-    @Test fun oneCachedDistantSampleBeforeSleepCannotUnlockInside() = exercise(initialAge = 2_000) { controller ->
+    @Test fun oneCachedDistantSampleBeforeSleepCannotUnlockInside() = exercise(initialAge = 2_000, parked = true) { controller ->
         motion.value = Motion.STILL
         advanceTimeBy(50_000)
         signal = -95
@@ -476,23 +528,22 @@ class ApproachControllerTest {
         assertEquals(0, zoneChecks)
     }
 
-    @Test fun movingFromTheEdgeRequiresTheFullSignalGainAtTheDoor() = exercise(initialAge = 2_000) {
-        signal = -72
-        advanceTimeBy(3_000)
-        signal = -65
+    @Test fun crossingAtTheConfiguredThresholdOnceIsEnough() = exercise(initialAge = 2_000, parked = true) {
+        walkFromEdge()
+        signal = -66
         advanceTimeBy(2_000)
         assertTrue(writes.isEmpty())
-        signal = -56
-        advanceTimeBy(600)
-        signal = -65
+        signal = -64
+        advanceTimeBy(400)
+        assertEquals(1, writes.size)
+        signal = -67
         advanceTimeBy(2_000)
-        assertTrue(writes.isEmpty())
-        signal = -56
+        signal = -55
         advanceTimeBy(2_000)
         assertEquals(1, writes.size)
     }
 
-    @Test fun cabinSignalFluctuationsWithoutADistantWalkDoNotUnlock() = exercise(initialAge = 2_000) {
+    @Test fun cabinSignalFluctuationsWithoutADistantWalkDoNotUnlock() = exercise(initialAge = 2_000, parked = true) {
         signal = -69
         advanceTimeBy(3_000)
         signal = -74
@@ -503,18 +554,18 @@ class ApproachControllerTest {
         assertEquals(0, zoneChecks)
     }
 
-    @Test fun strongerDoorSignalStillRequiredAfterWaitingForLock() = exercise {
+    @Test fun configuredThresholdStillAppliesAfterWaitingForParking() = exercise {
         signal = -72
         advanceTimeBy(2_000)
         signal = -56
         advanceTimeBy(2_000)
         assertEquals(1, statusReads)
-        signal = -65
+        signal = -68
         advanceTimeBy(600)
-        reading()
+        dashboard.value = parkedReport()
         advanceTimeBy(1_000)
         assertTrue(writes.isEmpty())
-        signal = -56
+        signal = -64
         advanceTimeBy(1_000)
         assertEquals(1, writes.size)
     }
@@ -526,12 +577,13 @@ class ApproachControllerTest {
         advanceTimeBy(2_000)
         assertEquals(1, statusReads)
         controller.onManualDoorCommand(cfg.vin)
+        dashboard.value = parkedReport()
         reading()
         advanceTimeBy(2_000)
         assertTrue(writes.isEmpty())
     }
 
-    @Test fun enteringAndRelockingAfterAnEdgeReadingCancelsTheApproach() = exercise(initialAge = 2_000) {
+    @Test fun enteringAndRelockingAfterAnEdgeReadingCancelsTheApproach() = exercise(initialAge = 2_000, parked = true) {
         signal = -72
         advanceTimeBy(2_000)
         reading(locks = 0x55)
@@ -541,7 +593,7 @@ class ApproachControllerTest {
         assertTrue(writes.isEmpty())
     }
 
-    @Test fun vehicleMotionAtTheDoorBlocksAnEdgeApproach() = exercise(initialAge = 2_000) {
+    @Test fun vehicleMotionAtTheDoorBlocksAnEdgeApproach() = exercise(initialAge = 2_000, parked = true) {
         signal = -72
         advanceTimeBy(2_000)
         inVehicle.value = true
@@ -552,7 +604,7 @@ class ApproachControllerTest {
         assertTrue(writes.isEmpty())
     }
 
-    @Test fun idleBreaksTheWalkBeforeResumingInside() = exercise(initialAge = 2_000) {
+    @Test fun idleBreaksTheWalkBeforeResumingInside() = exercise(initialAge = 2_000, parked = true) {
         signal = -72
         advanceTimeBy(3_000)
         motion.value = Motion.STILL
@@ -566,7 +618,7 @@ class ApproachControllerTest {
         assertTrue(writes.isEmpty())
     }
 
-    @Test fun collectFreshDistantReadingsQuicklyThenEaseOff() = exercise(initialAge = 2_000) {
+    @Test fun collectFreshDistantReadingsQuicklyThenEaseOff() = exercise(initialAge = 2_000, parked = true) {
         signal = -89
         advanceTimeBy(1_501)
         assertTrue(samples >= 3)
@@ -606,26 +658,26 @@ class ApproachControllerTest {
         assertTrue(writes.isEmpty())
     }
 
-    @Test fun slowServerDoesNotHoldUpBluetoothOrCauseASecondWrite() = exercise {
+    @Test fun slowParkingCheckHoldsTheWriteEvenIfBluetoothConfirmsFirst() = exercise {
         readStatus = { delay(2_900); parkedReport(age = 300) }
         walkToDoor()
         advanceTimeBy(250)
         reading()
         advanceTimeBy(500)
-        assertEquals(1, writes.size)
+        assertTrue(writes.isEmpty())
         advanceTimeBy(3_000)
         assertEquals(1, statusReads)
         assertEquals(1, writes.size)
     }
 
-    @Test fun failedStatusReadLeavesTheBluetoothListenerActive() = exercise {
+    @Test fun failedParkingReadCannotBeReplacedWithALockAlone() = exercise {
         readStatus = { throw java.io.IOException("offline") }
         walkToDoor()
         advanceTimeBy(1_700)
         assertTrue(writes.isEmpty())
         reading()
-        advanceTimeBy(500)
-        assertEquals(1, writes.size)
+        advanceTimeBy(10_000)
+        assertTrue(writes.isEmpty())
         assertEquals(1, statusReads)
     }
 
@@ -661,8 +713,9 @@ class ApproachControllerTest {
             signal = level
             advanceTimeBy(200)
         }
-        // The shallow dip at index 20 no longer erases close readings 18 and 19.
-        assertEquals(listOf(10_600L), writes)
+        // The first crossing starts the check. The new report is followed
+        // by a fresh close reading before any write.
+        assertEquals(listOf(7_200L), writes)
         assertEquals(1, zoneChecks)
         dashboard.value = parkedReport(age = 3_181)
         advanceTimeBy(12_000)
@@ -676,10 +729,10 @@ class ApproachControllerTest {
         runCurrent()
         assertTrue(writes.isEmpty())
         advanceTimeBy(500)
-        assertEquals(listOf(10_400L), writes)
+        assertEquals(listOf(9_600L), writes)
     }
 
-    @Test fun expiringWhileCheckingTheZoneCanStillUseTheMorningBluetoothReport() = exercise {
+    @Test fun expiringDuringZoneCheckRequiresAnotherParkedReading() = exercise {
         zoneDelay = 1_200
         dashboard.value = parkedReport(age = 59_000)
         walkToDoor()
@@ -690,6 +743,9 @@ class ApproachControllerTest {
         advanceTimeBy(7_873)
         assertTrue(writes.isEmpty())
         reading()
+        advanceTimeBy(400)
+        assertTrue(writes.isEmpty())
+        dashboard.value = parkedReport()
         advanceTimeBy(2_000)
         assertEquals(1, writes.size)
     }
@@ -751,6 +807,10 @@ class ApproachControllerTest {
     @Test fun tenSecondsIsOneDeadlineEvenAfterAnOlderPacket() = exercise {
         walkToDoor()
         advanceTimeBy(6_000)
+        // Speed and power are known, but the cloud report has no lock data.
+        dashboard.value = approachReport(cfg.vin, System.currentTimeMillis(), 500) {
+            copy(centralLockingStatus = null)
+        }
         reading(age = 30_000)
         advanceTimeBy(4_001)
         reading()
@@ -763,6 +823,7 @@ class ApproachControllerTest {
         walkToDoor()
         zoneDelay = 3_000
         advanceTimeBy(8_000)
+        dashboard.value = parkedReport()
         reading()
         advanceTimeBy(4_000)
         assertEquals(1, zoneChecks)
@@ -772,6 +833,7 @@ class ApproachControllerTest {
     @Test fun lastNearReadingCannotAuthorizeAnUnlockWhenTheNewSignalIsWeak() = exercise {
         walkToDoor()
         advanceTimeBy(7_873)
+        dashboard.value = parkedReport()
         reading()
         runCurrent()
         signal = -88
@@ -781,7 +843,8 @@ class ApproachControllerTest {
 
     @Test fun latePacketLeavesNoTimeToVerifyProximity() = exercise {
         walkToDoor()
-        advanceTimeBy(9_950)
+        advanceTimeBy(9_750)
+        dashboard.value = parkedReport()
         reading()
         advanceTimeBy(3_000)
         assertEquals(0, zoneChecks)
@@ -789,7 +852,7 @@ class ApproachControllerTest {
     }
 
     @Test fun widgetTapWinsBeforeEitherReportConfirmsTheLock() = exercise { controller ->
-        readStatus = { delay(2_800); parkedReport(age = 1_000) }
+        readStatus = { delay(3_200); parkedReport(age = 1_000) }
         walkToDoor()
         advanceTimeBy(2_700)
         controller.onManualDoorCommand(cfg.vin)
@@ -815,6 +878,7 @@ class ApproachControllerTest {
         walkToDoor()
         advanceTimeBy(1_000)
         controller.onVehicleLocked(cfg.vin, System.currentTimeMillis(), manual = true)
+        dashboard.value = parkedReport()
         reading()
         advanceTimeBy(3_000)
         assertTrue(writes.isEmpty())
@@ -825,6 +889,7 @@ class ApproachControllerTest {
         signal = -61
         motion.value = Motion.STILL
         advanceTimeBy(1_000)
+        dashboard.value = parkedReport()
         reading()
         advanceTimeBy(2_000)
         assertTrue(writes.isEmpty())
@@ -845,6 +910,7 @@ class ApproachControllerTest {
         signal = -95
         advanceTimeBy(400)
         signal = -55
+        dashboard.value = parkedReport()
         reading()
         advanceTimeBy(3_000)
         assertTrue(writes.isEmpty())
@@ -862,6 +928,7 @@ class ApproachControllerTest {
     @Test fun openDoorEvenBrieflyBreaksTheWalk() = exercise {
         walkToDoor()
         reading(doors = 0xa9)
+        dashboard.value = parkedReport()
         reading()
         advanceTimeBy(3_000)
         assertTrue(writes.isEmpty())
@@ -882,6 +949,7 @@ class ApproachControllerTest {
         inVehicle.value = true
         runCurrent()
         inVehicle.value = false
+        dashboard.value = parkedReport()
         reading()
         advanceTimeBy(2_000)
         assertTrue(writes.isEmpty())
@@ -891,7 +959,7 @@ class ApproachControllerTest {
         walkToDoor()
         dashboard.value = approachReport(cfg.vin, System.currentTimeMillis(), 0) { copy(doorOpenStatusDriver = "1") }
         runCurrent()
-        dashboard.value = null
+        dashboard.value = parkedReport()
         reading()
         advanceTimeBy(2_000)
         assertTrue(writes.isEmpty())
@@ -902,6 +970,7 @@ class ApproachControllerTest {
         settings.value = cfg.copy(autoUnlockOnApproach = false)
         runCurrent()
         settings.value = cfg
+        dashboard.value = parkedReport()
         reading()
         advanceTimeBy(2_000)
         assertTrue(writes.isEmpty())
@@ -917,7 +986,7 @@ class ApproachControllerTest {
         assertTrue(writes.isEmpty())
     }
 
-    @Test fun passiveSensorKeepsWatchAwakeAndLocksAfterWedge() = exercise(initialAge = 2_000) { controller ->
+    @Test fun passiveSensorKeepsWatchAwakeAndLocksAfterWedge() = exercise(initialAge = 2_000, parked = true) { controller ->
         passive = true
         walkToDoor()
         advanceTimeBy(1_000)

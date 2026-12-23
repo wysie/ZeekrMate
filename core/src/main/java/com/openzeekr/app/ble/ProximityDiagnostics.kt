@@ -58,10 +58,7 @@ internal object ProximityDiagnostics {
             return
         }
         report ?: return
-        val trigger = if (state == ApproachVehicleCheck.State.IN_USE) {
-            val basic = report.status?.basicVehicleStatus
-            " trigger=${ApproachVehicleCheck.inUseTrigger(basic?.speed, basic?.engineStatus)}"
-        } else ""
+        val trigger = if (state == ApproachVehicleCheck.State.IN_USE) " trigger=speed" else ""
         Logx.d("carprox", "$prefix$trigger${details(report, now)} $ble")
     }
 

@@ -266,37 +266,30 @@ and verify that the doors lock.
 
 ### How Phone mode works
 
-**Auto-unlock on approach** uses the authenticated Bluetooth key. The car
-must report the central lock and all four door locks locked, with all four doors
-closed. If the Bluetooth report is over 60 seconds old, ZeekrMate can use a
-newer dashboard report from the same car to confirm the lock. That report must
-be at most 60 seconds old and confirm all five locks, all four doors closed,
-zero speed and power off. The unlock command always goes over Bluetooth.
-Exclusion zones keep their separate checks.
+**Auto-unlock on approach** starts checking as soon as the smoothed Bluetooth
+signal reaches your chosen unlock distance. You can stop at the door. There
+is no extra wait for the signal to stay strong and no minimum step count.
 
-The phone looks for at least one second of distant readings followed by at
-least one second of close readings, within 20 seconds of the last confirmed
-distant reading. It checks motion when available and rechecks the lock just
-before sending. A reconnect, door opening, unlock or inconsistent lock report
-breaks the sequence. The phone makes one unlock attempt per approach.
+To avoid treating a phone already in the cabin as a new arrival, the phone
+first needs distant readings spanning at least one second on the same
+authenticated key connection. The last confirmed distant reading must be
+within 20 seconds. Motion is checked when available. Connecting or waking up
+already close to the car is insufficient. Bluetooth signal strength alone
+cannot reliably tell which side of the door the phone is on.
 
-If the key connects partway through your walk, the phone starts measuring as
-soon as the key authenticates. On phones with a step detector, ZeekrMate can
-also recognise a shorter walk. It needs three steps in the first three seconds
-before you reach the usual unlock range. Starting closer means you must finish
-closer, so the required increase in signal strength stays the same. A phone
-that wakes up already beside the car still needs a manual unlock.
+ZeekrMate checks that the car is locked, stationary and outside any enabled
+exclusion zone. **The car can be powered on.** The vehicle report must show
+zero speed. The Bluetooth key can confirm the central lock, all four door
+locks and all four doors closed. Both readings must be at most 60 seconds
+old. If the Bluetooth lock reading is older, a newer vehicle report must
+also confirm all locks and doors on the same uninterrupted approach.
 
-If the key previously reported the car locked and neither reading can confirm
-it now, ZeekrMate requests one vehicle status update, sharing a parking check
-already in progress. It listens for a fresh Bluetooth or dashboard report for
-up to 10 seconds in total, without repeated requests. It checks that you’re
-still close before unlocking. Walking away, opening a door, a manual lock or
-unlock request, or a report of movement or power on cancels the pending
-automatic unlock. If the checks time out, use manual unlock or approach again.
-
-Bluetooth signal strength alone cannot establish whether you are inside the
-car. Each new approach needs its own readings from the walk to the door.
+If confirmation is missing, ZeekrMate requests one vehicle update, sharing
+an ongoing parking check when possible. It waits up to 10 seconds, discards
+the buffered signal reading and checks that you’re still close. The unlock
+command goes over Bluetooth. Leaving range, a door opening, a manual door
+command, a reconnect or a report of movement cancels the attempt.
+If confirmation times out, unlock manually or leave and approach again.
 
 **Walk-away lock** can start after about half a second of consistently weak
 Bluetooth readings while the key stays connected. After a drive or an unlock
@@ -321,18 +314,18 @@ double-press volume up to unlock or volume down to lock.
 
 After a lock or unlock, a five-second cooldown helps prevent immediate reversals.
 If Bluetooth disconnects, the phone allows five seconds for it to reconnect.
-If the phone only saw the car at a distance and Bluetooth consistently
-reported it locked, an inconclusive cloud check alone won't trigger another
-lock while that Bluetooth reading is fresh. A newer unlock takes precedence.
+
+Some cars send one Bluetooth lock report and stay quiet until something changes.
+If the cloud check is inconclusive, ZeekrMate can skip a duplicate lock when
+the car reported locked and the phone recorded at least two distant signals
+without ever coming closer. The lock report must have been fresh when received
+on that same connection. A detected departure, an unlock or conflicting door
+readings keep the backup lock active.
+
 A brief dip in signal alone won’t enable another approach unlock after a drive
 or a manual lock at the door. Both automatic actions pause when the car is
 parked in an exclusion zone. The car’s own passive entry settings are separate.
 
-Phone control can remember a confirmed distant reading through a brief pause in
-motion sensing. You still need to walk through intermediate range toward the
-same locked car. Waking up already close to the car does not qualify. A brief
-signal dip can interrupt the walk without restarting it. After a status refresh,
-the phone discards the buffered sample and requires a new close reading.
 A deliberate handover to a watch ends the phone’s current approach or departure.
 
 When Bluetooth is already connected or waiting for the car to come into range,

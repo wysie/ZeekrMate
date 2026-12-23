@@ -159,8 +159,8 @@ class ApproachArrivalTest {
         }
         assertEquals(listOf(195_640L to ApproachArrival.Departure("009", true)), checks)
         assertFalse(a.unlockedByApproach)
-        assertFalse(a.sample(281_013L, true, false, true, false))
-        assertTrue(a.sample(282_026L, true, false, true, false))
+        assertTrue(a.sample(281_013L, true, false, true, false))
+        assertFalse(a.sample(282_026L, true, false, true, false))
     }
 
     @Test fun anotherKeyCanStartTheEncounterEvenIfPhoneUnlockIsDisabled() {
@@ -219,8 +219,8 @@ class ApproachArrivalTest {
         assertFalse(near(103_000L))
         a.onAuthenticatedDrop("009", 104_000L, 5_000L)
         a.onAuthenticatedLink("009", 120_000L)
-        assertFalse(near(120_000L))
-        assertTrue(near(121_000L))
+        assertTrue(near(120_000L))
+        assertFalse(near(121_000L))
     }
 
     @Test fun leavingAfterATripStillRearmsApproachWhenTheLinkStaysUp() {
@@ -228,16 +228,16 @@ class ApproachArrivalTest {
         a.onTripFromHome("009", 0L)
         a.onAuthenticatedLink("009", 500L)
         for (at in 1_000L..6_000L step 1_000L) a.observeRange(at, near = false, far = true)
-        assertFalse(a.sample(7_000L, true, false, true, false))
-        assertTrue(a.sample(8_000L, true, false, true, false))
+        assertTrue(a.sample(7_000L, true, false, true, false))
+        assertFalse(a.sample(8_000L, true, false, true, false))
     }
 
     @Test fun missedTripConnectionDoesNotSuppressANewArrivalHoursLater() {
         val a = ApproachArrival()
         a.onTripFromHome("009", 0L)
         a.onAuthenticatedLink("009", 3_600_000L)
-        assertFalse(a.sample(3_600_000L, true, false, true, false))
-        assertTrue(a.sample(3_601_000L, true, false, true, false))
+        assertTrue(a.sample(3_600_000L, true, false, true, false))
+        assertFalse(a.sample(3_601_000L, true, false, true, false))
     }
 
     @Test fun weakDipDoesNotRearmWhenWalkAwayIsDisabled() {
@@ -253,14 +253,15 @@ class ApproachArrivalTest {
     @Test fun immediateReturnNeedsAFreshNearSampleAfterLockCompletes() {
         val arrival = ApproachArrival()
         fun sample(t: Long, near: Boolean, blocked: Boolean) = arrival.sample(t, near, !near, true, blocked)
-        assertFalse(sample(0, true, false))
-        assertTrue(sample(1000, true, false))
+        assertTrue(sample(0, true, false))
+        assertFalse(sample(1000, true, false))
+        arrival.onDeparture()
         assertFalse(sample(2000, false, true))
         assertFalse(sample(3000, true, true))
         assertTrue(arrival.awaitingSample(7000))
         assertFalse(sample(7100, true, true)) // lock still in flight after cooldown
-        assertFalse(sample(7400, true, false))
-        assertTrue(sample(8100, true, false))
+        assertTrue(sample(7400, true, false))
+        assertFalse(sample(8100, true, false))
         assertFalse(sample(8200, true, false))
         assertFalse(arrival.awaitingSample(8100))
     }
@@ -271,8 +272,8 @@ class ApproachArrivalTest {
         assertFalse(arrival.sample(2000, near = false, far = false, eligible = true, blocked = false))
         assertTrue(arrival.awaitingSample(2000))
         assertFalse(arrival.awaitingSample(16000))
-        assertFalse(arrival.sample(16001, near = true, far = false, eligible = true, blocked = false))
-        assertTrue(arrival.sample(17001, near = true, far = false, eligible = true, blocked = false))
+        assertTrue(arrival.sample(16001, near = true, far = false, eligible = true, blocked = false))
+        assertFalse(arrival.sample(17001, near = true, far = false, eligible = true, blocked = false))
         assertFalse(arrival.sample(17002, near = true, far = false, eligible = true, blocked = false))
     }
 
@@ -286,32 +287,45 @@ class ApproachArrivalTest {
         assertFalse(arrival.awaitingSample(20101))
     }
 
-    @Test fun boundarySpikesAfterALockCannotUnlockButASustainedReturnCan() {
+    @Test fun crossingOnceStartsTheCheckAndBoundarySpikesCannotStartAnother() {
         val arrival = ApproachArrival()
-        arrival.onDeparture()
         fun sample(ms: Long, near: Boolean, far: Boolean = false) =
             arrival.sample(ms, near, far, eligible = true, blocked = false)
-
-        assertFalse(sample(0, true))
-        assertTrue(arrival.awaitingSample(0))
+        assertTrue(sample(0, true))
+        assertFalse(arrival.awaitingSample(0))
         assertFalse(sample(250, false))
         assertFalse(sample(800, true))
         assertFalse(sample(1_000, false, far = true))
+        arrival.observeRange(1_000, near = false, far = true)
         assertFalse(sample(2_000, true))
+        arrival.observeRange(2_000, near = true, far = false)
         assertFalse(sample(2_500, true))
-        assertTrue(sample(3_000, true))
-        assertFalse(sample(3_200, true))
+        for (at in 3_000L..8_000L step 1_000L) arrival.observeRange(at, near = false, far = true)
+        assertTrue(sample(8_200, true))
+        assertFalse(sample(8_400, true))
     }
 
-    @Test fun missingSamplesAndReconnectsCannotCompleteAPartialReturn() {
+    @Test fun missingSamplesAndCancellingARetryCannotRearmArrival() {
         val arrival = ApproachArrival()
-        arrival.onDeparture()
         fun near(ms: Long) = arrival.sample(ms, true, false, eligible = true, blocked = false)
-        assertFalse(near(1_000))
+        assertTrue(near(1_000))
         assertFalse(near(4_000))
         arrival.cancelRetry()
         assertFalse(near(5_000))
-        assertTrue(near(6_000))
+        assertFalse(near(6_000))
+    }
+
+    @Test fun interruptedCheckNeedsASustainedDisconnectBeforeAnotherAttempt() {
+        val arrival = ApproachArrival()
+        fun near(ms: Long) = arrival.sample(ms, true, false, eligible = true, blocked = false)
+        assertTrue(near(1_000))
+        arrival.onAuthenticatedDrop("009", 2_000L, 5_000L)
+        arrival.onAuthenticatedLink("009", 3_000L)
+        assertFalse(near(4_000))
+        arrival.onAuthenticatedDrop("009", 5_000L, 5_000L)
+        arrival.onAuthenticatedLink("009", 10_000L)
+        assertTrue(near(11_000))
+        assertFalse(near(11_200))
     }
 
     @Test fun aSingleWeakIdleReadingCannotTriggerAWalkAway() {
@@ -388,7 +402,7 @@ class ApproachArrivalTest {
         assertFalse(far.sample(23_000, true))
     }
 
-    @Test fun confirmedLockWhileAwayAllowsOneStableReturn() {
+    @Test fun confirmedLockWhileAwayAllowsOneReturn() {
         val arrival = ApproachArrival()
         arrival.onUnlockConfirmed("car", 1_000)
         // A lock can be reported while the action guard still suppresses a second command.
@@ -401,8 +415,8 @@ class ApproachArrivalTest {
         assertFalse(arrival.waitingForDeparture)
         // The initiating button can receive its confirmation after the status observer.
         assertFalse(arrival.onVehicleLocked("car", 11_700, 14_500, manual = true))
-        assertFalse(arrival.sample(15_700, true, false, true, false))
-        assertTrue(arrival.sample(16_700, true, false, true, false))
+        assertTrue(arrival.sample(15_700, true, false, true, false))
+        assertFalse(arrival.sample(16_700, true, false, true, false))
         assertFalse(arrival.sample(16_900, true, false, true, false))
     }
 
@@ -423,8 +437,8 @@ class ApproachArrivalTest {
         assertFalse(sample(7_000, false, true))
         assertFalse(sample(9_000, false, true))
         assertFalse(arrival.waitingForDeparture)
-        assertFalse(sample(9_500, true, false))
-        assertTrue(sample(10_500, true, false))
+        assertTrue(sample(9_500, true, false))
+        assertFalse(sample(10_500, true, false))
     }
 
     @Test fun oldReportsOtherVehiclesAndAnOrdinaryLockedBaselineDoNotEndAnApproach() {

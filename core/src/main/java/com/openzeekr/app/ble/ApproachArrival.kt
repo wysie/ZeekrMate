@@ -3,8 +3,7 @@ package com.openzeekr.app.ble
 /** Keep sampling briefly if an arrival coincides with the previous action. Only a fresh near
  * sample can start an unlock. A timer or a Bluetooth connection alone cannot do so. */
 internal class ApproachArrival {
-    private val returnSignal = SignalDwell(durationMs = RETURN_DWELL_MS, maxGapMs = RETURN_GAP_MS)
-    private val nearbySignal = SignalDwell(durationMs = RETURN_DWELL_MS, maxGapMs = RETURN_GAP_MS)
+    private val nearbySignal = SignalDwell(durationMs = NEARBY_DWELL_MS, maxGapMs = NEARBY_GAP_MS)
     private val departureSignal = SignalDwell(durationMs = 5_000, maxGapMs = 4_500)
     private val connectedWalkAway = SignalDwell(durationMs = PROBE_READ_MS, maxGapMs = 1_500)
     private var departureProbeAt: Long? = null
@@ -24,7 +23,6 @@ internal class ApproachArrival {
     // Consumed by one status check. The trip guard can outlive that check.
     private var checkOnDepartureVin: String? = null
     private var reconnectUntil: Long? = null
-    private var lastClose: Long? = null
     private var acted = false
     private var retryUntil = 0L
 
@@ -62,13 +60,15 @@ internal class ApproachArrival {
 
     fun onAuthenticatedDrop(vin: String, now: Long, lossDelay: Long) {
         rangeVin = null
-        if (ridingVin == vin) reconnectUntil = now + lossDelay
-        else checkOnDepartureVin = null
+        // A cancelled or unacknowledged attempt still consumes this arrival.
+        // A sustained disconnect permits a new approach, a brief dropout does not.
+        if (ridingVin == vin || (acted && !unlockedByApproach)) reconnectUntil = now + lossDelay
+        if (ridingVin != vin) checkOnDepartureVin = null
     }
 
     fun onAuthenticatedLink(vin: String, now: Long) {
-        val trip = ridingVin ?: return
-        if (vin != trip || reconnectUntil?.let { now >= it } == true) onDeparture()
+        val changedCar = ridingVin != null && ridingVin != vin
+        if (changedCar || reconnectUntil?.let { now >= it } == true) onDeparture()
         reconnectUntil = null
     }
 
@@ -85,6 +85,7 @@ internal class ApproachArrival {
 
     fun onUnlockConfirmed(vin: String, sentAt: Long) {
         unlockedVin = vin
+        reconnectUntil = null
         unlockSentAt = sentAt
         clearRange()
     }
@@ -94,7 +95,7 @@ internal class ApproachArrival {
     fun onVehicleLocked(vin: String, lockedAt: Long, now: Long, manual: Boolean): Boolean {
         if (lockedAt <= lastLockAt || lockedAt <= unlockSentAt) return false
         if (unlockedVin != vin && !(manual && unlockedVin == null)) return false
-        val alreadyAway = lastDistantAt?.let { now - it in 0L..RETURN_GAP_MS } == true
+        val alreadyAway = lastDistantAt?.let { now - it in 0L..NEARBY_GAP_MS } == true
         onDeparture()
         lastLockAt = lockedAt
         waitingForDepartureVin = vin.takeUnless { alreadyAway }
@@ -178,32 +179,20 @@ internal class ApproachArrival {
         val departed = departureSignal.sample(now, far)
         val walkedAway = connectedWalkAway.sample(now, walkAwayEnabled && far)
         if (near) lastDistantAt = null
-        if (far && departureSignal.heldFor(now) >= RETURN_DWELL_MS) lastDistantAt = now
+        if (far && departureSignal.heldFor(now) >= NEARBY_DWELL_MS) lastDistantAt = now
         if (actionCoolingDown) return false
-        if (departed && (waitingForDeparture || ridingVin != null)) onDeparture()
+        if (departed && !unlockedByApproach && (waitingForDeparture || ridingVin != null || acted)) onDeparture()
         return walkedAway || departed
     }
 
     fun cancelRetry() {
         retryUntil = 0L
-        lastClose = null
-        returnSignal.reset()
     }
 
     fun awaitingSample(now: Long) = now < retryUntil
 
-    fun sample(now: Long, near: Boolean, far: Boolean, eligible: Boolean, blocked: Boolean,
-               minorDip: Boolean = false, resumedAtDoor: Boolean = false): Boolean {
-        if (far) {
-            acted = false
-            cancelRetry()
-        }
-        // One noisy raw sample may interrupt a walk while the filtered value
-        // stays close. A dip never authorizes a command or extends the window.
-        if (!near && !(minorDip && lastClose?.let { now - it in 0..300L } == true)) {
-            returnSignal.reset()
-            lastClose = null
-        }
+    fun sample(now: Long, near: Boolean, far: Boolean, eligible: Boolean, blocked: Boolean): Boolean {
+        if (far) cancelRetry()
         if (waitingForDeparture || ridingVin != null || !eligible || acted) {
             cancelRetry()
             return false
@@ -211,9 +200,9 @@ internal class ApproachArrival {
         // A sample between thresholds is neither an arrival nor a departure.
         // Preserve the existing sampling deadline until a fresh near or far reading.
         if (!near) return false
-        lastClose = now
-        val stable = returnSignal.sample(now, matches = true) || resumedAtDoor
-        if (blocked || !stable) {
+        // The filtered crossing is the trigger. Only an action already
+        // in progress or its cooldown can postpone it.
+        if (blocked) {
             if (retryUntil == 0L) retryUntil = now + 15_000L
             return false
         }
@@ -227,8 +216,8 @@ internal class ApproachArrival {
         const val QUIET_READ_MS = 3_000L
         const val PROBE_READ_MS = 500L
         const val PROBE_WINDOW_MS = 7_000L
-        const val RETURN_DWELL_MS = 1_000L
-        const val RETURN_GAP_MS = 1_500L
+        const val NEARBY_DWELL_MS = 1_000L
+        const val NEARBY_GAP_MS = 1_500L
     }
 }
 

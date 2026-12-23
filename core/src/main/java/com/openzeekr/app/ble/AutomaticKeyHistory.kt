@@ -20,7 +20,7 @@ internal fun ApproachVehicleCheck.State.skipReason() = when (this) {
     ApproachVehicleCheck.State.IN_USE -> AutomaticKeyEvent.Outcome.IN_USE
     ApproachVehicleCheck.State.NO_APPROACH -> AutomaticKeyEvent.Outcome.NO_APPROACH
     ApproachVehicleCheck.State.MOTION_BLOCKED -> AutomaticKeyEvent.Outcome.MOTION_BLOCKED
-    ApproachVehicleCheck.State.STALE, ApproachVehicleCheck.State.WAITING_FOR_LOCK -> AutomaticKeyEvent.Outcome.STALE
+    ApproachVehicleCheck.State.STALE, ApproachVehicleCheck.State.WAITING_FOR_STATUS -> AutomaticKeyEvent.Outcome.STALE
     ApproachVehicleCheck.State.BLE_LOCKED, ApproachVehicleCheck.State.CLOUD_LOCKED ->
         AutomaticKeyEvent.Outcome.WAIT_FOR_DEPARTURE
     ApproachVehicleCheck.State.INCOMPLETE, ApproachVehicleCheck.State.UNAVAILABLE -> AutomaticKeyEvent.Outcome.UNAVAILABLE

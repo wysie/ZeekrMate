@@ -15,8 +15,6 @@ import kotlinx.coroutines.launch
 internal class ApproachUnlock {
     private var job: Job? = null
     val active get() = job?.isActive == true
-    var doorOffsetDb = 0
-        private set
     var waitingForReport = false
         private set
     var wanted = false
@@ -39,13 +37,13 @@ internal class ApproachUnlock {
 
     /** Listen to the existing key and safety signals. A stationary phone can idle
      * until the report arrives. Leaving range ends this attempt immediately. */
-    suspend fun awaitLock(timeoutMs: Long, checks: Flow<State>): State {
+    suspend fun awaitStatus(timeoutMs: Long, checks: Flow<State>): State {
         waitingForReport = true
         try {
             return withTimeoutOrNull(timeoutMs) {
                 combine(checks, range) { state, signal ->
                     if (signal == Range.LEFT) State.NO_APPROACH else state
-                }.first { it != State.WAITING_FOR_LOCK }
+                }.first { it != State.WAITING_FOR_STATUS }
             } ?: State.STALE
         } finally {
             waitingForReport = false
@@ -62,10 +60,9 @@ internal class ApproachUnlock {
 
     val stillNear get() = wanted && range.value == Range.NEAR
 
-    fun start(scope: CoroutineScope, doorOffsetDb: Int = 0, attempts: suspend CoroutineScope.() -> Unit) {
+    fun start(scope: CoroutineScope, attempts: suspend CoroutineScope.() -> Unit) {
         if (active) return
         discardBufferedReading = false
-        this.doorOffsetDb = doorOffsetDb
         range.value = Range.NEAR
         wanted = true
         val next = scope.launch(start = CoroutineStart.LAZY, block = attempts)

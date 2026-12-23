@@ -82,9 +82,19 @@ internal class WalkAwayReadings {
         private set
     @Volatile var lockedThroughout = true
         private set
+    @Volatile var firstLockedAtMs: Long? = null
+        private set
 
-    fun record(reading: BluetoothLockReading?) {
-        if (reading?.locked != true) lockedThroughout = false
+    @Synchronized
+    fun record(reading: BluetoothLockReading?, receivedAtMs: Long = System.currentTimeMillis()) {
+        // A silent 009 may send only one status during a long connection. Check its
+        // age on receipt. A later good packet cannot repair a gap in the evidence.
+        if (reading?.locked != true || !reading.freshAt(receivedAtMs) ||
+            reading.reportedAtMs < (last?.reportedAtMs ?: 0L)) {
+            lockedThroughout = false
+        } else if (lockedThroughout && firstLockedAtMs == null) {
+            firstLockedAtMs = reading.reportedAtMs
+        }
         last = reading
     }
 }
@@ -134,7 +144,7 @@ internal class BluetoothEntryProbe {
     }
 
     private fun publish(report: BluetoothEntryReport) {
-        walkAway.record(report.lock)
+        walkAway.record(report.lock, report.receivedAtMs)
         val previous = latest.value
         // The 009 can stay silent for minutes while locked. Preserve the identity of
         // the observed sequence across silence, never the age of the lock reading.

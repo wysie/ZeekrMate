@@ -78,11 +78,6 @@ class MotionMonitor(context: Context) {
     private val _state = MutableStateFlow(Motion.UNKNOWN)
     val state: StateFlow<Motion> = _state.asStateFlow()
 
-    // Only the step detector supplies footfalls. A significant-motion wake by itself
-    // can also be a phone being picked up inside the car. Keep no step history.
-    @Volatile internal var lastStepAtMs = 0L
-        private set
-
     /** True while a moving-vehicle activity is detected (IN_VEHICLE), from Activity Recognition. */
     private val _inVehicle = MutableStateFlow(false)
     val inVehicle: StateFlow<Boolean> = _inVehicle.asStateFlow()
@@ -157,8 +152,6 @@ class MotionMonitor(context: Context) {
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
         override fun onSensorChanged(event: SensorEvent) {
             if (!running || !source.usesTimeout) return
-            // Sensor time and elapsedRealtime share a clock. Delivery may be batched.
-            lastStepAtMs = maxOf(lastStepAtMs, event.timestamp / 1_000_000L)
             setMoving()
             scheduleStillness()
         }
@@ -250,7 +243,6 @@ class MotionMonitor(context: Context) {
         runCatching { stationaryDetect?.let { sensors?.cancelTriggerSensor(onStationary, it) } }
         runCatching { sigMotionSensor?.let { sensors?.cancelTriggerSensor(onSigMotion, it) } }
         runCatching { sensors?.unregisterListener(onStep) }
-        lastStepAtMs = 0L
         stillHandler.removeCallbacks(stepStillRunnable)
         motionArmed = false
         stationaryArmed = false
@@ -276,7 +268,6 @@ class MotionMonitor(context: Context) {
         if (_state.value != Motion.MOVING) { _state.value = Motion.MOVING; Logx.d("motion", "-> MOVING"); onMovingEdge?.invoke() }
     }
     private fun setStill() {
-        lastStepAtMs = 0L
         if (_state.value != Motion.STILL) { _state.value = Motion.STILL; _inVehicle.value = false; Logx.d("motion", "-> STILL") }
     }
 

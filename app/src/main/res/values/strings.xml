@@ -1276,7 +1276,7 @@
     <string name="key_event_in_use" tools:ignore="MissingTranslation">Skipped because the car reported it was in use.</string>
     <string name="key_event_no_approach" tools:ignore="MissingTranslation">The phone couldn’t confirm you were approaching the car.</string>
     <string name="key_event_motion_blocked" tools:ignore="MissingTranslation">Your movement didn’t match an approach on foot.</string>
-    <string name="key_event_stale" tools:ignore="MissingTranslation">No recent lock reading arrived in time.</string>
+    <string name="key_event_stale" tools:ignore="MissingTranslation">Couldn’t confirm the car’s current status in time.</string>
     <string name="key_event_unavailable" tools:ignore="MissingTranslation">The phone couldn’t verify the vehicle state.</string>
     <string name="key_event_manual" tools:ignore="MissingTranslation">A manual door command took priority.</string>
     <string name="key_event_wait_for_departure" tools:ignore="MissingTranslation">Waiting for you to walk away before unlocking again.</string>

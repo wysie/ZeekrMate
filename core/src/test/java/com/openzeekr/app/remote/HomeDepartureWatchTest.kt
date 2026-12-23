@@ -10,6 +10,7 @@ import com.openzeekr.app.config.SavedLocation
 import com.openzeekr.app.config.SecretsConfig
 import com.openzeekr.app.net.model.AdditionalStatusVo
 import com.openzeekr.app.net.model.DrivingSafetyStatusVo
+import com.openzeekr.app.net.model.PositionVo
 import com.openzeekr.app.net.model.VehicleStatusBean
 import com.openzeekr.app.remote.SentryAutoArmer.NearbyZoneFix
 import kotlinx.coroutines.CompletableDeferred
@@ -167,9 +168,22 @@ class HomeDepartureWatchTest {
             if (trip) arrival.onTripFromHome("009", 36_000L)
             assertFalse(zone.recordReport(moving, "009", 36_100L, nearby) { _, _ -> true })
             arrival.onAuthenticatedLink("009", 37_000L)
-            assertFalse(arrival.sample(37_000L, true, false, true, false))
-            assertEquals(!nearby, arrival.sample(38_000L, true, false, true, false))
+            assertEquals(!nearby, arrival.sample(37_000L, true, false, true, false))
+            assertFalse(arrival.sample(38_000L, true, false, true, false))
         }
+    }
+
+    @Test fun stationaryPoweredOnCarStillUsesTheHomeExclusion() {
+        val zone = ParkedProximityZone().apply { select("driver/009", zones) }
+        fun stopped(at: Long) = report(at, lock = "1").let {
+            it.copy(status = it.status!!.copy(basicVehicleStatus = BasicVehicleStatusVo(
+                speed = 0, engineStatus = "engine-running", position = PositionVo(1.0, 2.0),
+            )))
+        }
+        zone.recordReport(stopped(35_000), "009", 36_000, true) { _, _ -> true }
+        assertTrue(zone.inside.value)
+        zone.recordReport(stopped(37_000), "009", 38_000, true) { _, _ -> false }
+        assertFalse(zone.inside.value)
     }
 
     @Test fun staleTravelOrAnotherCarCannotSuppressAnApproach() {
