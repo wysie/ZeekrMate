@@ -43,6 +43,7 @@ class ApproachControllerTest {
     private var readStatus: suspend () -> VehicleSnapshot? = { null }
     private var beforeWrite: () -> Unit = {}
     private var unlockReply: () -> ControlResult = { ControlResult.CONFIRMED }
+    private var reconnectHandler: (() -> Boolean)? = null
     private val writes = mutableListOf<Long>()
 
     private fun parkedReport(age: Long = 14_920, speed: Int = 0) =
@@ -74,6 +75,9 @@ class ApproachControllerTest {
         doAnswer { presence.value }.`when`(radio).carInRange
         doAnswer { idleChecks++; true }.`when`(radio).hasCredential
         doAnswer { resets++; link.value = DkBleManager.State.IDLE; Unit }.`when`(radio).disconnect()
+        doAnswer {
+            if (reconnectHandler != null) reconnectHandler!!.invoke() else false
+        }.`when`(radio).reconnectLast()
         doReturn(session).`when`(radio).session
         doReturn(MutableStateFlow(true)).`when`(radio).adapterEnabled
         doReturn(key).`when`(radio).passiveKeyTarget(cfg)
@@ -1295,7 +1299,39 @@ class ApproachControllerTest {
         walkToDoor()
         advanceTimeBy(1_000)
         assertEquals(2, writes.size)
+        assertEquals(0, resets)
         assertTrue(controller.isUnlocked)
+    }
+
+    @Test fun staleSessionNoResponseTwiceRecoversViaResetLinkAndUnlocks() = exercise(initialAge = 1_000) { controller ->
+        var calls = 0
+        unlockReply = { if (++calls <= 2) ControlResult.NO_RESPONSE else ControlResult.CONFIRMED }
+        reconnectHandler = {
+            probe = BluetoothEntryProbe().apply { authenticated() }
+            reading(age = 0)
+            link.value = DkBleManager.State.SESSION_READY
+            true
+        }
+        walkToDoor(stop = false)
+        advanceTimeBy(3_000)
+        assertEquals(1, resets)
+        assertEquals(3, writes.size)
+        assertTrue(controller.isUnlocked)
+    }
+
+    @Test fun rejectedApproachUnlockNeverRetriesOrResetsLink() = exercise(initialAge = 1_000) { controller ->
+        unlockReply = { ControlResult.REJECTED }
+        walkToDoor()
+        advanceTimeBy(3_000)
+        assertEquals(1, writes.size)
+        assertEquals(0, resets)
+        assertFalse(controller.isUnlocked)
+    }
+
+    @Test fun receiptStatusCodeRejectsNonOkCodes() {
+        assertEquals(0x1000, RealDkSession.receiptStatusCode(byteArrayOf(0, 1, 0, 0, 0, 0, 0x10, 0x00)))
+        assertEquals(0x1040, RealDkSession.receiptStatusCode(byteArrayOf(0, 1, 0, 0, 0, 0, 0x10, 0x40)))
+        assertEquals(0x1000, RealDkSession.receiptStatusCode(byteArrayOf(0, 1, 0, 0, 0, 0)))
     }
 
     @Test fun actedAttemptOnOneCarDoesNotBlockAnotherCar() {

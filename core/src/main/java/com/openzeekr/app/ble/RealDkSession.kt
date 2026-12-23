@@ -453,6 +453,14 @@ class RealDkSession(
             }
             lastVerifiedMs = System.currentTimeMillis()
             Logx.d("dk", "control 0x%02x: 0x0111 ${receiptSummary(recvBody, sentSeq)}".format(ctrl))
+            // 0x0111 carries a receipt status code at bytes 6..7 (0x1000 = OK). Treat non-OK codes
+            // (e.g. 0x1040 cmdNotSupport) as REJECTED instead of falsely reporting CONFIRMED.
+            val recvCode = receiptStatusCode(recvBody)
+            if (recvCode != 0x1000) {
+                val name = if (recvCode == 0x1040) " (cmdNotSupport)" else ""
+                Logx.w("dk", "control 0x%02x: 0x0111 code=0x%04x$name -> REJECTED".format(ctrl, recvCode))
+                return ControlResult.REJECTED
+            }
             // A 0x0112 result may follow; a non-zero errCode = the car rejected it. (Observed
             // successful unlocks send only 0x0111, so absence of 0x0112 counts as CONFIRMED.)
             val resBody = withTimeoutOrNull(RESULT_WINDOW_MS) { result.await() }
@@ -469,7 +477,8 @@ class RealDkSession(
         } catch (e: Exception) {
             Logx.w("dk", "control error: ${e.message}"); ControlResult.WRITE_FAILED
         } finally {
-            pending.remove(DkProtocol.CMD_V2A_CMD_RECEIVED); pending.remove(DkProtocol.CMD_V2A_RESULT)
+            pending.remove(DkProtocol.CMD_V2A_CMD_RECEIVED, recv)
+            pending.remove(DkProtocol.CMD_V2A_RESULT, result)
         }
     }
 
@@ -827,6 +836,11 @@ class RealDkSession(
         CertificateFactory.getInstance("X.509")
             .generateCertificate(ByteArrayInputStream(der)) as X509Certificate
     private fun hex(v: Int) = "0x%04x".format(v)
+
+    companion object {
+        internal fun receiptStatusCode(recvBody: ByteArray): Int =
+            if (recvBody.size >= 8) ((recvBody[6].toInt() and 0xFF) shl 8) or (recvBody[7].toInt() and 0xFF) else 0x1000
+    }
 }
 
 /** RpaCtrlCmd challenge-answer grid (RPA), extracted from smali. */

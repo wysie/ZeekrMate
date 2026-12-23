@@ -1265,7 +1265,10 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         val settings = AdvertiseSettings.Builder()
             .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)    // stock mode=2
             .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)        // stock txPower=3
-            .setConnectable(true)                                            // stock connectable=true
+            // Advertise non-connectably (ADV_NONCONN_IND): passive entry anchors only measure RSSI,
+            // and the phone always initiates the DK GATT link as Central. This prevents Bosch head
+            // units (e.g. 7X) from connecting into our beacon and wedging wireless Android Auto (#92).
+            .setConnectable(false)
             .setTimeout(0)                                                   // stock timeout=0
             .build()
         val data = AdvertiseData.Builder()

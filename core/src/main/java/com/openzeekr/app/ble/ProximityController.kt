@@ -134,6 +134,7 @@ class ProximityController(
     // Hysteresis latch: true once the car has CONFIRMED our auto-unlock (next auto action is a lock).
     private val armedUnlocked get() = arrival.unlockedByApproach
     private val approachUnlock = ApproachUnlock()
+    @Volatile private var recoveringApproachLink = false
     private val approachPath = ApproachPath()
     private class DiscoveryWalk(val key: PassiveKeyTarget, val outsideAt: Long)
     private var discoveryWalk: DiscoveryWalk? = null
@@ -366,7 +367,7 @@ class ProximityController(
             if (awaitingAuthentication) {
                 observeUntil = 0L
                 departureCheck?.cancel()
-                approachUnlock.leaveRange()
+                if (!recoveringApproachLink) approachUnlock.leaveRange()
             }
             val readings = if (linkState == DkBleManager.State.SESSION_READY) {
                 ble.passiveKeyTarget(store.current())?.let { (ble.session as? RealDkSession)?.walkAwayReadingsFor(it) }
@@ -1066,6 +1067,66 @@ class ProximityController(
                 result = sendUnlockOnce() ?: return@start
                 currentCoroutineContext().ensureActive()
             }
+            if ((result == ControlResult.NO_RESPONSE || result == ControlResult.WRITE_FAILED) &&
+                approachUnlock.wanted && !handedOver && !parkedInside.value && !rpaBusy()) {
+                Logx.w("prox", "unlock attempt -> $result twice (stale session); resetting Bluetooth link once")
+                recoveringApproachLink = true
+                try {
+                    walkAwaySession.takeDrop()
+                    resetLink()
+                } finally {
+                    recoveringApproachLink = false
+                }
+                currentCoroutineContext().ensureActive()
+                val recoveredSession = ble.session as? RealDkSession
+                val selected = store.current()
+                val recoveredReports = ble.entryReportsFor(key, selected)
+                if (approachUnlock.wanted && !handedOver && !parkedInside.value && !rpaBusy() &&
+                    selected.phoneUnlockEnabled && !motion.inVehicle.value &&
+                    ble.state.value == DkBleManager.State.SESSION_READY &&
+                    recoveredSession != null && recoveredSession.establishedVin == targetVin &&
+                    recoveredReports != null) {
+                    val freshEntry = recoveredReports.value
+                        ?: withTimeoutOrNull(RECOVERY_STATUS_WAIT_MS) { recoveredReports.first { it != null } }
+                    val stillClose = freshEntry?.lock?.locked == true &&
+                        approachUnlock.awaitReturnSignal(NEAR_SAMPLE_WAIT_MS, afterReport = true)
+                    if (stillClose && !skipForExclusionZone("approach-unlock recovery", ParkingZoneCheck.APPROACH)) {
+                        val recoveredAt = android.os.SystemClock.elapsedRealtime()
+                        val recoveredFirst = freshEntry.firstLockedReading
+                        val recoveredEvidence = recoveredFirst?.let {
+                            ApproachPath.Evidence(it, recoveredAt).apply { reachedDoor = true }
+                        }
+                        val recoveredCheck = ApproachVehicleCheck(targetVin, recoveredEvidence)
+                        val recoveredResult = catchingFailure {
+                            recoveredSession.unlockOnApproach(targetVin, UNLOCK_ACK_TIMEOUT_MS) {
+                                val latestCfg = store.current()
+                                val valid = isActive && approachUnlock.stillNear && latestCfg.phoneUnlockEnabled &&
+                                    ble.session === recoveredSession && recoveredSession.establishedVin == targetVin &&
+                                    ble.state.value == DkBleManager.State.SESSION_READY &&
+                                    ble.entryReportsFor(key, latestCfg) === recoveredReports &&
+                                    !handedOver && lockJob?.isActive != true && !parkedInside.value && !rpaBusy()
+                                if (!valid) false else {
+                                    val st = recoveredCheck.state(
+                                        Stage.BEFORE_SEND, recoveredReports.value, proximitySnapshot.value,
+                                        approachMotion(allowStill = true), System.currentTimeMillis(),
+                                        android.os.SystemClock.elapsedRealtime(),
+                                    )
+                                    if (!canUnlock(st)) false else {
+                                        cancelRelockWatch()
+                                        lockFollowUp.cancel()
+                                        Logx.d("ctl", "event=COMMAND_REQUEST source=APPROACH action=UNLOCK transport=bluetooth recovery=reset")
+                                        sentAt = System.currentTimeMillis()
+                                        attempt?.sent = true
+                                        true
+                                    }
+                                }
+                            }
+                        }.getOrDefault(ControlResult.WRITE_FAILED) ?: return@start
+                        currentCoroutineContext().ensureActive()
+                        result = recoveredResult
+                    }
+                }
+            }
             attempt?.finish(when (result) {
                 ControlResult.CONFIRMED -> Outcome.UNLOCK_ACCEPTED
                 ControlResult.REJECTED -> Outcome.REJECTED
@@ -1606,6 +1667,7 @@ class ProximityController(
         // idle — one RSSI read that catches a rare drift-away with no car pushes.
         private const val ARMED_ACTIVE_MS = 4_000L
         private const val NEAR_SAMPLE_WAIT_MS = 8_000L  // allow a marginal near signal to recover
+        private const val RECOVERY_STATUS_WAIT_MS = 2_000L // wait for fresh 0x0121 after a stale-link reset
         private const val UNLOCK_ACK_TIMEOUT_MS = 2_500L   // wait for the car's 0x0111 receipt
         private const val LOCK_RETRY_DELAY_MS = 400L     // pause between attempts after a reset
         // Confirmed-lock loop (walk-away). After MAX_LOCK_ATTEMPTS unconfirmed BLE tries, fall back to
