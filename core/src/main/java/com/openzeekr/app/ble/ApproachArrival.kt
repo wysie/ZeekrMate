@@ -23,10 +23,10 @@ internal class ApproachArrival {
     // Consumed by one status check. The trip guard can outlive that check.
     private var checkOnDepartureVin: String? = null
     private var reconnectUntil: Long? = null
-    private var acted = false
+    private var actedVin: String? = null
     private var retryUntil = 0L
 
-    val canApproach get() = !waitingForDeparture && ridingVin == null && !acted && !unlockedByApproach
+    val canApproach get() = !waitingForDeparture && ridingVin == null && actedVin == null && !unlockedByApproach
 
     fun reset() {
         onDeparture()
@@ -64,12 +64,14 @@ internal class ApproachArrival {
         rangeVin = null
         // A cancelled or unacknowledged attempt still consumes this arrival.
         // A sustained disconnect permits a new approach, a brief dropout does not.
-        if (ridingVin == vin || (acted && !unlockedByApproach)) reconnectUntil = now + lossDelay
+        val sameActed = actedVin != null && (actedVin == vin || actedVin == "")
+        if (ridingVin == vin || (sameActed && !unlockedByApproach)) reconnectUntil = now + lossDelay
         if (ridingVin != vin) checkOnDepartureVin = null
     }
 
     fun onAuthenticatedLink(vin: String, now: Long) {
-        val changedCar = ridingVin != null && ridingVin != vin
+        val changedCar = (ridingVin != null && ridingVin != vin) ||
+            (actedVin != null && actedVin != "" && actedVin != vin)
         if (changedCar || reconnectUntil?.let { now >= it } == true) onDeparture()
         reconnectUntil = null
     }
@@ -80,7 +82,7 @@ internal class ApproachArrival {
         reconnectUntil = null
         unlockedVin = null
         waitingForDepartureVin = null
-        acted = false
+        actedVin = null
         clearRange()
         cancelRetry()
     }
@@ -183,7 +185,7 @@ internal class ApproachArrival {
         if (near) lastDistantAt = null
         if (far && departureSignal.heldFor(now) >= NEARBY_DWELL_MS) lastDistantAt = now
         if (actionCoolingDown) return false
-        if (departed && !unlockedByApproach && (waitingForDeparture || ridingVin != null || acted)) onDeparture()
+        if (departed && !unlockedByApproach && (waitingForDeparture || ridingVin != null || actedVin != null)) onDeparture()
         return walkedAway || departed
     }
 
@@ -193,7 +195,7 @@ internal class ApproachArrival {
 
     fun awaitingSample(now: Long) = now < retryUntil
 
-    fun sample(now: Long, near: Boolean, far: Boolean, eligible: Boolean, blocked: Boolean): Boolean {
+    fun sample(now: Long, near: Boolean, far: Boolean, eligible: Boolean, blocked: Boolean, vin: String = ""): Boolean {
         if (far) cancelRetry()
         if (!canApproach || !eligible) {
             cancelRetry()
@@ -208,7 +210,7 @@ internal class ApproachArrival {
             if (retryUntil == 0L) retryUntil = now + 15_000L
             return false
         }
-        acted = true
+        actedVin = vin
         retryUntil = 0L
         return true
     }

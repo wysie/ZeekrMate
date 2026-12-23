@@ -102,7 +102,10 @@ class BluetoothEntryReportTest {
         val old = checkNotNull(BluetoothEntryReport.read(vehicle(3, 0xaa), 1_295_000))
         assertTrue(old.validForMs(1_295_000) > 0)
         assertFalse(checkNotNull(old.lock).freshAt(1_295_000))
-        for (time in listOf(0, 1236, -1)) {
+        // Small positive car RTC skew (+1..+15s) is clamped to receipt time rather than discarding lock status.
+        val skewed = checkNotNull(BluetoothEntryReport.read(vehicle(3, 0xaa, seconds = 1236), 1_235_000))
+        assertEquals(BluetoothLockReading(true, 1_235_000), skewed.lock)
+        for (time in listOf(0, 1251, -1)) {
             assertNull(BluetoothEntryReport.read(vehicle(3, 0xaa, seconds = time), 1_235_000)?.lock)
         }
     }

@@ -42,6 +42,7 @@ class ApproachControllerTest {
     private var statusReads = 0
     private var readStatus: suspend () -> VehicleSnapshot? = { null }
     private var beforeWrite: () -> Unit = {}
+    private var unlockReply: () -> ControlResult = { ControlResult.CONFIRMED }
     private val writes = mutableListOf<Long>()
 
     private fun parkedReport(age: Long = 14_920, speed: Int = 0) =
@@ -88,9 +89,9 @@ class ApproachControllerTest {
             beforeWrite()
             if (it.getArgument<() -> Boolean>(2)()) {
                 writes += currentTime
-                ControlResult.CONFIRMED
+                unlockReply()
             } else null
-        }.`when`(session).unlockOnApproach(eq(cfg.vin) ?: cfg.vin, eq(1_500L), any<() -> Boolean>() ?: { false })
+        }.`when`(session).unlockOnApproach(eq(cfg.vin) ?: cfg.vin, anyLong(), any<() -> Boolean>() ?: { false })
         val sensor = mock(MotionMonitor::class.java)
         doReturn(true).`when`(sensor).hasSource
         doAnswer { passive }.`when`(sensor).requiresMotionFallback
@@ -513,8 +514,15 @@ class ApproachControllerTest {
         assertEquals(0, statusReads)
     }
 
-    @Test fun freshBluetoothLockWithoutSpeedChecksOnceAndWaitsForZero() = exercise(initialAge = 1_000) {
-        readStatus = { delay(1_500); parkedReport(age = 500) }
+    @Test fun freshBluetoothLockUnlocksOfflineWhenCloudIsUnavailable() = exercise(initialAge = 1_000) {
+        walkToDoor()
+        assertEquals(0, statusReads)
+        assertEquals(1, writes.size)
+    }
+
+    @Test fun poweredOnWithoutValidSpeedChecksOnceAndWaitsForZero() = exercise(initialAge = 1_000) {
+        dashboard.value = approachReport(cfg.vin, System.currentTimeMillis(), 500, speed = null, engine = "engine-running")
+        readStatus = { delay(1_500); approachReport(cfg.vin, System.currentTimeMillis(), 100, speed = 0, engine = "engine-running") }
         walkToDoor()
         assertEquals(1, statusReads)
         assertTrue(writes.isEmpty())
@@ -524,6 +532,7 @@ class ApproachControllerTest {
     }
 
     @Test fun recentBluetoothCanConfirmDoorsWhenTheParkingUpdateOmitsThem() = exercise(initialAge = 2_000) {
+        dashboard.value = approachReport(cfg.vin, System.currentTimeMillis(), 500, speed = null, engine = "engine-running")
         readStatus = {
             delay(500)
             approachReport(cfg.vin, System.currentTimeMillis(), 100) {
@@ -537,7 +546,8 @@ class ApproachControllerTest {
         assertEquals(1, statusReads)
     }
 
-    @Test fun freshBluetoothLockAloneCannotUnlockWhenSpeedIsUnknown() = exercise(initialAge = 1_000) {
+    @Test fun poweredOnWithUnknownSpeedCannotUnlockWhenRefreshFails() = exercise(initialAge = 1_000) {
+        dashboard.value = approachReport(cfg.vin, System.currentTimeMillis(), 500, speed = null, engine = "engine-running")
         walkToDoor()
         advanceTimeBy(12_000)
         assertEquals(1, statusReads)
@@ -706,7 +716,7 @@ class ApproachControllerTest {
         assertTrue(writes.single() in 56_204L..58_210L)
         assertTrue(controller.isUnlocked)
         assertEquals(1, zoneChecks)
-        assertEquals(1, statusReads)
+        assertEquals(0, statusReads)
         advanceTimeBy(6_000)
         assertEquals(1, writes.size)
     }
@@ -919,26 +929,24 @@ class ApproachControllerTest {
         assertTrue(writes.isEmpty())
     }
 
-    @Test fun slowParkingCheckHoldsTheWriteEvenIfBluetoothConfirmsFirst() = exercise {
+    @Test fun freshBluetoothConfirmsImmediatelyEvenWhenParkingCheckIsSlow() = exercise {
         readStatus = { delay(2_900); parkedReport(age = 300) }
         walkToDoor()
         advanceTimeBy(250)
         reading()
-        advanceTimeBy(500)
-        assertTrue(writes.isEmpty())
-        advanceTimeBy(3_000)
+        advanceTimeBy(600)
         assertEquals(1, statusReads)
         assertEquals(1, writes.size)
     }
 
-    @Test fun failedParkingReadCannotBeReplacedWithALockAlone() = exercise {
+    @Test fun freshBluetoothLockUnlocksEvenWhenParkingReadIsOffline() = exercise {
         readStatus = { throw java.io.IOException("offline") }
         walkToDoor()
         advanceTimeBy(1_700)
         assertTrue(writes.isEmpty())
         reading()
-        advanceTimeBy(10_000)
-        assertTrue(writes.isEmpty())
+        advanceTimeBy(1_000)
+        assertEquals(1, writes.size)
         assertEquals(1, statusReads)
     }
 
@@ -1256,5 +1264,45 @@ class ApproachControllerTest {
         signal = null
         advanceTimeBy(55_000)
         assertEquals(listOf(cfg.vin), fallbackLocks)
+    }
+
+    @Test fun discoveryWalkSurvivesLateBluetoothReportAndInitialNullRssi() = exercise {
+        bufferedRadio = true
+        link.value = DkBleManager.State.IDLE
+        advanceTimeBy(5_000)
+        motion.value = Motion.STILL
+        advanceTimeBy(400)
+        presence.value = true
+        link.value = DkBleManager.State.CONNECTING
+        probe = BluetoothEntryProbe().apply { authenticated() }
+        advanceTimeBy(300)
+        link.value = DkBleManager.State.CONNECTED
+        advanceTimeBy(2_000)
+        // Authenticate BEFORE 0x0121 arrives and with an initial null RSSI read.
+        signal = null
+        link.value = DkBleManager.State.SESSION_READY
+        advanceTimeBy(250)
+        reading(age = 500)
+        signal = -58
+        advanceTimeBy(1_500)
+        assertEquals(1, writes.size)
+        assertEquals(0, statusReads)
+    }
+
+    @Test fun noResponseOnApproachUnlockRetriesOnceAndConfirms() = exercise(initialAge = 1_000) { controller ->
+        var calls = 0
+        unlockReply = { if (++calls == 1) ControlResult.NO_RESPONSE else ControlResult.CONFIRMED }
+        walkToDoor()
+        advanceTimeBy(1_000)
+        assertEquals(2, writes.size)
+        assertTrue(controller.isUnlocked)
+    }
+
+    @Test fun actedAttemptOnOneCarDoesNotBlockAnotherCar() {
+        val arrival = ApproachArrival()
+        assertTrue(arrival.sample(1_000L, near = true, far = false, eligible = true, blocked = false, vin = "CAR_A"))
+        arrival.onAuthenticatedDrop("CAR_A", 2_000L, 5_000L)
+        arrival.onAuthenticatedLink("CAR_B", 3_000L)
+        assertTrue(arrival.sample(3_200L, near = true, far = false, eligible = true, blocked = false, vin = "CAR_B"))
     }
 }

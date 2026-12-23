@@ -680,9 +680,16 @@ public class CarHandshakeClient extends Thread {
             java.util.concurrent.CompletableFuture<Network> pending =
                     connector.connectWpa2(mContext, ssid, key != null ? key : "");
             boolean cancelled;
+            WifiConnector previous = null;
             synchronized (wifiLock) {
                 cancelled = stop;
-                if (!cancelled) wifiConnector = connector;
+                if (!cancelled) {
+                    previous = wifiConnector;
+                    wifiConnector = connector;
+                }
+            }
+            if (previous != null && previous != connector) {
+                previous.disconnect(mContext);
             }
             if (cancelled) {
                 connector.disconnect(mContext);

@@ -78,8 +78,13 @@ class BleScanReceiver : BroadcastReceiver() {
                 // off, the CPU can suspend in that gap. Bridge it with a short self-expiring wakelock.
                 holdCpuForEngage(context)
                 if (!ProximityService.notifyPresent(context, mac)) {
-                    // FGS start refused (background-start restriction): engage in-process anyway.
+                    // FGS start refused (background-start restriction): engage in-process anyway
+                    // and make sure the monitor/motion loops are running to handle the session.
                     Logx.w("ble", "presence: service start refused - engaging directly from receiver")
+                    if (config.phoneProximityEnabled) {
+                        runCatching { deps.motion.start() }
+                        runCatching { deps.proximity.start() }
+                    }
                     runCatching { ble.engageFromPresence(mac) }
                 }
             }

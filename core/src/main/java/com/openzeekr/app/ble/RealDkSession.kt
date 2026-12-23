@@ -301,7 +301,7 @@ class RealDkSession(
         Logx.d("dk", "handshake 5/5 coef upload …")
         catchingFailure {
             exchange(DkProtocol.CMD_A2V_SMALL_CALIBRATION_DATA, cred.coefSmall,
-                DkProtocol.CMD_V2A_SMALL_CALIBRATION_DATA_RESP)
+                DkProtocol.CMD_V2A_SMALL_CALIBRATION_DATA_RESP, timeoutMs = 1_500L)
         }.onFailure { Logx.w("dk", "coef upload: ${it.message}") }
 
         requireSameKey(cred)
@@ -774,7 +774,11 @@ class RealDkSession(
             // without our ACK the car may not consider pairing complete and keeps rejecting calibration.
             cmdId == DkProtocol.CMD_V2A_PAIRING_RESP) {
             val ackBody = body
-            ackScope.launch { if (session === traffic) catchingFailure { sendAck(cmdId, ackBody) } }
+            val ackEpoch = synchronized(this) { generation }
+            ackScope.launch {
+                val sameEpoch = synchronized(this@RealDkSession) { ackEpoch == generation }
+                if (sameEpoch) catchingFailure { sendAck(cmdId, ackBody) }
+            }
         }
         // Latch the 0x0194 table so it's never lost to a race: the car sends it ~40ms after pos4's 0x0193,
         // often before calibAwaitTable() has registered its waiter. calibAwaitTable() reads this first.

@@ -343,7 +343,10 @@ public class CarSimulator extends AASimulator{
     // TLS wrapping allocates a record sequence number. Enqueue under the same
     // lock as the other writers so the single output executor preserves it.
     void enqueue(NioSSL session, AAMessage message) {
-        synchronized (session) { send(message.getFormated(session)); }
+        synchronized (session) {
+            byte[] frame = message.getFormated(session);
+            if (frame != null) send(frame);
+        }
     }
 
     public void fakeBattery(int bat) throws JSONException {

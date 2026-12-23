@@ -15,6 +15,7 @@ internal class ApproachPath {
     private var evidence: Evidence? = null
     private var startedAt = 0L
     private var paused = false
+    private var pausedAt = 0L
 
     class Evidence(private val period: BluetoothLockReading, val lastFar: Long) {
         var reachedDoor = false
@@ -29,11 +30,13 @@ internal class ApproachPath {
         distant.reset()
         evidence = null
         paused = false
+        pausedAt = 0L
     }
 
-    fun pause() {
+    fun pause(tick: Long = 0L) {
         distant.reset()
         paused = true
+        pausedAt = tick
     }
 
     /** The car was out of range during the walk. Authentication may finish
@@ -49,10 +52,17 @@ internal class ApproachPath {
     fun samplingStart(tick: Long) = period != null && tick - startedAt in 0L until 3_000L
 
     fun observe(tick: Long, now: Long, report: BluetoothEntryReport?, far: Boolean, moving: Boolean,
-                near: Boolean = false, rawNear: Boolean = near) {
+                near: Boolean = false, rawNear: Boolean = near, keepAtDoor: Boolean = false) {
         val first = report?.firstLockedReading
+        val maxTime = now + BluetoothLockReading.MAX_FUTURE_SKEW_MS
         // A silent key can anchor an approach, but its old lock cannot authorize entry.
-        if (!moving || first == null || report.lock?.locked != true || report.lock.reportedAtMs !in 1L..now) {
+        if (first == null || report.lock?.locked != true || report.lock.reportedAtMs !in 1L..maxTime) {
+            reset()
+            return
+        }
+        if (!moving) {
+            // Preserve an established door arrival while waiting on a brief cooldown/action retry.
+            if (keepAtDoor && near && period === first && evidence?.reachedDoor == true) return
             reset()
             return
         }
@@ -61,15 +71,20 @@ internal class ApproachPath {
             period = first
             startedAt = tick
         }
-        // Do not carry distance across a wake already inside the cabin, even
-        // when the filter still contains weak samples from before sleep.
-        if (paused && (near || rawNear)) evidence = null
+        // Do not carry distance across a wake already inside the cabin or across a long pause,
+        // even when the filter still contains weak samples from before sleep.
+        if (paused && (near || rawNear || (pausedAt > 0L && tick - pausedAt > MAX_PAUSE_MS))) evidence = null
         paused = false
+        pausedAt = 0L
         if (distant.sample(tick, far)) evidence = Evidence(first, tick)
         evidence?.reachedDoor = near
     }
 
     fun take(): Evidence? = evidence.also { reset() }
+
+    private companion object {
+        const val MAX_PAUSE_MS = 15_000L
+    }
 }
 
 /** A measured approach on the same continuously locked Bluetooth session is mandatory.
@@ -96,19 +111,24 @@ internal class ApproachVehicleCheck(
         val cached = snapshot?.takeIf { it.vin == vin && it.error == null }
         val status = cached?.status
         val at = status?.updateTime
-        val recent = at != null && at > 0L && now - at in 0L..BluetoothLockReading.MAX_AGE_MS
+        val recent = at != null && at > 0L && now - at in -BluetoothLockReading.MAX_FUTURE_SKEW_MS..BluetoothLockReading.MAX_AGE_MS
         val basic = status?.basicVehicleStatus
         val safety = status?.additionalVehicleStatus?.drivingSafetyStatus
-        // A genuine approach can end at a powered-on car. The same speed
-        // check applies to cached reports, refreshes and the final write.
+        // A genuine approach can end at a powered-on car. Require valid speed == 0 when a recent
+        // report shows the car powered on or carries an invalid speed reading, without blocking
+        // offline/sleeping parked cars that already have a fresh authenticated Bluetooth lock.
         val stationary = recent && basic?.hasStationaryReading == true
+        val engine = basic?.engineStatus?.trim()
+        val poweredOn = recent && !engine.isNullOrEmpty() && !engine.equals("engine-off", ignoreCase = true)
+        val speedBlocksBle = recent && basic != null && !basic.hasStationaryReading &&
+            (poweredOn || basic.speed != null || !basic.speedValidity.isNullOrBlank())
         val checkDoors = recent && lock != null && at / 1000 >= lock.reportedAtMs / 1000
         val doors = safety?.takeIf { checkDoors }
         val open = doors?.anyDoorOpen()
         val locked = doors?.doorsLocked()
         val approach = entry != null && evidence?.matches(entry, tick) == true
         val reachedDoor = approach && evidence?.reachedDoor == true &&
-            lock?.locked == true && lock.reportedAtMs in 1L..now
+            lock?.locked == true && lock.reportedAtMs in 1L..(now + BluetoothLockReading.MAX_FUTURE_SKEW_MS)
         // A delayed packet from before the wait cannot finish it. Vehicle times
         // have one-second resolution, so include the second the wait began.
         val freshBluetooth = lock != null && lock.freshAt(now) &&
@@ -136,9 +156,9 @@ internal class ApproachVehicleCheck(
             !reachedDoor -> State.NO_APPROACH
             locked == false -> State.INCOMPLETE
             awaitingNewer -> if (stage == Stage.BEFORE_SEND) State.STALE else State.WAITING_FOR_STATUS
-            // A complete Bluetooth report establishes the locks and doors,
-            // but carries no speed reading.
-            freshBluetooth && stationary -> State.BLE_LOCKED
+            // A complete, fresh Bluetooth report authorizes unlock offline unless a recent cloud
+            // report contradicts it (moving, unlocked, open door, or powered on without valid speed=0).
+            freshBluetooth && !speedBlocksBle -> State.BLE_LOCKED
             // The 009 can stay silent until a lock changes. Require one complete, newer
             // vehicle report. Never combine partial readings or use the phone's check time.
             stationary && at > lock.reportedAtMs && open == false && locked == true && cached.locked == true ->

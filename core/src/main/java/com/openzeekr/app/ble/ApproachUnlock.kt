@@ -27,12 +27,16 @@ internal class ApproachUnlock {
     fun observeSignal(near: Boolean, far: Boolean, ready: Boolean) {
         if (!wanted) return
         if (far) leaveRange()
-        else if (ready && discardBufferedReading) {
+        else if (!ready) {
+            // A null pollRemoteRssi already drained the buffer; the next ready sample is fresh.
+            discardBufferedReading = false
+            range.value = Range.WAITING
+        } else if (discardBufferedReading) {
             // pollRemoteRssi returns the previous callback. A middle-distance
             // reading also drains that buffer. Only a subsequent close sample counts.
             discardBufferedReading = false
             range.value = Range.WAITING
-        } else range.value = if (ready && near) Range.NEAR else Range.WAITING
+        } else range.value = if (near) Range.NEAR else Range.WAITING
     }
 
     /** Listen to the existing key and safety signals. A stationary phone can idle

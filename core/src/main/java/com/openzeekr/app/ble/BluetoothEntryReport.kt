@@ -11,6 +11,9 @@ data class BluetoothLockReading(val locked: Boolean, val reportedAtMs: Long) {
     companion object {
         // The 009 pushes changes. The first status can precede a walk to the door by 40+ seconds.
         const val MAX_AGE_MS = 60_000L
+        // Tolerate minor car-vs-phone RTC skew (e.g. car clock +1..15s ahead) at packet decode time
+        // by clamping to receipt time, while still rejecting zero/bogus far-future timestamps.
+        const val MAX_FUTURE_SKEW_MS = 15_000L
     }
 }
 
@@ -48,13 +51,16 @@ data class BluetoothEntryReport(
             val switches = status[12].toInt()
             val automatic = status[13].toInt()
             val at = (seconds.toLong() and 0xffff_ffffL) * 1000L
+            val lockAt = if (at in 1L..(receivedAtMs + BluetoothLockReading.MAX_FUTURE_SKEW_MS)) {
+                minOf(at, receivedAtMs)
+            } else null
             return BluetoothEntryReport(
                 receivedAtMs,
                 approachSwitch = switches and 0x80 != 0,
                 automaticUnlock = switches and 0x01 != 0,
                 walkAwaySwitch = switches and 0x40 != 0,
                 automaticLock = automatic and 0x80 != 0,
-                lock = if (at in 1L..receivedAtMs) readLock(status, at) else null,
+                lock = lockAt?.let { readLock(status, it) },
             )
         }
 

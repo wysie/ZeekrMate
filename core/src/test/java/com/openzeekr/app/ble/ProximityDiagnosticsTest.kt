@@ -194,7 +194,7 @@ class ProximityDiagnosticsTest {
 
     @Test fun missingOrUntrustedDataDoesNotLeakOrBecomeZero() {
         var current: VehicleSnapshot? = report(null, " ")
-        assertEquals(State.WAITING_FOR_STATUS, decide(current))
+        assertEquals(State.BLE_LOCKED, decide(current))
         assertTrue(Logx.dump().contains("speed=unknown speedUnit=km/h engineStatus=unknown"))
         for (value in listOf(cfg.vin, "on\nprivate-data")) {
             Logx.clear()
@@ -210,7 +210,7 @@ class ProximityDiagnosticsTest {
         )) {
             Logx.clear()
             current = snapshot
-            assertEquals(State.WAITING_FOR_STATUS, decide(current))
+            assertEquals(State.BLE_LOCKED, decide(current))
             assertTrue(Logx.dump().contains("report=$reason"))
             assertFalse(Logx.dump().contains("private-"))
             assertFalse(Logx.dump().contains("speed="))

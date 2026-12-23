@@ -467,12 +467,14 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         for (result in results.sortedByDescending { it.rssi }) {
             val match = candidate(result, stats) ?: continue
             val address = match.device.address ?: continue
+            val freshEncounter = !carInRange
             presenceAddress = address
             // Keep the active link's cache intact. A later callback can report a new address.
             when (_state.value) {
                 State.IDLE, State.ERROR, State.SCANNING -> cached = match
                 else -> Unit
             }
+            if (freshEncounter) resetHandshakeBackoff()
             carInRange = true
             return result
         }
@@ -654,7 +656,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
      */
     enum class PresenceMode(val scanMode: Int, val matchMode: Int) {
         /** Always-on fallback when walking can't be detected (no motion sensor / approach off). */
-        BACKGROUND(ScanSettings.SCAN_MODE_LOW_POWER, ScanSettings.MATCH_MODE_STICKY),
+        BACKGROUND(ScanSettings.SCAN_MODE_LOW_POWER, ScanSettings.MATCH_MODE_AGGRESSIVE),
         /** Walking: listen continuously, so the car is found within ~1 s of coming in range. */
         WALKING(ScanSettings.SCAN_MODE_LOW_LATENCY, ScanSettings.MATCH_MODE_AGGRESSIVE),
         /** Still walking after 5 min: 25 % duty, still a few-second detection. */
@@ -812,7 +814,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         // Cover both a silent address and a missing MTU/service discovery callback.
         // Notification setup and the key handshake have their own timeouts.
         connectWatchdog = scope.launch {
-            delay(CONNECT_TIMEOUT_MS)
+            delay(if (fromCache) CACHED_CONNECT_TIMEOUT_MS else CONNECT_TIMEOUT_MS)
             synchronized(this@DkBleManager) {
                 if (gatt !== g || setupJob != null) return@launch
                 if (_state.value == State.CONNECTING) {
@@ -1323,6 +1325,8 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         internal const val WALK_DISCOVERY_MS = 15_000L
         /** Bound the wait for a Bluetooth connection and its service discovery callbacks. */
         private const val CONNECT_TIMEOUT_MS = 12_000L
+        /** Cached RPAs connect quickly when current; fail fast and rescan if the RPA rotated. */
+        private const val CACHED_CONNECT_TIMEOUT_MS = 4_000L
         /** Past this age the cached device/rnd is treated as stale (the car's RPA, and with it the
          *  broadcast-random, has probably rotated - BLE's default is 15 min) and reconnects scan instead. */
         private const val CACHE_MAX_AGE_MS = 10 * 60_000L

@@ -391,15 +391,19 @@ class ProximityController(
                 observeUntil = 0L
             }
             val observingArrival = tick < observeUntil
-            if (justAuthenticated) {
-                val walk = discoveryWalk
-                discoveryWalk = null
-                if (observingArrival && walk != null && ble.carInRange && readings?.lockedThroughout == true &&
-                    tick - walk.outsideAt in 0L..AUTH_APPROACH_MS) {
+            if (linkState == DkBleManager.State.SESSION_READY && discoveryWalk != null) {
+                val walk = discoveryWalk!!
+                if (!observingArrival || !ble.carInRange || readings?.lockedThroughout != true ||
+                    tick - walk.outsideAt !in 0L..AUTH_APPROACH_MS) {
+                    discoveryWalk = null
+                } else {
                     val report = ble.entryReportsFor(walk.key, store.current())?.value
-                    if (report?.lock?.locked == true && report.lock.freshAt(System.currentTimeMillis())) {
-                        approachPath.onDiscovery(report, walk.outsideAt, tick)
-                        Logx.d("prox", "walked into Bluetooth range before authentication")
+                    if (report != null) {
+                        discoveryWalk = null
+                        if (report.lock?.locked == true && report.lock.freshAt(System.currentTimeMillis())) {
+                            approachPath.onDiscovery(report, walk.outsideAt, tick)
+                            Logx.d("prox", "walked into Bluetooth range before authentication")
+                        }
                     }
                 }
             }
@@ -468,6 +472,7 @@ class ProximityController(
         val key = if (cfg.phoneUnlockEnabled && ble.presenceArmed && !motion.inVehicle.value)
             ble.passiveKeyTarget(cfg) else null
         val started = android.os.SystemClock.elapsedRealtime()
+        val prior = discoveryWalk?.takeIf { it.key == key && started - it.outsideAt in 0L..AUTH_APPROACH_MS }
         val walk = key?.let { DiscoveryWalk(it, started) }
         discoveryWalk = walk
         withTimeoutOrNull(STILL_IDLE_SAFETY_MS) {
@@ -482,8 +487,12 @@ class ProximityController(
         val tick = android.os.SystemClock.elapsedRealtime()
         // A manual command can cancel this walk while the radio is waiting.
         if (walk == null || discoveryWalk !== walk) return
-        discoveryWalk = if (ble.presenceArmed && !motion.inVehicle.value && store.current().phoneUnlockEnabled &&
-            tick - started >= 1_000L) DiscoveryWalk(walk.key, tick) else null
+        discoveryWalk = when {
+            !ble.presenceArmed || motion.inVehicle.value || !store.current().phoneUnlockEnabled -> null
+            tick - started >= 1_000L -> DiscoveryWalk(walk.key, tick)
+            prior != null && tick - prior.outsideAt in 0L..AUTH_APPROACH_MS -> prior
+            else -> null
+        }
     }
 
     /** Not walking (STILL, or UNKNOWN = no step since start) with a real motion source, and nothing
@@ -504,7 +513,7 @@ class ProximityController(
     private suspend fun idleUntilWalking(linkState: DkBleManager.State) {
         val linkUp = linkState == DkBleManager.State.SESSION_READY || linkState == DkBleManager.State.CONNECTED
         if (!stillIdling) {
-            approachPath.pause()
+            approachPath.pause(android.os.SystemClock.elapsedRealtime())
             stillIdling = true
             Logx.d("prox", "still - idle (no polling, pings or wakelock) until you walk" +
                 if (linkUp) " or the link drops" else "")
@@ -614,6 +623,10 @@ class ProximityController(
                 arrival.onDeparture()
                 startLockLoop("walk-away-lock (link wedged)", armedVin)
             } else if (dropped != null && !walkAwayArmed) {
+                if (reconnectTimedOut && !lockEnabled(dropped.vin) &&
+                    (dropped.vin == arrival.waitingForDepartureVin || dropped.vin == arrival.unlockedVin)) {
+                    arrival.onDeparture()
+                }
                 val reason = if (reconnectTimedOut) "link wedged" else "link lost"
                 cloudLockSafetyNet("walk-away ($reason)", dropped)
             }
@@ -683,17 +696,16 @@ class ProximityController(
             onSample(rssi, idleApproach)
             return
         }
-        // A missing optional sample must not force a reconnect and start another window.
+        // A missing optional sample must not force a reconnect or wipe valid discovery-walk evidence.
         if (idleApproach) {
-            approachPath.reset()
-            nextIntervalMs = MONITOR_MID_MS
+            nextIntervalMs = if (gattEma == null) MONITOR_FAST_MS else MONITOR_MID_MS
             return
         }
         approachUnlock.observeSignal(near = false, far = false, ready = false)
         departureCheck?.cancel()
         arrival.clearRange()
         // A cold first read starts the asynchronous measurement and returns null.
-        if (gattEma == null) nextIntervalMs = if (rssiNullStreak == 0) MONITOR_FAST_MS else MONITOR_MID_MS
+        if (gattEma == null || approachUnlock.active) nextIntervalMs = if (rssiNullStreak == 0) MONITOR_FAST_MS else MONITOR_MID_MS
         if (++rssiNullStreak >= RSSI_NULL_RECONNECT && ble.state.value == DkBleManager.State.SESSION_READY) {
             rssiNullStreak = 0
             forceReconnect()
@@ -711,7 +723,7 @@ class ProximityController(
         val prev = gattEma
         val delta = if (prev != null) rssi - prev else 0.0
         val jumping = kotlin.math.abs(delta) >= JUMP_DB
-        val alpha = if (nextIntervalMs <= MONITOR_FAST_MS || jumping) ALPHA_FAST else ALPHA_SLOW
+        val alpha = if (nextIntervalMs <= MONITOR_FAST_MS || jumping || (delta > 0 && !armedUnlocked)) ALPHA_FAST else ALPHA_SLOW
         val smoothedD = prev?.let { it + alpha * (rssi - it) } ?: rssi.toDouble()
         gattEma = smoothedD
         val smoothed = smoothedD.toInt()
@@ -738,7 +750,7 @@ class ProximityController(
         if (ref == null || kotlin.math.abs(smoothed - ref) > STEADY_BAND_DB) { steadyRef = smoothedD; steadySinceMs = now }
         val steady = now - steadySinceMs >= STEADY_HOLD_MS
 
-        val near = dist < NEAR_DIST_M
+        val near = dist < NEAR_DIST_M || smoothed >= unlockThresh - 10
         // Outside a new connection or a pending action, STILL normally sleeps in idleUntilWalking.
         //   NEAR (< 6 m, engaged): wakelock HELD. Poll eases 200 → 500 → 1000 ms the longer you hold
         //     the same distance (within NEAR_STILL_BAND_M); any real move resets it to 200 ms.
@@ -818,19 +830,21 @@ class ProximityController(
             val vin = ble.session.establishedVin
             if (vin != null) observeSeparateUnlock(vin, walkAwaySession.sample(vin, far), now)
         }
-        val atDoor = smoothed >= unlockThresh
+        val atDoor = smoothed >= unlockThresh && (prev == null || rssi >= unlockThresh - 2)
         approachUnlock.observeSignal(ready = ready, far = smoothed <= lockThresh, near = atDoor)
         val eligible = cfg.phoneUnlockEnabled && !armedUnlocked && !approachUnlock.active
+        val entry = if (eligible && !blocked) ble.passiveKeyTarget(cfg)?.let { ble.entryReportsFor(it, cfg)?.value } else null
         if (eligible && !blocked) {
-            val entry = ble.passiveKeyTarget(cfg)?.let { ble.entryReportsFor(it, cfg)?.value }
             val walking = motion.hasSource && approachMotion()
-            // Keep the existing 3 dB allowance for a key waking just inside the
-            // outer band. It never changes the driver's chosen unlock threshold.
-            val outside = if (walking) maxOf(rssi, smoothed) <= lockThresh + 3 else far
+            // Keep the existing 3 dB allowance for a key waking just inside the outer band,
+            // and decouple from very distant lock sensitivities (e.g. "far" = -84 dBm).
+            val outerEdge = maxOf(lockThresh + 3, unlockThresh - 8).coerceAtMost(unlockThresh - 4)
+            val outside = if (walking) maxOf(rssi, smoothed) <= outerEdge else far
             // Without a step, require the full far threshold for both raw and
             // filtered readings. A connection already at the door cannot qualify.
             approachPath.observe(tick, now, entry, far = outside, moving = approachMotion(idleApproach),
-                near = atDoor, rawNear = rssi >= unlockThresh)
+                near = atDoor, rawNear = rssi >= unlockThresh,
+                keepAtDoor = !motion.inVehicle.value && arrival.awaitingSample(tick))
             // Gather the start of a walk before the next distant poll would normally run.
             if (walking && approachPath.samplingStart(tick)) {
                 nextIntervalMs = minOf(nextIntervalMs, MONITOR_NEAR_MID_MS)
@@ -849,7 +863,9 @@ class ProximityController(
             "trend=${"%+.1f".format(trend)} zone=$zone armed=$armedUnlocked " +
             "thr(u/l)=$unlockThresh/$lockThresh motion=${motion.state.value} base=${nextIntervalMs}ms door=$unlockThresh")
 
-        if (arrival.sample(tick, near = atDoor, far = far, eligible = eligible, blocked = blocked || cooling)) {
+        val waitingInitialReport = entry == null && discoveryWalk != null
+        if (arrival.sample(tick, near = atDoor, far = far, eligible = eligible,
+                blocked = blocked || cooling || waitingInitialReport, vin = ble.session.establishedVin.orEmpty())) {
             val path = approachPath.take()
             Logx.d("prox", "approach-unlock check (rssi=$smoothed door=$unlockThresh " +
                 "lastFarMs=${path?.let { tick - it.lastFar } ?: "none"} prevZone=$prevZone)")
@@ -1028,7 +1044,7 @@ class ProximityController(
             }
 
             var sentAt = 0L
-            val result = catchingFailure {
+            suspend fun sendUnlockOnce(): ControlResult? = catchingFailure {
                 session.unlockOnApproach(targetVin, UNLOCK_ACK_TIMEOUT_MS) {
                     if (!approachUnlock.stillNear || !canUnlock(checkVehicle(Stage.BEFORE_SEND))) false
                     else {
@@ -1040,8 +1056,16 @@ class ProximityController(
                         true
                     }
                 }
-            }.getOrDefault(ControlResult.WRITE_FAILED) ?: return@start
+            }.getOrDefault(ControlResult.WRITE_FAILED)
+
+            var result = sendUnlockOnce() ?: return@start
             currentCoroutineContext().ensureActive()
+            if ((result == ControlResult.NO_RESPONSE || result == ControlResult.WRITE_FAILED) &&
+                approachUnlock.stillNear && ble.state.value == DkBleManager.State.SESSION_READY) {
+                Logx.w("prox", "unlock attempt -> $result; retrying once over Bluetooth")
+                result = sendUnlockOnce() ?: return@start
+                currentCoroutineContext().ensureActive()
+            }
             attempt?.finish(when (result) {
                 ControlResult.CONFIRMED -> Outcome.UNLOCK_ACCEPTED
                 ControlResult.REJECTED -> Outcome.REJECTED
@@ -1515,7 +1539,7 @@ class ProximityController(
                 ble.state.first { it == DkBleManager.State.SESSION_READY }
             }
             ensureActive()
-            if (restored != null || paused() || drop == null || !lockEnabled(drop.vin) || lockJob?.isActive == true) return@launch
+            if (restored != null || paused() || drop == null || lockJob?.isActive == true) return@launch
             // An actual departure can look like a wedged read. Keep the original VIN
             // and apply the same zone, handover and lock checks as a physical drop.
             onSessionDown(drop, reconnectTimedOut = true, armedVin = armedVin)
@@ -1582,7 +1606,7 @@ class ProximityController(
         // idle — one RSSI read that catches a rare drift-away with no car pushes.
         private const val ARMED_ACTIVE_MS = 4_000L
         private const val NEAR_SAMPLE_WAIT_MS = 8_000L  // allow a marginal near signal to recover
-        private const val UNLOCK_ACK_TIMEOUT_MS = 1_500L   // wait for the car's 0x0111 receipt
+        private const val UNLOCK_ACK_TIMEOUT_MS = 2_500L   // wait for the car's 0x0111 receipt
         private const val LOCK_RETRY_DELAY_MS = 400L     // pause between attempts after a reset
         // Confirmed-lock loop (walk-away). After MAX_LOCK_ATTEMPTS unconfirmed BLE tries, fall back to
         // cloud. Shorter session-wait than unlock: if BLE won't come up we want cloud sooner (car open).

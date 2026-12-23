@@ -491,7 +491,7 @@ internal class InstallPicker(private val context: android.content.Context) {
     }
 
     fun dismiss() {
-        dialog?.dismiss()
+        runCatching { dialog?.dismiss() }
         dialog = null
     }
 }

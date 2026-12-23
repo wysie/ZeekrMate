@@ -87,7 +87,7 @@ class ApproachVehicleCheckTest {
         fun doors(change: DrivingSafetyStatusVo.() -> DrivingSafetyStatusVo) =
             approachReport(vin, now, 1000, doors = change)
         for (invalid in listOf(
-            null, report(at = null), report(), approachReport(vin, now, -1),
+            null, report(at = null), report(), approachReport(vin, now, -16_000),
             approachReport("other", now, 1000), approachReport(vin, now, 1000).copy(error = "timeout"),
             approachReport(vin, now, 1000, speed = null), approachReport(vin, now, 1000, speed = -1),
             approachReport(vin, now, 1000, speed = 1),
@@ -133,15 +133,26 @@ class ApproachVehicleCheckTest {
         }
     }
 
-    @Test fun freshBluetoothStillNeedsRecentSpeedForThisCar() {
+    @Test fun freshBluetoothWorksOfflineAndStillRespectsRecentContradictions() {
         val entry = bluetooth(age = 41_262)
         val check = approach(entry, atDoor = true)
-        for (cached in listOf(report(at = now - 26_422), report(locked = "0", at = now - 45_000))) {
+        // Fresh BLE lock works offline, with stale cloud snapshots, or with parked/stopped cloud reports.
+        for (cached in listOf(
+            null,
+            report(at = now - 26_422),
+            report(locked = "0", at = now - 45_000),
+            report(speed = 2, at = now - 90_000),
+            report(at = null),
+            report(speed = null),
+            report(at = now + 20_000),
+            report(locked = "0").copy(vin = "other"),
+            report().copy(error = "timeout"),
+        )) {
             assertEquals(State.BLE_LOCKED, check.state(Stage.CHECK, entry, cached, true, now, 2000))
+            assertEquals(State.BLE_LOCKED, check.state(Stage.BEFORE_SEND, entry, cached, true, now, 2000))
         }
-        for (cached in listOf(null, report(speed = 2, at = now - 90_000), report(at = null),
-                report(speed = null), report(speed = null, engine = "engine-running"), report(speed = -1), report(at = now + 100),
-                report(locked = "0").copy(vin = "other"), report().copy(error = "timeout"))) {
+        // Recent powered-on car without valid speed==0 or recent negative/invalid speed still blocks unlock.
+        for (cached in listOf(report(speed = null, engine = "engine-running"), report(speed = -1))) {
             assertEquals(State.WAITING_FOR_STATUS, check.state(Stage.CHECK, entry, cached, true, now, 2000))
             assertEquals(State.STALE, check.state(Stage.BEFORE_SEND, entry, cached, true, now, 2000))
         }
@@ -151,7 +162,7 @@ class ApproachVehicleCheckTest {
         assertEquals(State.UNAVAILABLE, check.state(Stage.CHECK, null, report(), true, now, 2000))
         assertEquals(State.INCOMPLETE, check.state(Stage.CHECK, bluetooth(null), report(), true, now, 2000))
         assertEquals(State.UNLOCKED, check.state(Stage.CHECK, bluetooth(false), report(), true, now, 2000))
-        assertEquals(State.STALE, check.state(Stage.CHECK, bluetooth(age = -1), report(), true, now, 2000))
+        assertEquals(State.STALE, check.state(Stage.CHECK, bluetooth(age = -16_000), report(), true, now, 2000))
         assertEquals(State.STALE, check.state(Stage.CHECK, bluetooth(age = 60_001), report(), true, now, 2000))
     }
 
