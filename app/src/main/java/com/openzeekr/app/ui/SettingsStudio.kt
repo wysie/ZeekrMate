@@ -118,17 +118,22 @@ internal fun SettingsHome(
         }
 
         SettingsGroup(vehicleTitle) {
+            var hasRows = false
             if (paintName != null) {
                 val label = if (hasGrille) R.string.settings_paint_grille else R.string.settings_vehicle_paint
                 SettingsLink(label, Icons.Filled.DirectionsCar, paintName) {
                     onOpen(SettingsDestination.Vehicle)
                 }
+                hasRows = true
             }
             if (hasCar) {
+                if (hasRows) StudioDivider()
                 StudioNavRow(stringResource(R.string.settings_shortcuts_widget), icon = Icons.Filled.Widgets) {
                     onOpen(SettingsDestination.Shortcuts)
                 }
+                hasRows = true
             }
+            if (hasRows) StudioDivider()
             val hint = stringResource(R.string.settings_slide_to_unlock_hint)
             StudioSwitchRow(
                 stringResource(R.string.settings_slide_to_unlock), slideToUnlock,
@@ -136,13 +141,16 @@ internal fun SettingsHome(
                 icon = Icons.Filled.LockOpen, iconTint = Brand.text, onCheckedChange = onSlideToUnlock,
             )
             onVehicleUpdates?.let {
+                StudioDivider()
                 StudioNavRow(stringResource(R.string.settings_vehicle_updates), icon = Icons.Filled.SystemUpdateAlt, onClick = it)
             }
         }
 
         SettingsGroup(stringResource(R.string.design_preferences)) {
             SettingsLink(R.string.settings_appearance, Icons.Filled.Contrast, themeName) { onOpen(SettingsDestination.Theme) }
+            StudioDivider()
             SettingsLink(R.string.settings_units, Icons.Filled.Straighten, unitSummary) { onOpen(SettingsDestination.Units) }
+            StudioDivider()
             StudioNavRow(stringResource(R.string.nav_tab_android_auto), icon = Icons.Filled.Cast, onClick = onAndroidAuto)
         }
 
@@ -150,11 +158,13 @@ internal fun SettingsHome(
             StudioNavRow(stringResource(R.string.settings_studio_diagnostics), icon = Icons.Filled.Troubleshoot) {
                 onOpen(SettingsDestination.Diagnostics)
             }
+            StudioDivider()
             SettingsLink(
                 R.string.settings_app_updates, Icons.Filled.SystemUpdate,
                 if (updateAvailable) stringResource(R.string.settings_update_available) else version,
                 highlight = updateAvailable,
             ) { onOpen(SettingsDestination.Updates) }
+            StudioDivider()
             StudioNavRow(stringResource(R.string.settings_about_zeekrmate), icon = Icons.Filled.Info) {
                 onOpen(SettingsDestination.About)
             }
@@ -197,8 +207,9 @@ internal fun SettingsLink(
         ) {
             Text(stringResource(title), Modifier.align(Alignment.CenterVertically).padding(end = 8.dp),
                 fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
-            Text(value, Modifier.align(Alignment.CenterVertically), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                color = if (highlight) Brand.accent else Brand.muted)
+            if (highlight) StudioPill(value, Brand.accent, Modifier.align(Alignment.CenterVertically))
+            else Text(value, Modifier.align(Alignment.CenterVertically), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                color = Brand.muted)
         }
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Brand.faint, modifier = Modifier.size(22.dp))
     }

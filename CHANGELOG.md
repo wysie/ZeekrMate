@@ -3,6 +3,12 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.57
+
+- **Navigation & global feel** — added an active pill indicator and light haptics on Bottom Nav / Rail, smooth `150ms` tab crossfades, and haptic ticks on `StudioStepper` (Fridge temperature and AC charge current).
+- **Unified cards & dividers** — wrapped Security Access rows and Schedule departure plans in cards with dividers, added dividers and an **Update available** pill in Settings, added an unlocked amber tint and chevron on Security's Lock card, and animated the Charging Schedule editor.
+- **Inbox, Journey Log, Charging & Fridge polish** — added pull-to-refresh to Inbox and Journey Log, tinted category badges and unread highlights in Inbox, aligned Journey Log gutters and hid empty export cards, and added active ambient tints on the Charging and Fridge hero cards.
+
 ## ZeekrMate 0.4.56
 
 - **Studio UI polish** — softened corner radii across cards, controls, sheets, and status pills, added subtle color transitions and haptic feedback on switches, sliders, steppers, and lock gestures.

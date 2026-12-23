@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Air
@@ -96,7 +98,17 @@ internal fun ColumnScope.StudioChargeBody(s: StudioChargeState, a: StudioChargeA
     var previewLimit by remember { mutableStateOf<Int?>(null) }
 
     // Charge level, range, and the limit as a handle on the bar.
-    StudioCard(padding = PaddingValues(top = 18.dp, bottom = 16.dp), spacing = 6.dp) {
+    val chargeBg by animateColorAsState(if (s.charging) Brand.tint(Brand.good) else Brand.surface, label = "chargeBg")
+    val chargeEdge by animateColorAsState(
+        if (s.charging) Brand.good.copy(alpha = 0.45f) else if (Brand.isDark) Color.Transparent else Brand.cardBorder,
+        label = "chargeEdge",
+    )
+    val chargeShape = RoundedCornerShape(cardRadius)
+    Column(
+        Modifier.fillMaxWidth().clip(chargeShape).background(chargeBg).border(1.dp, chargeEdge, chargeShape)
+            .padding(top = 18.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.Bottom) {
@@ -236,7 +248,17 @@ internal fun ColumnScope.StudioFridgeBody(
     onMinus: () -> Unit, onPlus: () -> Unit, onConstTemp: (Boolean) -> Unit, onPower: () -> Unit,
 ) {
     // Temperature display and the power button.
-    StudioCard(padding = PaddingValues(20.dp)) {
+    val fridgeBg by animateColorAsState(if (on == true) Brand.tint(Brand.accent) else Brand.surface, label = "fridgeBg")
+    val fridgeEdge by animateColorAsState(
+        if (on == true) Brand.accent.copy(alpha = 0.45f) else if (Brand.isDark) Color.Transparent else Brand.cardBorder,
+        label = "fridgeEdge",
+    )
+    val fridgeShape = RoundedCornerShape(cardRadius)
+    Column(
+        Modifier.fillMaxWidth().clip(fridgeShape).background(fridgeBg).border(1.dp, fridgeEdge, fridgeShape)
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
                 Text(stringResource(if (on == null) R.string.vehicle_status_unknown else if (on) (if (constTemp) R.string.vehicle_fridge_holding else R.string.vehicle_fridge_running) else R.string.vehicle_fridge_off),

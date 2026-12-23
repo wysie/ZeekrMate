@@ -1,6 +1,10 @@
 package com.openzeekr.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -459,8 +463,9 @@ internal fun AppRoot(
             ) { pad ->
                 Box(Modifier.fillMaxSize().padding(pad), contentAlignment = Alignment.TopCenter) {
                     val m = Modifier.widthIn(max = 704.dp).fillMaxSize()
-                    VehicleTabContent(cfg.userId, cfg.vin, page.name) {
-                        when (page) {
+                    Crossfade(targetState = page, animationSpec = tween(150), label = "tabCrossfade") { currentPage ->
+                    VehicleTabContent(cfg.userId, cfg.vin, currentPage.name) {
+                        when (currentPage) {
                             Tab.VEHICLE -> VehicleScreen(deps, snackbar, vehicleInfo, m, widgetSheet ?: securitySheet, {
                                 if (widgetSheet != null) consumeWidgetSheet()
                                 securitySheet = null
@@ -518,6 +523,7 @@ internal fun AppRoot(
                                 onOpenVehicleUpdates = if (canOpenVehicleUpdates) { { selectedTab = Tab.UPDATES } } else null,
                             )
                         }
+                    }
                     }
                 }
             }
@@ -711,8 +717,14 @@ private fun formatShareDate(epoch: Long): String {
 
 @Composable
 internal fun VehicleNavigation(selected: Tab, settingsAttention: Boolean, rail: Boolean, onSelect: (Tab) -> Unit) {
+    val haptic = LocalHapticFeedback.current
     val surface = if (Brand.isStudio) Brand.bg else MaterialTheme.colorScheme.surface
+    val indicator = if (Brand.isStudio) Brand.tint(Brand.accent) else Color.Transparent
     val destinations = Tab.entries.filter { it.parent == null }
+    val selectTab: (Tab) -> Unit = { tab ->
+        if (tab != selected) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        onSelect(tab)
+    }
     val icon: @Composable (Tab, Boolean) -> Unit = { tab, active ->
         Box {
             Icon(tab.icon, contentDescription = null, modifier = Modifier.size(23.dp))
@@ -734,11 +746,11 @@ internal fun VehicleNavigation(selected: Tab, settingsAttention: Boolean, rail: 
             destinations.forEach { tab ->
                 val active = tab == selected
                 NavigationRailItem(
-                    selected = active, onClick = { onSelect(tab) },
+                    selected = active, onClick = { selectTab(tab) },
                     icon = { icon(tab, active) }, label = { label(tab) },
                     colors = NavigationRailItemDefaults.colors(
                         selectedIconColor = Brand.accent, selectedTextColor = Brand.accent,
-                        indicatorColor = Color.Transparent, unselectedIconColor = Brand.muted, unselectedTextColor = Brand.muted,
+                        indicatorColor = indicator, unselectedIconColor = Brand.muted, unselectedTextColor = Brand.muted,
                     ),
                 )
             }
@@ -750,11 +762,11 @@ internal fun VehicleNavigation(selected: Tab, settingsAttention: Boolean, rail: 
                 destinations.forEach { tab ->
                     val active = tab == selected
                     NavigationBarItem(
-                        selected = active, onClick = { onSelect(tab) },
+                        selected = active, onClick = { selectTab(tab) },
                         icon = { icon(tab, active) }, label = { label(tab) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = Brand.accent, selectedTextColor = Brand.accent,
-                            indicatorColor = Color.Transparent, unselectedIconColor = Brand.muted, unselectedTextColor = Brand.muted,
+                            indicatorColor = indicator, unselectedIconColor = Brand.muted, unselectedTextColor = Brand.muted,
                         ),
                     )
                 }

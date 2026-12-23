@@ -1,6 +1,8 @@
 package com.openzeekr.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,14 +19,17 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -72,6 +78,7 @@ internal class StudioInboxActions(
     val onOpenLink: (String) -> Unit,
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun StudioInbox(s: StudioInboxState, a: StudioInboxActions, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
@@ -94,6 +101,11 @@ internal fun StudioInbox(s: StudioInboxState, a: StudioInboxActions, modifier: M
             Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator(color = Brand.accent) }
         } else {
             val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            PullToRefreshBox(
+                isRefreshing = s.loading && s.messages.isNotEmpty(),
+                onRefresh = a.onReload,
+                modifier = Modifier.fillMaxSize(),
+            ) {
             LazyColumn(
                 Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 20.dp + navBar),
@@ -134,6 +146,7 @@ internal fun StudioInbox(s: StudioInboxState, a: StudioInboxActions, modifier: M
                         busy = s.loading, onClick = a.onOlder)
                 }
             }
+            }
         }
     }
 
@@ -145,23 +158,39 @@ internal fun StudioInbox(s: StudioInboxState, a: StudioInboxActions, modifier: M
 private fun StudioMessageCard(m: InboxMessage, time: String?, onClick: () -> Unit) {
     val (icon, tint) = inboxCategoryLook(m)
     val unread = stringResource(R.string.inbox_studio_unread_cd)
-    StudioCard(padding = PaddingValues(14.dp), onClick = onClick) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        m.title?.takeIf { it.isNotBlank() } ?: stringResource(R.string.inbox_message_fallback_title),
-                        fontSize = 15.sp, fontWeight = if (m.read) FontWeight.SemiBold else FontWeight.Bold,
-                        color = if (m.read) Brand.muted else Brand.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    // Unread shows as the dot and the heavier, darker title; a screen reader hears the word.
-                    if (!m.read) Box(Modifier.size(9.dp).clip(CircleShape).background(Brand.accent).semantics { contentDescription = unread })
-                }
-                m.body?.let { Text(it, fontSize = 13.sp, color = Brand.muted, maxLines = 3, overflow = TextOverflow.Ellipsis) }
-                if (time != null) Text(time, fontSize = 12.sp, color = Brand.muted)
+    val shape = RoundedCornerShape(cardRadius)
+    val borderColor = when {
+        !m.read -> Brand.accent.copy(alpha = 0.45f)
+        Brand.isDark -> Color.Transparent
+        else -> Brand.cardBorder
+    }
+    Row(
+        Modifier.fillMaxWidth().clip(shape)
+            .background(if (!m.read) Brand.tint(Brand.accent) else Brand.surface)
+            .border(1.dp, borderColor, shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            Modifier.size(36.dp).clip(CircleShape).background(Brand.tint(tint)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(19.dp))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    m.title?.takeIf { it.isNotBlank() } ?: stringResource(R.string.inbox_message_fallback_title),
+                    fontSize = 15.sp, fontWeight = if (m.read) FontWeight.SemiBold else FontWeight.Bold,
+                    color = if (m.read) Brand.muted else Brand.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                // Unread shows as the dot and the heavier, darker title; a screen reader hears the word.
+                if (!m.read) Box(Modifier.size(8.dp).clip(CircleShape).background(Brand.accent).semantics { contentDescription = unread })
             }
+            m.body?.let { Text(it, fontSize = 13.sp, color = Brand.muted, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+            if (time != null) Text(time, fontSize = 12.sp, color = Brand.faint)
         }
     }
 }

@@ -1,6 +1,12 @@
 package com.openzeekr.app.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -109,21 +115,25 @@ internal fun StudioSchedule(
         if (s.showDepartures) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             StudioCardTitle(stringResource(R.string.sched_departure_header))
             when {
-                s.departuresLoading -> StudioLoadingRow()
-                s.departures.isEmpty() -> Text(stringResource(R.string.sched_no_departures), fontSize = 13.sp, color = Brand.muted,
-                    modifier = Modifier.padding(vertical = 4.dp))
-                else -> s.departures.forEach { d ->
-                    StudioDeparture(
-                        departureView(d), enabled = !s.departuresSaving,
-                        onToggle = { on -> a.onToggleDeparture(d, on) },
-                        onEdit = { a.onEditDeparture(d) },
-                    )
+                s.departuresLoading -> StudioCard { StudioLoadingRow() }
+                s.departures.isEmpty() -> StudioCard {
+                    Text(stringResource(R.string.sched_no_departures), fontSize = 13.sp, color = Brand.muted)
+                }
+                else -> StudioCard(padding = PaddingValues(horizontal = 14.dp, vertical = 4.dp), spacing = 4.dp) {
+                    s.departures.forEachIndexed { idx, d ->
+                        if (idx > 0) StudioDivider()
+                        StudioDeparture(
+                            departureView(d), enabled = !s.departuresSaving,
+                            onToggle = { on -> a.onToggleDeparture(d, on) },
+                            onEdit = { a.onEditDeparture(d) },
+                        )
+                    }
                 }
             }
             pendingNotice()
             if (s.departureLimitReached) Text(stringResource(R.string.sched_departure_limit), color = Brand.muted, fontSize = 12.sp)
             StudioButton(
-                stringResource(R.string.sched_add_departure), Modifier.fillMaxWidth(), StudioButtonStyle.Outline, icon = Icons.Filled.Add,
+                stringResource(R.string.sched_add_departure), Modifier.fillMaxWidth(), StudioButtonStyle.Tonal, icon = Icons.Filled.Add,
                 enabled = !s.departuresLoading && !s.departuresSaving && !s.departureLimitReached, onClick = a.onAddDeparture,
             )
         }
@@ -145,28 +155,36 @@ internal fun StudioSchedule(
                 ChargePlanRetry(a.onRetryCharge)
             } else {
                 ChargingTimeline(s.chargeStart, s.chargeEnd, s.chargeEnabled)
-                if (editingCharge) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TimeTile(stringResource(R.string.journey_csv_start), s.chargeStart.take(5), s.chargeEnabled, Modifier.weight(1f), !s.chargeSaving, a.onPickStart)
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = Brand.faint, modifier = Modifier.size(20.dp))
-                        TimeTile(stringResource(R.string.journey_csv_end), s.chargeEnd.take(5), s.chargeEnabled, Modifier.weight(1f), !s.chargeSaving, a.onPickEnd)
+                AnimatedVisibility(
+                    visible = editingCharge,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TimeTile(stringResource(R.string.journey_csv_start), s.chargeStart.take(5), s.chargeEnabled, Modifier.weight(1f), !s.chargeSaving, a.onPickStart)
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = Brand.faint, modifier = Modifier.size(20.dp))
+                            TimeTile(stringResource(R.string.journey_csv_end), s.chargeEnd.take(5), s.chargeEnabled, Modifier.weight(1f), !s.chargeSaving, a.onPickEnd)
+                        }
+                        StudioSwitchRow(stringResource(R.string.sched_studio_charge_switch), s.chargeEnabled,
+                            enabled = !s.chargeSaving, onCheckedChange = a.onChargeEnabled)
+                        StudioSwitchRow(stringResource(R.string.sched_keep_charging), s.keepCharging,
+                            subtitle = stringResource(R.string.sched_keep_charging_desc),
+                            enabled = !s.chargeSaving, onCheckedChange = a.onKeepCharging)
+                        if (s.chargePending) ChargePlanPendingNote()
+                        StudioButton(
+                            stringResource(chargingScheduleAction(s.chargeSaving, s.chargePending)),
+                            Modifier.fillMaxWidth(), busy = s.chargeSaving, onClick = a.onSaveCharge,
+                        )
+                        StudioButton(stringResource(R.string.sched_cancel), Modifier.fillMaxWidth(),
+                            StudioButtonStyle.Outline, enabled = !s.chargeSaving) {
+                            a.onCancelCharge()
+                            editingCharge = false
+                        }
                     }
-                    StudioSwitchRow(stringResource(R.string.sched_studio_charge_switch), s.chargeEnabled,
-                        enabled = !s.chargeSaving, onCheckedChange = a.onChargeEnabled)
-                    StudioSwitchRow(stringResource(R.string.sched_keep_charging), s.keepCharging,
-                        subtitle = stringResource(R.string.sched_keep_charging_desc),
-                        enabled = !s.chargeSaving, onCheckedChange = a.onKeepCharging)
-                    if (s.chargePending) ChargePlanPendingNote()
-                    StudioButton(
-                        stringResource(chargingScheduleAction(s.chargeSaving, s.chargePending)),
-                        Modifier.fillMaxWidth(), busy = s.chargeSaving, onClick = a.onSaveCharge,
-                    )
-                    StudioButton(stringResource(R.string.sched_cancel), Modifier.fillMaxWidth(),
-                        StudioButtonStyle.Outline, enabled = !s.chargeSaving) {
-                        a.onCancelCharge()
-                        editingCharge = false
-                    }
-                } else {
+                }
+                if (!editingCharge) {
+                    StudioDivider()
                     StudioNavRow(
                         stringResource(R.string.design_edit_charge_schedule),
                         subtitle = stringResource(R.string.design_charge_window, s.chargeStart.take(5), s.chargeEnd.take(5)),

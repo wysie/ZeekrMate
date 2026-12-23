@@ -376,9 +376,13 @@ fun StudioStepper(
 
 @Composable
 private fun StudioStepButton(symbol: String, description: String, enabled: Boolean, onClick: () -> Unit) {
+    val haptic = LocalHapticFeedback.current
     Box(
         Modifier.size(48.dp).clip(MaterialTheme.shapes.small).background(Brand.surface2)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = description },
+            .clickable(enabled = enabled, role = Role.Button) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }.semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) { Text(symbol, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = if (enabled) Brand.text else Brand.faint) }
 }

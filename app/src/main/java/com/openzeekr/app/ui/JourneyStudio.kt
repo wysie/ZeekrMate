@@ -24,8 +24,10 @@ import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.filled.TripOrigin
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,16 +78,22 @@ internal class StudioJourneyActions(
     val onLoadMore: () -> Unit,
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun StudioJourney(s: StudioJourneyState, a: StudioJourneyActions, modifier: Modifier = Modifier) {
     // A lazy list, so a long history stays light; the header and the cards above the trips scroll with it.
+    PullToRefreshBox(
+        isRefreshing = s.loading && s.trips.isNotEmpty(),
+        onRefresh = a.onReload,
+        modifier = modifier.fillMaxSize().background(Brand.bg),
+    ) {
     LazyColumn(
-        modifier.fillMaxSize().background(Brand.bg),
-        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 20.dp),
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item("header") {
-            Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 StudioIconButton(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.journey_cd_back), onClick = a.onBack)
                 StudioPageHeader(stringResource(R.string.journey_title), stringResource(R.string.journey_studio_subtitle), Modifier.weight(1f))
             }
@@ -99,10 +107,10 @@ internal fun StudioJourney(s: StudioJourneyState, a: StudioJourneyActions, modif
             }
         }
 
-        // Totals of the trips on screen, and the export.
-        item("summary") {
+        // Totals of the trips on screen, and the export (only shown when trips exist).
+        if (s.trips.isNotEmpty()) item("summary") {
             StudioCard {
-                if (s.trips.isNotEmpty()) StatGrid(listOf(
+                StatGrid(listOf(
                     stringResource(R.string.journey_studio_trips_shown) to s.trips.size.toString(),
                     s.totalDistanceLabel to s.totalDistance,
                     stringResource(R.string.journey_stat_duration) to s.totalDuration,
@@ -110,7 +118,7 @@ internal fun StudioJourney(s: StudioJourneyState, a: StudioJourneyActions, modif
                 StudioButton(
                     stringResource(if (s.exporting) R.string.journey_preparing_export else R.string.journey_export_csv),
                     Modifier.fillMaxWidth(), StudioButtonStyle.Tonal, icon = Icons.Filled.IosShare,
-                    enabled = s.trips.isNotEmpty(), busy = s.exporting, onClick = a.onExport,
+                    enabled = !s.exporting, busy = s.exporting, onClick = a.onExport,
                 )
             }
         }
@@ -137,6 +145,7 @@ internal fun StudioJourney(s: StudioJourneyState, a: StudioJourneyActions, modif
                 }
             }
         }
+    }
     }
 }
 
