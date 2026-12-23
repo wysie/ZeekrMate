@@ -270,6 +270,11 @@ and verify that the doors lock.
 signal reaches your chosen unlock distance. You can stop at the door. There
 is no extra wait for the signal to stay strong and no minimum step count.
 
+When the Bluetooth key authenticates, ZeekrMate can measure signal strength
+for up to 12 seconds even if Android hasn't detected a step yet. If the
+phone still reports no movement and there's no pending action, it then
+goes back to waiting for movement or a change in the connection.
+
 To avoid treating a phone already in the cabin as a new arrival, the phone
 first needs distant readings spanning at least one second on the same
 authenticated key connection. The last confirmed distant reading must be
@@ -284,7 +289,9 @@ locks and all four doors closed. Both readings must be at most 60 seconds
 old. If the Bluetooth lock reading is older, a newer vehicle report must
 also confirm all locks and doors on the same uninterrupted approach.
 
-If confirmation is missing, ZeekrMate requests one vehicle update, sharing
+If the first reading shows a positive speed with the power off and the
+parking brake on, ZeekrMate needs a newer vehicle report showing zero speed.
+It requests one update for this conflict or for missing information, sharing
 an ongoing parking check when possible. It waits up to 10 seconds, discards
 the buffered signal reading and checks that you’re still close. The unlock
 command goes over Bluetooth. Leaving range, a door opening, a manual door

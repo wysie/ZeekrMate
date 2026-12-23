@@ -325,12 +325,14 @@ class ProximityController(
     private suspend fun monitorOutsideHome() {
         var standingDown = false
         var awaitingAuthentication = false
+        var observeUntil = 0L
         while (currentCoroutineContext().isActive) {
             farAsleep = false   // onSample sets it true only for FAR + still; cleared each tick
             // Maintenance owns the captured drop until authentication succeeds or times out.
             reconnectJob?.join()
             if (handedOver) return
             if (rpaBusy()) {
+                observeUntil = 0L
                 // Remote parking owns the link: no RSSI polls, verify pings, reconnects or auto
                 // lock/unlock until it's done. Keep the CPU up (the maneuver's 500 ms heartbeat needs it).
                 departureCheck?.cancel()
@@ -351,14 +353,13 @@ class ProximityController(
                 standingDown = false; gattEma = null; rssiNullStreak = 0
                 Logx.d("prox", "remote parking finished - proximity resuming")
             }
-            // With a wake-up motion sensor, STILL normally needs no polling or wake lock,
-            // whether NEAR, FAR, armed or not. You can't arrive at or walk away from the car without
-            // walking, so nothing is lost; the next step wakes us (wake-up step detector). Exceptions,
-            // so the car is never left open: a lock/unlock already in flight, a pending walk-away lock,
-            // and a link that JUST dropped (one pass of onSessionDown arms the walk-away/cloud lock).
+            // Presence can wake the radio before Android reports a single step.
+            // Only a new authentication starts this window, never a repeated READY tick.
             val linkState = ble.state.value
-            if (linkState != DkBleManager.State.SESSION_READY) {
-                awaitingAuthentication = true
+            val justAuthenticated = awaitingAuthentication && linkState == DkBleManager.State.SESSION_READY
+            awaitingAuthentication = linkState != DkBleManager.State.SESSION_READY
+            if (awaitingAuthentication) {
+                observeUntil = 0L
                 departureCheck?.cancel()
                 approachUnlock.leaveRange()
             }
@@ -377,12 +378,27 @@ class ProximityController(
                 linkLostAtMs = 0L
                 pendingDepartureVin = null
             }
-            if (dropped == null && stillIdle()) { idleUntilWalking(linkState); continue }
+            val tick = android.os.SystemClock.elapsedRealtime()
+            if (justAuthenticated) observeUntil = tick + AUTH_APPROACH_MS
+            if (observeUntil > tick && (!store.current().phoneUnlockEnabled || readings == null ||
+                    !arrival.canApproach || motion.inVehicle.value || lockJob?.isActive == true)) {
+                observeUntil = 0L
+            }
+            val observingArrival = tick < observeUntil
+            val idle = dropped == null && stillIdle()
+            if (observingArrival) {
+                _wakeLockNeeded.value = true
+                if (justAuthenticated) Logx.d("prox", "key authenticated - tracking approach for up to " +
+                    "${AUTH_APPROACH_MS}ms (motion=${motion.state.value})")
+            } else if (idle) {
+                idleUntilWalking(linkState)
+                continue
+            }
             val resuming = stillIdling
             if (resuming) {
                 stillIdling = false
                 _wakeLockNeeded.value = true   // walking again: bring-up needs the CPU; onSample re-decides
-                Logx.d("prox", "walking - tracking resumed")
+                if (!observingArrival) Logx.d("prox", "walking - tracking resumed")
             }
             when (linkState) {
                 DkBleManager.State.SESSION_READY -> {
@@ -393,8 +409,7 @@ class ProximityController(
                     // Prime on wake and authentication. A value buffered before
                     // either event cannot establish distance on this walk.
                     // A pending unlock already discards its first sample after waiting.
-                    val firstRead = resuming || awaitingAuthentication
-                    awaitingAuthentication = false
+                    val firstRead = resuming || justAuthenticated
                     if (firstRead && !approachUnlock.active) {
                         ble.pollRemoteRssi()
                         gattEma = null
@@ -404,7 +419,7 @@ class ProximityController(
                         continue
                     }
                     if (armedUnlocked) { _wakeLockNeeded.value = true; armedWatch(); continue }
-                    sampleLink()
+                    sampleLink(idleApproach = idle)
                 }
                 // Don't feed pre-authentication RSSI into the distance filter
                 // or let it choose a long interval for the first usable sample.
@@ -629,12 +644,18 @@ class ProximityController(
         delay(MONITOR_FAST_MS)
     }
 
-    private fun sampleLink() {
+    private fun sampleLink(idleApproach: Boolean = false) {
         if (handedOver || parkedInside.value || rpaBusy()) return
         val rssi = ble.pollRemoteRssi()
         if (rssi != null) {
             rssiNullStreak = 0
-            onSample(rssi)
+            onSample(rssi, idleApproach)
+            return
+        }
+        // A missing optional sample must not force a reconnect and start another window.
+        if (idleApproach) {
+            approachPath.reset()
+            nextIntervalMs = MONITOR_MID_MS
             return
         }
         approachUnlock.observeSignal(near = false, far = false, ready = false)
@@ -650,7 +671,7 @@ class ProximityController(
 
     // ---------------- RSSI → distance → decision ----------------
 
-    private fun onSample(rssi: Int) {
+    private fun onSample(rssi: Int, idleApproach: Boolean) {
         if (parkedInside.value || handedOver) return
         val cfg = store.current()
         val unlockThresh = cfg.sensitivityUnlockRssi
@@ -687,8 +708,7 @@ class ProximityController(
         val steady = now - steadySinceMs >= STEADY_HOLD_MS
 
         val near = dist < NEAR_DIST_M
-        // Two-state cadence + wakelock machine. We only get here while WALKING (or with no motion sensor):
-        // STILL is handled by the loop's idleUntilWalking - no polling, no wakelock, whatever the zone.
+        // Outside a new connection or a pending action, STILL normally sleeps in idleUntilWalking.
         //   NEAR (< 6 m, engaged): wakelock HELD. Poll eases 200 → 500 → 1000 ms the longer you hold
         //     the same distance (within NEAR_STILL_BAND_M); any real move resets it to 200 ms.
         //   FAR (≥ 6 m) + walking: wakelock HELD for the whole walk, polling at dist / walking-speed
@@ -709,6 +729,10 @@ class ProximityController(
         } else {
             nearRefDist = null
             when {
+                idleApproach -> {
+                    _wakeLockNeeded.value = true
+                    nextIntervalMs = MONITOR_NEAR_MID_MS
+                }
                 !motion.hasSource -> {
                     // No sensor to wake us: keep the wakelock; poll the blind walk-time formula (or the
                     // 30 s ceiling once RSSI says we've been steady for a while). Degraded path.
@@ -772,7 +796,9 @@ class ProximityController(
             // Keep the existing 3 dB allowance for a key waking just inside the
             // outer band. It never changes the driver's chosen unlock threshold.
             val outside = if (walking) maxOf(rssi, smoothed) <= lockThresh + 3 else far
-            approachPath.observe(tick, now, entry, far = outside, moving = approachMotion(),
+            // Without a step, require the full far threshold for both raw and
+            // filtered readings. A connection already at the door cannot qualify.
+            approachPath.observe(tick, now, entry, far = outside, moving = approachMotion(idleApproach),
                 near = atDoor, rawNear = rssi >= unlockThresh)
             // Gather the start of a walk before the next distant poll would normally run.
             if (walking && approachPath.samplingStart(tick)) {
@@ -804,6 +830,8 @@ class ProximityController(
             _wakeLockNeeded.value = true
             nextIntervalMs = minOf(nextIntervalMs, MONITOR_NEAR_MID_MS)
         }
+        // Extra samples taken while the phone would otherwise sleep are for approach only.
+        if (idleApproach) return
         if (blocked || (cooling && !armedUnlocked)) {
             arrival.clearRange()
             return
@@ -870,9 +898,8 @@ class ProximityController(
         }
     }
 
-    private fun approachMotion(reachedDoor: Boolean = false) = !motion.inVehicle.value &&
-        (!motion.hasSource || motion.state.value == MotionMonitor.Motion.MOVING ||
-            (reachedDoor && motion.state.value == MotionMonitor.Motion.STILL))
+    private fun approachMotion(allowStill: Boolean = false) = !motion.inVehicle.value &&
+        (!motion.hasSource || motion.state.value == MotionMonitor.Motion.MOVING || allowStill)
 
     /** One attempt per observed approach. A reconnect must establish its own
      * locked, distant-to-near path before it can cause another unlock. */
@@ -1481,6 +1508,7 @@ class ProximityController(
 
     companion object {
         private const val ACTION_COOLDOWN_MS = 5_000L
+        private const val AUTH_APPROACH_MS = 12_000L
         private const val APPROACH_REPORT_WAIT_MS = 10_000L
         private const val NEAR_DIST_M = 6.0              // NEAR/FAR boundary for the state machine
         private const val MONITOR_MID_MS = 800L          // no-session fallback (onSessionDown)

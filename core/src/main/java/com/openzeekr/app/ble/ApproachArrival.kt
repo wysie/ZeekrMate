@@ -26,6 +26,8 @@ internal class ApproachArrival {
     private var acted = false
     private var retryUntil = 0L
 
+    val canApproach get() = !waitingForDeparture && ridingVin == null && !acted && !unlockedByApproach
+
     fun reset() {
         onDeparture()
         unlockSentAt = 0L
@@ -193,7 +195,7 @@ internal class ApproachArrival {
 
     fun sample(now: Long, near: Boolean, far: Boolean, eligible: Boolean, blocked: Boolean): Boolean {
         if (far) cancelRetry()
-        if (waitingForDeparture || ridingVin != null || !eligible || acted) {
+        if (!canApproach || !eligible) {
             cancelRetry()
             return false
         }

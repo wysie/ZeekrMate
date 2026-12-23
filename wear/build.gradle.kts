@@ -28,8 +28,8 @@ android {
         targetSdk = 34
         // The phone + watch AABs go into ONE Play release (shared applicationId), so each artifact
         // needs a DISTINCT versionCode. Convention here: watch = phone + 1 (bump both each release).
-        versionCode = 131
-        versionName = "0.4.51"
+        versionCode = 133
+        versionName = "0.4.52"
     }
 
     signingConfigs {
