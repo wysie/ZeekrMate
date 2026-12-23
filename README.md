@@ -288,20 +288,24 @@ signal strength alone cannot reliably tell which side of the door the
 phone is on.
 
 ZeekrMate checks that the car is locked, stationary and outside any enabled
-exclusion zone. **The car can be powered on.** The vehicle report must show
-zero speed. The Bluetooth key can confirm the central lock, all four door
-locks and all four doors closed. Both readings must be at most 60 seconds
-old. If the Bluetooth lock reading is older, a newer vehicle report must
-also confirm all locks and doors on the same uninterrupted approach.
+exclusion zone. **The car can be powered on.** A fresh authenticated Bluetooth
+lock report (all four door locks engaged and all four doors closed, at most 60
+seconds old) can authorize approach unlock offline unless a recent vehicle
+report contradicts it (genuine movement, an open door, a newer unlock, or
+powered on without confirmed zero speed). If the car is parked with the engine
+off and electric parking brake engaged, bogus positive speed readings in the
+cloud snapshot do not block Bluetooth unlock. If the Bluetooth lock reading is
+older than 60 seconds, a newer vehicle report must confirm the car is locked
+and stationary on the same uninterrupted approach.
 
-If the first reading shows a positive speed with the power off and the
-parking brake on, ZeekrMate needs a newer vehicle report showing zero speed.
-It requests one update for this conflict or for missing information, sharing
-an ongoing parking check when possible. It waits up to 10 seconds, discards
-the buffered signal reading and checks that you’re still close. The unlock
-command goes over Bluetooth. Leaving range, a door opening, a manual door
-command, a reconnect or a report of movement cancels the attempt.
-If confirmation times out, unlock manually or leave and approach again.
+When cloud confirmation is needed, ZeekrMate requests one update, sharing an
+ongoing parking check when possible. It waits up to 10 seconds, discards the
+buffered signal reading and checks that you’re still close. The unlock command
+goes over Bluetooth (with bounded retry and one link-reset recovery if the
+session goes silent, never retrying a car rejection). Leaving range, a door
+opening, a manual door command (including during link recovery), a reconnect or
+a report of movement cancels the attempt. If confirmation times out, unlock
+manually or leave and approach again.
 
 **Walk-away lock** can start after about half a second of consistently weak
 Bluetooth readings while the key stays connected. After a drive or an unlock

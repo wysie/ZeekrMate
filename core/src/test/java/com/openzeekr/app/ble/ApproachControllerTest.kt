@@ -49,10 +49,13 @@ class ApproachControllerTest {
     private fun parkedReport(age: Long = 14_920, speed: Int = 0) =
         approachReport(cfg.vin, System.currentTimeMillis(), age, speed)
 
-    private fun conflictingSpeed(age: Long = 13_012) =
+    private fun parkedSpeedArtifact(age: Long = 13_012) =
         approachReport(cfg.vin, System.currentTimeMillis(), age, speed = 8, engine = "engine-off") {
             copy(electricParkBrakeStatus = "1")
         }
+
+    private fun runningWithoutSpeed(age: Long = 13_012) =
+        approachReport(cfg.vin, System.currentTimeMillis(), age, speed = null, engine = "engine-running")
 
     private fun reading(age: Long = 0, locks: Int = 0xaa, doors: Int = 0xaa) {
         val now = System.currentTimeMillis()
@@ -87,7 +90,7 @@ class ApproachControllerTest {
             samples++
             if (bufferedRadio) previous.also { previous = signal } else signal
         }.`when`(radio).pollRemoteRssi()
-        doReturn(cfg.vin).`when`(session).establishedVin
+        doAnswer { if (link.value == DkBleManager.State.SESSION_READY) cfg.vin else null }.`when`(session).establishedVin
         doAnswer { probe.walkAway }.`when`(session).walkAwayReadingsFor(key)
         doAnswer {
             beforeWrite()
@@ -272,17 +275,14 @@ class ApproachControllerTest {
         advanceTimeBy(201)
     }
 
-    @Test fun firstCloseReadingAfterWalkingIntoRangeStartsTheSpeedRecheck() = exercise {
-        dashboard.value = conflictingSpeed(age = 9_416)
-        readStatus = { delay(400); parkedReport(age = 500) }
+    @Test fun firstCloseReadingAfterWalkingIntoRangeUnlocksOfflineDespiteParkedSpeedArtifact() = exercise {
+        dashboard.value = parkedSpeedArtifact(age = 9_416)
         arriveAtDoor()
-        assertEquals(1, statusReads)
-        assertTrue(writes.isEmpty())
-        advanceTimeBy(1_500)
+        assertEquals(0, statusReads)
         assertEquals(1, writes.size)
         advanceTimeBy(15_000)
         assertEquals(1, writes.size)
-        assertEquals(1, statusReads)
+        assertEquals(0, statusReads)
     }
 
     @Test fun firstCloseReadingWithFreshStopWorksWithoutAnyPriorDoorAction() = exercise(parked = true) {
@@ -292,7 +292,7 @@ class ApproachControllerTest {
     }
 
     @Test fun firstCloseReadingCannotOverrideAnUnconfirmedStopOrManualUnlock() = exercise { controller ->
-        dashboard.value = conflictingSpeed(age = 9_416)
+        dashboard.value = runningWithoutSpeed(age = 9_416)
         readStatus = { dashboard.value }
         arriveAtDoor()
         advanceTimeBy(2_625)
@@ -341,11 +341,9 @@ class ApproachControllerTest {
         assertTrue(writes.isEmpty())
     }
 
-    @Test fun delayedMotionOn009CanRecoverWithOneNewerStoppedReport() = exercise(initialAge = 2_086) { controller ->
-        // At 19:02:56 the key authenticated while STILL. No motion event for 11.5s.
-        // Simulate the missing RSSI samples and a corrected speed on the one recheck.
-        dashboard.value = conflictingSpeed()
-        readStatus = { delay(300); parkedReport(age = 500) }
+    @Test fun delayedMotionOn009UnlocksOverBluetoothDespiteParkedSpeedArtifact() = exercise(initialAge = 2_086) { controller ->
+        // At 19:02:56 the key authenticated while STILL with the 009's parked speed=8 artifact.
+        dashboard.value = parkedSpeedArtifact()
         authenticateWhileStill()
         assertTrue(controller.wakeLockNeeded.value)
         advanceTimeBy(2_000)
@@ -353,7 +351,7 @@ class ApproachControllerTest {
         assertTrue(writes.isEmpty())
         signal = -54
         advanceTimeBy(3_000)
-        assertEquals(1, statusReads)
+        assertEquals(0, statusReads)
         assertEquals(1, zoneChecks)
         assertEquals(1, writes.size)
         resumeWalking()
@@ -571,37 +569,29 @@ class ApproachControllerTest {
         assertEquals(0, statusReads)
     }
 
-    @Test fun aNewReportStillShowingSpeedEndsTheApproach() = exercise(initialAge = 1_000) {
-        dashboard.value = conflictingSpeed()
-        readStatus = { conflictingSpeed(age = 1_000) }
+    @Test fun failedCloudRefreshPreservesRecentMovementBlock() = exercise(initialAge = 1_000) {
+        dashboard.value = parkedReport(speed = 8).copy(error = "timeout")
+        walkToDoor(stop = false)
+        advanceTimeBy(3_000)
+        assertTrue(writes.isEmpty())
+        assertEquals(0, statusReads)
+    }
+
+    @Test fun poweredOnWithoutSpeedRequiresNewerStoppedReport() = exercise(initialAge = 1_000) {
+        dashboard.value = runningWithoutSpeed()
+        readStatus = { runningWithoutSpeed(age = 1_000) }
         walkToDoor()
         assertEquals(1, statusReads)
-        dashboard.value = parkedReport(age = 0)
         advanceTimeBy(12_000)
         assertEquals(1, statusReads)
         assertTrue(writes.isEmpty())
     }
 
-    @Test fun repeatedSpeedAndOlderZeroDoNotClearTheConflict() = exercise(initialAge = 1_000) {
-        val original = conflictingSpeed()
-        dashboard.value = original
-        readStatus = { original }
-        walkToDoor()
-        assertEquals(1, statusReads)
-        dashboard.value = parkedReport(age = 20_000)
-        reading()
-        advanceTimeBy(11_000)
-        dashboard.value = parkedReport(age = 0)
-        advanceTimeBy(1_000)
-        assertEquals(1, statusReads)
-        assertTrue(writes.isEmpty())
-    }
-
-    @Test fun speedConflictReturningAtWriteBlocksUnlock() = exercise(initialAge = 1_000) {
-        dashboard.value = conflictingSpeed()
+    @Test fun credibleMovementReturningAtWriteBlocksUnlock() = exercise(initialAge = 1_000) {
+        dashboard.value = runningWithoutSpeed()
         readStatus = { parkedReport(age = 1_000) }
         var reachedWrite = false
-        beforeWrite = { reachedWrite = true; dashboard.value = conflictingSpeed(age = 0) }
+        beforeWrite = { reachedWrite = true; dashboard.value = parkedReport(age = 0, speed = 8) }
         walkToDoor()
         advanceTimeBy(2_000)
         assertTrue(reachedWrite)
@@ -609,8 +599,8 @@ class ApproachControllerTest {
         assertTrue(writes.isEmpty())
     }
 
-    @Test fun manualWidgetUnlockWinsWhileRecheckingSpeed() = exercise(initialAge = 1_000) { controller ->
-        dashboard.value = conflictingSpeed()
+    @Test fun manualWidgetUnlockWinsWhileWaitingForCloudStatus() = exercise(initialAge = 1_000) { controller ->
+        dashboard.value = runningWithoutSpeed()
         readStatus = { delay(2_000); parkedReport(age = 500) }
         authenticateWhileStill()
         advanceTimeBy(2_000)
@@ -1317,6 +1307,44 @@ class ApproachControllerTest {
         assertEquals(1, resets)
         assertEquals(3, writes.size)
         assertTrue(controller.isUnlocked)
+    }
+
+    @Test fun manualDoorCommandDuringStaleLinkRecoveryCancelsRetry() = exercise(initialAge = 1_000) { controller ->
+        var calls = 0
+        unlockReply = { if (++calls <= 2) ControlResult.NO_RESPONSE else ControlResult.CONFIRMED }
+        reconnectHandler = {
+            // Link is down (establishedVin == null) during resetLink() recovery.
+            assertEquals(DkBleManager.State.IDLE, link.value)
+            controller.onManualDoorCommand(cfg.vin)
+            probe = BluetoothEntryProbe().apply { authenticated() }
+            reading(age = 0)
+            link.value = DkBleManager.State.SESSION_READY
+            true
+        }
+        walkToDoor(stop = false)
+        advanceTimeBy(3_000)
+        assertEquals(1, resets)
+        assertEquals(2, writes.size)
+        assertFalse(controller.isUnlocked)
+        assertEquals(AutomaticKeyEvent.Outcome.NO_REPLY, controller.history.forKey(key).first().single().outcome)
+    }
+
+    @Test fun manualLockConfirmedDuringStaleLinkRecoveryCancelsRetry() = exercise(initialAge = 1_000) { controller ->
+        var calls = 0
+        unlockReply = { if (++calls <= 2) ControlResult.NO_RESPONSE else ControlResult.CONFIRMED }
+        reconnectHandler = {
+            assertEquals(DkBleManager.State.IDLE, link.value)
+            controller.onVehicleLocked(cfg.vin, System.currentTimeMillis(), manual = true)
+            probe = BluetoothEntryProbe().apply { authenticated() }
+            reading(age = 0)
+            link.value = DkBleManager.State.SESSION_READY
+            true
+        }
+        walkToDoor(stop = false)
+        advanceTimeBy(3_000)
+        assertEquals(1, resets)
+        assertEquals(2, writes.size)
+        assertFalse(controller.isUnlocked)
     }
 
     @Test fun rejectedApproachUnlockNeverRetriesOrResetsLink() = exercise(initialAge = 1_000) { controller ->

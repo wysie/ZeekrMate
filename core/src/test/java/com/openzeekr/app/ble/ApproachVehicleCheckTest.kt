@@ -152,10 +152,33 @@ class ApproachVehicleCheckTest {
             assertEquals(State.BLE_LOCKED, check.state(Stage.BEFORE_SEND, entry, cached, true, now, 2000))
         }
         // Recent powered-on car without valid speed==0 or recent negative/invalid speed still blocks unlock.
-        for (cached in listOf(report(speed = null, engine = "engine-running"), report(speed = -1))) {
+        for (cached in listOf(
+            report(speed = null, engine = "engine-running"),
+            report(speed = null, engine = "engine-running").copy(error = "timeout"),
+            report(speed = -1),
+        )) {
             assertEquals(State.WAITING_FOR_STATUS, check.state(Stage.CHECK, entry, cached, true, now, 2000))
             assertEquals(State.STALE, check.state(Stage.BEFORE_SEND, entry, cached, true, now, 2000))
         }
+        // Recent credible movement or open/unlocked contradiction survives a failed refresh.
+        val moving = report(speed = 8, engine = "engine-running")
+        assertEquals(State.IN_USE, check.state(Stage.CHECK, entry, moving.copy(error = "timeout"), true, now, 2000))
+        assertEquals(State.IN_USE, check.state(Stage.BEFORE_SEND, entry, moving.copy(error = "timeout"), true, now, 2000))
+        val unbrakedMotion = report(speed = 8, engine = "engine-off")
+        assertEquals(State.IN_USE, check.state(Stage.CHECK, entry, unbrakedMotion.copy(error = "timeout"), true, now, 2000))
+        assertEquals(State.DOOR_OPEN, check.state(Stage.CHECK, entry, report(door = "1").copy(error = "timeout"), true, now, 2000))
+        assertEquals(State.UNLOCKED, check.state(Stage.CHECK, entry, report(locked = "0").copy(error = "timeout"), true, now, 2000))
+        // Parked 009 artifact (speed=8 with engine-off and electric park brake engaged) does not block fresh BLE.
+        val parkedArtifact = approachReport(vin, now, 1_000, speed = 8, engine = "engine-off") {
+            copy(electricParkBrakeStatus = "1")
+        }
+        assertEquals(State.BLE_LOCKED, check.state(Stage.CHECK, entry, parkedArtifact, true, now, 2000))
+        assertEquals(State.BLE_LOCKED, check.state(Stage.BEFORE_SEND, entry, parkedArtifact, true, now, 2000))
+        // Engine running with park brake still counts as credible movement.
+        val runningWithBrake = approachReport(vin, now, 1_000, speed = 8, engine = "engine-running") {
+            copy(electricParkBrakeStatus = "1")
+        }
+        assertEquals(State.IN_USE, check.state(Stage.CHECK, entry, runningWithBrake, true, now, 2000))
         assertEquals(State.INCOMPLETE, check.state(Stage.CHECK, entry, approachReport(vin, now, 0) {
             copy(doorLockStatusPassenger = "0")
         }, true, now, 2000))

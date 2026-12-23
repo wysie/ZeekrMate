@@ -3,6 +3,12 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.54
+
+- **Bluetooth-first approach unlock in Phone mode** now unlocks offline when a fresh authenticated Bluetooth report confirms all doors are closed and locked, without requiring a cloud status check on every approach. Recent cloud contradictions (genuine movement, open doors, newer unlock, or powered-on without confirmed zero speed) are preserved even if a later refresh fails, while parked `engine-off` + parking-brake speed artifacts no longer block unlock.
+- **Faster discovery, connection, and stale-session recovery** — aggressive background presence scanning, faster cached-RPA reconnects, minor car clock-skew tolerance on Bluetooth lock reports, receipt status validation (`0x0111`), and bounded Bluetooth unlock retry with one link-reset recovery. Manual lock/unlock commands now cancel pending automatic unlocks even during link recovery.
+- **Android Auto beacon fix** — advertises the `0x7F99` positioning beacon as non-connectable so Bosch head units do not wedge wireless Android Auto.
+
 ## ZeekrMate 0.4.53
 
 - **Approach unlock in Phone mode** now recognises a walk that starts before Bluetooth detects the car. If the key connects when you’re already at the door, the first close signal can start the unlock checks. No previous lock or unlock on this phone is needed.

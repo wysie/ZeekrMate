@@ -203,14 +203,14 @@ class ProximityDiagnosticsTest {
             assertTrue(Logx.dump().contains("engineStatus=redacted"))
             assertFalse(Logx.dump().contains("private-"))
         }
-        for ((snapshot, reason) in listOf(
-            null to "missing",
-            report(2, "private-status").copy(vin = "private-other") to "different_vehicle",
-            report(4, "private-status").copy(error = "private-error") to "read_failed",
+        for ((snapshot, reason, expected) in listOf(
+            Triple(null, "missing", State.BLE_LOCKED),
+            Triple(report(2, "private-status").copy(vin = "private-other"), "different_vehicle", State.BLE_LOCKED),
+            Triple(report(4, "private-status").copy(error = "private-error"), "read_failed", State.IN_USE),
         )) {
             Logx.clear()
             current = snapshot
-            assertEquals(State.BLE_LOCKED, decide(current))
+            assertEquals(expected, decide(current))
             assertTrue(Logx.dump().contains("report=$reason"))
             assertFalse(Logx.dump().contains("private-"))
             assertFalse(Logx.dump().contains("speed="))

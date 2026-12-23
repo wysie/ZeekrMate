@@ -287,9 +287,11 @@ class ProximityController(
     @androidx.annotation.MainThread
     fun onManualDoorCommand(vin: String) {
         if (discoveryWalk?.key?.vin == vin) discoveryWalk = null
-        if (store.current().vin != vin || ble.session.establishedVin != vin) return
-        approachPath.reset()
-        if (approachUnlock.active && approachUnlock.wanted) {
+        val activeApproach = approachUnlock.active && approachUnlock.wanted && approachUnlock.vin == vin
+        if (store.current().vin == vin && (ble.session.establishedVin == vin || activeApproach)) {
+            approachPath.reset()
+        }
+        if (activeApproach) {
             history.manualOverride()
             approachUnlock.leaveRange()
             Logx.d("prox", "manual door command superseded approach")
@@ -298,7 +300,9 @@ class ProximityController(
 
     internal fun onVehicleLocked(vin: String, lockedAt: Long, manual: Boolean) {
         if (!_state.value.running || parkedInside.value || vin != store.current().vin) return
-        if (!armedUnlocked && (ble.state.value != DkBleManager.State.SESSION_READY || ble.session.establishedVin != vin)) return
+        val activeManualApproach = manual && approachUnlock.active && approachUnlock.vin == vin
+        if (!armedUnlocked && !activeManualApproach &&
+            (ble.state.value != DkBleManager.State.SESSION_READY || ble.session.establishedVin != vin)) return
         if (!arrival.onVehicleLocked(vin, lockedAt, android.os.SystemClock.elapsedRealtime(), manual)) return
         if (manual) {
             history.manualOverride()
@@ -957,7 +961,7 @@ class ProximityController(
         val key = ble.passiveKeyTarget(owner) ?: return
         val reports = ble.entryReportsFor(key, owner) ?: return
         val session = ble.session as? RealDkSession ?: return
-        approachUnlock.start(scope) {
+        approachUnlock.start(scope, targetVin) {
             val attempt = history.begin(targetVin, Trigger.APPROACH)
             coroutineContext.job.invokeOnCompletion {
                 attempt?.finish(when {

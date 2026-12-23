@@ -101,27 +101,28 @@ internal class ApproachVehicleCheck(
     }
     enum class Stage { CHECK, RECHECK, BEFORE_SEND }
 
-    // One checker per approach. A repeated vehicle report is not new evidence,
-    // even when the phone has just fetched it again.
-    private var conflictingSpeedAt: Long? = null
-
     fun state(stage: Stage, entry: BluetoothEntryReport?, snapshot: VehicleSnapshot?,
               moving: Boolean, now: Long, tick: Long, waitingSince: Long? = null): State {
         val lock = entry?.lock
-        val cached = snapshot?.takeIf { it.vin == vin && it.error == null }
-        val status = cached?.status
+        // Keep recent cached telemetry for contradictions even if a later refresh failed.
+        val report = snapshot?.takeIf { it.vin == vin }
+        val status = report?.status
         val at = status?.updateTime
         val recent = at != null && at > 0L && now - at in -BluetoothLockReading.MAX_FUTURE_SKEW_MS..BluetoothLockReading.MAX_AGE_MS
         val basic = status?.basicVehicleStatus
         val safety = status?.additionalVehicleStatus?.drivingSafetyStatus
+        // A parked 009 can report a bogus positive speed while engine-off with the electric
+        // parking brake engaged. Do not treat that parked artifact as credible movement.
+        val stationary = recent && basic?.hasStationaryReading == true
+        val engine = basic?.engineStatus?.trim()
+        val engineOff = engine.equals("engine-off", ignoreCase = true)
+        val parkedBrake = engineOff && safety?.electricParkBrakeStatus == "1"
+        val poweredOn = recent && !engine.isNullOrEmpty() && !engineOff
         // A genuine approach can end at a powered-on car. Require valid speed == 0 when a recent
         // report shows the car powered on or carries an invalid speed reading, without blocking
         // offline/sleeping parked cars that already have a fresh authenticated Bluetooth lock.
-        val stationary = recent && basic?.hasStationaryReading == true
-        val engine = basic?.engineStatus?.trim()
-        val poweredOn = recent && !engine.isNullOrEmpty() && !engine.equals("engine-off", ignoreCase = true)
         val speedBlocksBle = recent && basic != null && !basic.hasStationaryReading &&
-            (poweredOn || basic.speed != null || !basic.speedValidity.isNullOrBlank())
+            !parkedBrake && (poweredOn || basic.speed != null || !basic.speedValidity.isNullOrBlank())
         val checkDoors = recent && lock != null && at / 1000 >= lock.reportedAtMs / 1000
         val doors = safety?.takeIf { checkDoors }
         val open = doors?.anyDoorOpen()
@@ -133,36 +134,26 @@ internal class ApproachVehicleCheck(
         // have one-second resolution, so include the second the wait began.
         val freshBluetooth = lock != null && lock.freshAt(now) &&
             (waitingSince == null || lock.reportedAtMs / 1000 >= waitingSince / 1000)
-        val reportsMotion = recent && (basic?.speed ?: 0) > 0
-        // A parked 009 can report positive speed alongside engine-off and the
-        // parking brake. Those flags justify one read, never permission to unlock.
-        if (stage == Stage.CHECK && reportsMotion && reachedDoor && moving &&
-            basic?.engineStatus?.trim().equals("engine-off", ignoreCase = true) &&
-            safety?.electricParkBrakeStatus == "1") {
-            conflictingSpeedAt = at
-            Logx.d("prox", "approach: speed conflicts with parking indicators, need a newer stopped report")
-        }
-        val awaitingNewer = conflictingSpeedAt?.let { at == null || at <= it } == true
+        val reportsMotion = recent && (basic?.speed ?: 0) > 0 && !parkedBrake
         val result = when {
             entry == null -> State.UNAVAILABLE
             lock == null -> State.INCOMPLETE
             !freshBluetooth && !reachedDoor -> State.STALE
             !lock.locked -> State.UNLOCKED
             !moving -> State.MOTION_BLOCKED
-            reportsMotion && (!awaitingNewer || stage == Stage.BEFORE_SEND) -> State.IN_USE
+            reportsMotion -> State.IN_USE
             // Bluetooth has whole-second timestamps. Prefer a conflicting unlock in a tie.
-            checkDoors && cached.locked == false -> State.UNLOCKED
+            checkDoors && report.locked == false -> State.UNLOCKED
             open == true -> State.DOOR_OPEN
             !reachedDoor -> State.NO_APPROACH
             locked == false -> State.INCOMPLETE
-            awaitingNewer -> if (stage == Stage.BEFORE_SEND) State.STALE else State.WAITING_FOR_STATUS
             // A complete, fresh Bluetooth report authorizes unlock offline unless a recent cloud
             // report contradicts it (moving, unlocked, open door, or powered on without valid speed=0).
             freshBluetooth && !speedBlocksBle -> State.BLE_LOCKED
             // The 009 can stay silent until a lock changes. Require one complete, newer
             // vehicle report. Never combine partial readings or use the phone's check time.
-            stationary && at > lock.reportedAtMs && open == false && locked == true && cached.locked == true ->
-                State.CLOUD_LOCKED
+            report?.error == null && stationary && at > lock.reportedAtMs && open == false &&
+                locked == true && report.locked == true -> State.CLOUD_LOCKED
             stage == Stage.BEFORE_SEND -> State.STALE
             else -> State.WAITING_FOR_STATUS
         }
