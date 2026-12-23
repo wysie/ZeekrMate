@@ -7,9 +7,8 @@ import com.openzeekr.app.net.model.reportedPanelOpen
 import com.openzeekr.app.remote.VehicleSnapshot
 import com.openzeekr.app.util.Logx
 
-/** Prove we came from outside the door range on this authenticated lock period.
- * Keep the distant check so a brief fade inside the cabin cannot arm an
- * unlock. Once armed, the first filtered door reading is enough. */
+/** A walk can begin outside Bluetooth range or while the key is connected.
+ * Both paths must finish on the same uninterrupted locked session. */
 internal class ApproachPath {
     private var period: BluetoothLockReading? = null
     private val distant = SignalDwell(durationMs = 1_000L, maxGapMs = 4_500L)
@@ -35,6 +34,16 @@ internal class ApproachPath {
     fun pause() {
         distant.reset()
         paused = true
+    }
+
+    /** The car was out of range during the walk. Authentication may finish
+     * right at the door, before we ever get a distant signal reading. */
+    fun onDiscovery(report: BluetoothEntryReport, outsideAt: Long, tick: Long) {
+        reset()
+        val first = report.firstLockedReading ?: return
+        period = first
+        startedAt = tick
+        evidence = Evidence(first, outsideAt)
     }
 
     fun samplingStart(tick: Long) = period != null && tick - startedAt in 0L until 3_000L

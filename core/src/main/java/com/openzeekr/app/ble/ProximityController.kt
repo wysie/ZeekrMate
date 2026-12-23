@@ -135,6 +135,8 @@ class ProximityController(
     private val armedUnlocked get() = arrival.unlockedByApproach
     private val approachUnlock = ApproachUnlock()
     private val approachPath = ApproachPath()
+    private class DiscoveryWalk(val key: PassiveKeyTarget, val outsideAt: Long)
+    private var discoveryWalk: DiscoveryWalk? = null
     private val arrival = ApproachArrival()
     private var departureCheck: Job? = null
     // Confirmed-lock loop (walk-away). Locking matters more than unlocking — never leave the car open —
@@ -238,6 +240,7 @@ class ProximityController(
         walkAwaySession.reset()
         arrival.reset()
         approachPath.reset()
+        discoveryWalk = null
         pendingDepartureVin = null; linkLostAtMs = 0L
         sentryArmedThisLock = false
         gattEma = null; rssiNullStreak = 0
@@ -282,6 +285,7 @@ class ProximityController(
      * car report. Withdraw permission for a pending send, leaving any receipt alone. */
     @androidx.annotation.MainThread
     fun onManualDoorCommand(vin: String) {
+        if (discoveryWalk?.key?.vin == vin) discoveryWalk = null
         if (store.current().vin != vin || ble.session.establishedVin != vin) return
         approachPath.reset()
         if (approachUnlock.active && approachUnlock.wanted) {
@@ -333,6 +337,7 @@ class ProximityController(
             if (handedOver) return
             if (rpaBusy()) {
                 observeUntil = 0L
+                discoveryWalk = null
                 // Remote parking owns the link: no RSSI polls, verify pings, reconnects or auto
                 // lock/unlock until it's done. Keep the CPU up (the maneuver's 500 ms heartbeat needs it).
                 departureCheck?.cancel()
@@ -367,6 +372,7 @@ class ProximityController(
                 ble.passiveKeyTarget(store.current())?.let { (ble.session as? RealDkSession)?.walkAwayReadingsFor(it) }
             } else null
             val dropped = walkAwaySession.observe(linkState, ble.session.establishedVin, readings)
+            if (dropped != null || motion.inVehicle.value) discoveryWalk = null
             if (linkState == DkBleManager.State.SESSION_READY) {
                 ble.session.establishedVin?.let {
                     arrival.onAuthenticatedLink(it, android.os.SystemClock.elapsedRealtime())
@@ -385,6 +391,18 @@ class ProximityController(
                 observeUntil = 0L
             }
             val observingArrival = tick < observeUntil
+            if (justAuthenticated) {
+                val walk = discoveryWalk
+                discoveryWalk = null
+                if (observingArrival && walk != null && ble.carInRange && readings?.lockedThroughout == true &&
+                    tick - walk.outsideAt in 0L..AUTH_APPROACH_MS) {
+                    val report = ble.entryReportsFor(walk.key, store.current())?.value
+                    if (report?.lock?.locked == true && report.lock.freshAt(System.currentTimeMillis())) {
+                        approachPath.onDiscovery(report, walk.outsideAt, tick)
+                        Logx.d("prox", "walked into Bluetooth range before authentication")
+                    }
+                }
+            }
             val idle = dropped == null && stillIdle()
             if (observingArrival) {
                 _wakeLockNeeded.value = true
@@ -444,6 +462,14 @@ class ProximityController(
     // The hardware scan owns discovery here. No pending departure or active connection
     // needs the 800 ms monitor. StateFlow replays changes made just before subscription.
     private suspend fun waitForPresence(linkState: DkBleManager.State) {
+        // Entered only while moving with the car out of range. Remember the
+        // walk for this key even if the last step arrives just before discovery.
+        val cfg = store.current()
+        val key = if (cfg.phoneUnlockEnabled && ble.presenceArmed && !motion.inVehicle.value)
+            ble.passiveKeyTarget(cfg) else null
+        val started = android.os.SystemClock.elapsedRealtime()
+        val walk = key?.let { DiscoveryWalk(it, started) }
+        discoveryWalk = walk
         withTimeoutOrNull(STILL_IDLE_SAFETY_MS) {
             val radio = launch {
                 combine(ble.state, ble.presence, motion.state, store.config) { state, nearby, motion, config ->
@@ -453,6 +479,11 @@ class ProximityController(
             val parking = launch { awaitParkingStart(); radio.cancel() }
             try { radio.join() } finally { parking.cancel() }
         }
+        val tick = android.os.SystemClock.elapsedRealtime()
+        // A manual command can cancel this walk while the radio is waiting.
+        if (walk == null || discoveryWalk !== walk) return
+        discoveryWalk = if (ble.presenceArmed && !motion.inVehicle.value && store.current().phoneUnlockEnabled &&
+            tick - started >= 1_000L) DiscoveryWalk(walk.key, tick) else null
     }
 
     /** Not walking (STILL, or UNKNOWN = no step since start) with a real motion source, and nothing

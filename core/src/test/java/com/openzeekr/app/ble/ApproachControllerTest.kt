@@ -69,6 +69,7 @@ class ApproachControllerTest {
         val session = mock(RealDkSession::class.java)
         doReturn(link).`when`(radio).state
         doReturn(presence).`when`(radio).presence
+        doReturn(true).`when`(radio).presenceArmed
         doAnswer { presence.value }.`when`(radio).carInRange
         doAnswer { idleChecks++; true }.`when`(radio).hasCredential
         doAnswer { resets++; link.value = DkBleManager.State.IDLE; Unit }.`when`(radio).disconnect()
@@ -239,6 +240,100 @@ class ApproachControllerTest {
         assertEquals(0, samples)
         link.value = DkBleManager.State.SESSION_READY
         runCurrent()
+    }
+
+    // 009 at 19:34. Android stopped reporting movement 474 ms before discovery.
+    // The first usable reading after authentication was already at the door.
+    private fun TestScope.arriveAtDoor(
+        stoppedFor: Long = 474, discovered: Boolean = true, duringWalk: () -> Unit = {},
+        duringConnection: () -> Unit = {},
+    ) {
+        bufferedRadio = true
+        link.value = DkBleManager.State.IDLE
+        advanceTimeBy(5_000)
+        duringWalk()
+        motion.value = Motion.STILL
+        advanceTimeBy(stoppedFor)
+        presence.value = discovered
+        link.value = DkBleManager.State.CONNECTING
+        probe = BluetoothEntryProbe().apply { authenticated() }
+        advanceTimeBy(328)
+        link.value = DkBleManager.State.CONNECTED
+        duringConnection()
+        advanceTimeBy(3_030)
+        reading(age = 1_859)
+        signal = -58
+        link.value = DkBleManager.State.SESSION_READY
+        advanceTimeBy(201)
+    }
+
+    @Test fun firstCloseReadingAfterWalkingIntoRangeStartsTheSpeedRecheck() = exercise {
+        dashboard.value = conflictingSpeed(age = 9_416)
+        readStatus = { delay(400); parkedReport(age = 500) }
+        arriveAtDoor()
+        assertEquals(1, statusReads)
+        assertTrue(writes.isEmpty())
+        advanceTimeBy(1_500)
+        assertEquals(1, writes.size)
+        advanceTimeBy(15_000)
+        assertEquals(1, writes.size)
+        assertEquals(1, statusReads)
+    }
+
+    @Test fun firstCloseReadingWithFreshStopWorksWithoutAnyPriorDoorAction() = exercise(parked = true) {
+        arriveAtDoor()
+        assertEquals(1, writes.size)
+        assertEquals(0, statusReads)
+    }
+
+    @Test fun firstCloseReadingCannotOverrideAnUnconfirmedStopOrManualUnlock() = exercise { controller ->
+        dashboard.value = conflictingSpeed(age = 9_416)
+        readStatus = { dashboard.value }
+        arriveAtDoor()
+        advanceTimeBy(2_625)
+        assertEquals(1, statusReads)
+        assertTrue(writes.isEmpty())
+        controller.onManualDoorCommand(cfg.vin)
+        reading(locks = 0x55)
+        dashboard.value = parkedReport(age = 0)
+        advanceTimeBy(10_000)
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun manualActionWhileWaitingForDiscoveryCancelsTheWalk() = exercise(parked = true) { controller ->
+        arriveAtDoor(duringWalk = { controller.onManualDoorCommand(cfg.vin) })
+        advanceTimeBy(3_000)
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun manualActionDuringConnectionCancelsTheWalk() = exercise(parked = true) { controller ->
+        arriveAtDoor { controller.onManualDoorCommand(cfg.vin) }
+        advanceTimeBy(3_000)
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun anEarlierWalkCannotAuthorizeALaterReconnect() = exercise(parked = true) {
+        arriveAtDoor(stoppedFor = 30_000)
+        advanceTimeBy(3_000)
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun aCachedReconnectWithoutDiscoveryCannotUseTheWalk() = exercise(parked = true) {
+        arriveAtDoor(discovered = false)
+        advanceTimeBy(3_000)
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun aKnownRideCannotUseTheWalk() = exercise(parked = true) {
+        arriveAtDoor { inVehicle.value = true }
+        advanceTimeBy(3_000)
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun anUnlockAndRelockBeforeAuthenticationCancelsTheWalk() = exercise(parked = true) {
+        arriveAtDoor { reading(locks = 0x55) }
+        advanceTimeBy(3_000)
+        assertTrue(writes.isEmpty())
     }
 
     @Test fun delayedMotionOn009CanRecoverWithOneNewerStoppedReport() = exercise(initialAge = 2_086) { controller ->

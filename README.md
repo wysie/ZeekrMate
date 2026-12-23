@@ -275,12 +275,17 @@ for up to 12 seconds even if Android hasn't detected a step yet. If the
 phone still reports no movement and there's no pending action, it then
 goes back to waiting for movement or a change in the connection.
 
-To avoid treating a phone already in the cabin as a new arrival, the phone
-first needs distant readings spanning at least one second on the same
-authenticated key connection. The last confirmed distant reading must be
-within 20 seconds. Motion is checked when available. Connecting or waking up
-already close to the car is insufficient. Bluetooth signal strength alone
-cannot reliably tell which side of the door the phone is on.
+If the phone detects at least one second of walking while its background
+Bluetooth scan is waiting for the car, the first close reading can start
+the checks. The phone must detect the car and authenticate the same key
+within 12 seconds of leaving that wait. No previous lock or unlock on
+this phone is required.
+
+Otherwise, the phone needs distant readings spanning at least one second
+on the same authenticated connection, with the last one within 20 seconds.
+Connecting or waking up close to the car alone is insufficient. Bluetooth
+signal strength alone cannot reliably tell which side of the door the
+phone is on.
 
 ZeekrMate checks that the car is locked, stationary and outside any enabled
 exclusion zone. **The car can be powered on.** The vehicle report must show

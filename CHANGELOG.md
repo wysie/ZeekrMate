@@ -3,6 +3,11 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.53
+
+- **Approach unlock in Phone mode** now recognises a walk that starts before Bluetooth detects the car. If the key connects when you’re already at the door, the first close signal can start the unlock checks. No previous lock or unlock on this phone is needed.
+- The car still needs to be locked and stationary. A reconnect alone won’t trigger an unlock, and a manual lock or unlock cancels the automatic attempt.
+
 ## ZeekrMate 0.4.52
 
 - **Approach unlock in Phone mode** now checks Bluetooth signal strength for up to 12 seconds after the key connects, even if Android is slow to detect your steps. The phone still needs to detect an approach from farther away.
