@@ -3,6 +3,11 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.55
+
+- **Tighter Bluetooth stale-session recovery** — requires an uninterrupted locked session (`lockedThroughout`) and a fresh `0x0121` Bluetooth lock reading after link reset, never falling back to an earlier cloud snapshot or retrying after an unlock-then-relock during reconnection.
+- **Parked speed-artifact check** — continues to ignore the Zeekr 009's `engine-off` + parking-brake positive speed artifact when speed validity is unknown/missing, while still blocking positive speeds explicitly marked valid (`true`/`1`/`valid`).
+
 ## ZeekrMate 0.4.54
 
 - **Bluetooth-first approach unlock in Phone mode** now unlocks offline when a fresh authenticated Bluetooth report confirms all doors are closed and locked, without requiring a cloud status check on every approach. Recent cloud contradictions (genuine movement, open doors, newer unlock, or powered-on without confirmed zero speed) are preserved even if a later refresh fails, while parked `engine-off` + parking-brake speed artifacts no longer block unlock.

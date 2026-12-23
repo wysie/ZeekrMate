@@ -1092,7 +1092,11 @@ class ProximityController(
                     recoveredReports != null) {
                     val freshEntry = recoveredReports.value
                         ?: withTimeoutOrNull(RECOVERY_STATUS_WAIT_MS) { recoveredReports.first { it != null } }
-                    val stillClose = freshEntry?.lock?.locked == true &&
+                    val lockedThroughout = recoveredSession.walkAwayReadingsFor(key)?.lockedThroughout == true
+                    val freshLocked = lockedThroughout && freshEntry?.lock?.let {
+                        it.locked && it.freshAt(System.currentTimeMillis())
+                    } == true
+                    val stillClose = freshLocked &&
                         approachUnlock.awaitReturnSignal(NEAR_SAMPLE_WAIT_MS, afterReport = true)
                     if (stillClose && !skipForExclusionZone("approach-unlock recovery", ParkingZoneCheck.APPROACH)) {
                         val recoveredAt = android.os.SystemClock.elapsedRealtime()
@@ -1108,6 +1112,7 @@ class ProximityController(
                                     ble.session === recoveredSession && recoveredSession.establishedVin == targetVin &&
                                     ble.state.value == DkBleManager.State.SESSION_READY &&
                                     ble.entryReportsFor(key, latestCfg) === recoveredReports &&
+                                    recoveredSession.walkAwayReadingsFor(key)?.lockedThroughout == true &&
                                     !handedOver && lockJob?.isActive != true && !parkedInside.value && !rpaBusy()
                                 if (!valid) false else {
                                     val st = recoveredCheck.state(
@@ -1115,7 +1120,8 @@ class ProximityController(
                                         approachMotion(allowStill = true), System.currentTimeMillis(),
                                         android.os.SystemClock.elapsedRealtime(),
                                     )
-                                    if (!canUnlock(st)) false else {
+                                    val effective = if (st == UnlockState.CLOUD_LOCKED) UnlockState.STALE else st
+                                    if (!canUnlock(effective)) false else {
                                         cancelRelockWatch()
                                         lockFollowUp.cancel()
                                         Logx.d("ctl", "event=COMMAND_REQUEST source=APPROACH action=UNLOCK transport=bluetooth recovery=reset")

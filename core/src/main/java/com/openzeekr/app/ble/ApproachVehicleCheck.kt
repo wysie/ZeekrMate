@@ -111,12 +111,14 @@ internal class ApproachVehicleCheck(
         val recent = at != null && at > 0L && now - at in -BluetoothLockReading.MAX_FUTURE_SKEW_MS..BluetoothLockReading.MAX_AGE_MS
         val basic = status?.basicVehicleStatus
         val safety = status?.additionalVehicleStatus?.drivingSafetyStatus
-        // A parked 009 can report a bogus positive speed while engine-off with the electric
-        // parking brake engaged. Do not treat that parked artifact as credible movement.
+        // A parked 009 can report a bogus positive speed (with unknown/missing validity) while
+        // engine-off with the electric parking brake engaged. Ignore that artifact, but still
+        // respect a positive speed explicitly marked valid.
         val stationary = recent && basic?.hasStationaryReading == true
         val engine = basic?.engineStatus?.trim()
         val engineOff = engine.equals("engine-off", ignoreCase = true)
-        val parkedBrake = engineOff && safety?.electricParkBrakeStatus == "1"
+        val speedExplicitlyValid = basic?.speedValidity?.trim()?.lowercase() in setOf("true", "1", "valid")
+        val parkedBrake = engineOff && safety?.electricParkBrakeStatus == "1" && !speedExplicitlyValid
         val poweredOn = recent && !engine.isNullOrEmpty() && !engineOff
         // A genuine approach can end at a powered-on car. Require valid speed == 0 when a recent
         // report shows the car powered on or carries an invalid speed reading, without blocking

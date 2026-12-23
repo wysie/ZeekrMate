@@ -1347,6 +1347,52 @@ class ApproachControllerTest {
         assertFalse(controller.isUnlocked)
     }
 
+    @Test fun unlockThenRelockDuringStaleLinkRecoveryCancelsRetry() = exercise(initialAge = 1_000, parked = true) { controller ->
+        var calls = 0
+        unlockReply = { if (++calls <= 2) ControlResult.NO_RESPONSE else ControlResult.CONFIRMED }
+        reconnectHandler = {
+            probe = BluetoothEntryProbe().apply { authenticated() }
+            reading(locks = 0x55)
+            reading(age = 0)
+            link.value = DkBleManager.State.SESSION_READY
+            true
+        }
+        walkToDoor(stop = false)
+        advanceTimeBy(3_000)
+        assertEquals(1, resets)
+        assertEquals(2, writes.size)
+        assertFalse(controller.isUnlocked)
+    }
+
+    @Test fun expiredBluetoothLockAfterStaleLinkRecoveryDoesNotUseEarlierCloudReport() = exercise(initialAge = 1_000, parked = true) { controller ->
+        var calls = 0
+        unlockReply = { if (++calls <= 2) ControlResult.NO_RESPONSE else ControlResult.CONFIRMED }
+        reconnectHandler = {
+            probe = BluetoothEntryProbe().apply { authenticated() }
+            reading(age = 120_000)
+            link.value = DkBleManager.State.SESSION_READY
+            true
+        }
+        walkToDoor(stop = false)
+        advanceTimeBy(3_000)
+        assertEquals(1, resets)
+        assertEquals(2, writes.size)
+        assertFalse(controller.isUnlocked)
+    }
+
+    @Test fun explicitlyValidPositiveSpeedStillBlocksEvenWithEngineOffAndParkBrake() = exercise(initialAge = 1_000) {
+        val snap = parkedSpeedArtifact(age = 1_000)
+        val status = requireNotNull(snap.status)
+        dashboard.value = snap.copy(status = status.copy(
+            basicVehicleStatus = requireNotNull(status.basicVehicleStatus).copy(
+                speed = 55, speedValidity = "1", speedUnit = "km/h",
+            ),
+        ))
+        walkToDoor()
+        advanceTimeBy(3_000)
+        assertTrue(writes.isEmpty())
+    }
+
     @Test fun rejectedApproachUnlockNeverRetriesOrResetsLink() = exercise(initialAge = 1_000) { controller ->
         unlockReply = { ControlResult.REJECTED }
         walkToDoor()

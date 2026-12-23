@@ -174,6 +174,17 @@ class ApproachVehicleCheckTest {
         }
         assertEquals(State.BLE_LOCKED, check.state(Stage.CHECK, entry, parkedArtifact, true, now, 2000))
         assertEquals(State.BLE_LOCKED, check.state(Stage.BEFORE_SEND, entry, parkedArtifact, true, now, 2000))
+        // Explicitly valid positive speed still blocks even with engine-off and park brake.
+        val parkedArtifactStatus = requireNotNull(parkedArtifact.status)
+        for (flag in listOf("1", "true", "VALID")) {
+            val explicitlyValid = parkedArtifact.copy(status = parkedArtifactStatus.copy(
+                basicVehicleStatus = requireNotNull(parkedArtifactStatus.basicVehicleStatus).copy(
+                    speed = 55, speedValidity = flag, speedUnit = "km/h",
+                ),
+            ))
+            assertEquals(State.IN_USE, check.state(Stage.CHECK, entry, explicitlyValid, true, now, 2000))
+            assertEquals(State.IN_USE, check.state(Stage.BEFORE_SEND, entry, explicitlyValid, true, now, 2000))
+        }
         // Engine running with park brake still counts as credible movement.
         val runningWithBrake = approachReport(vin, now, 1_000, speed = 8, engine = "engine-running") {
             copy(electricParkBrakeStatus = "1")
