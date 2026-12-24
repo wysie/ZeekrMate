@@ -707,7 +707,6 @@ class ProximityController(
             return
         }
         approachUnlock.observeSignal(near = false, far = false, ready = false)
-        departureCheck?.cancel()
         arrival.clearRange()
         // A cold first read starts the asynchronous measurement and returns null.
         if (gattEma == null || approachUnlock.active) nextIntervalMs = if (rssiNullStreak == 0) MONITOR_FAST_MS else MONITOR_MID_MS
@@ -828,7 +827,9 @@ class ProximityController(
         val blocked = handedOver || lockJob?.isActive == true || !ready
         val rawFar = rssi <= lockThresh
         val far = rawFar && smoothed <= lockThresh
-        if (!far || blocked || !cfg.phoneLockEnabled) departureCheck?.cancel()
+        // Once a walk-away departure check starts after sustained far readings, let it finish
+        // rather than cancelling on brief RSSI bounce; approach-unlock handles any later return.
+        if (blocked || !cfg.phoneLockEnabled) departureCheck?.cancel()
         val weaker = minOf(rssi, smoothed)
         val close = weaker >= unlockThresh
         if (ready) {
@@ -913,8 +914,8 @@ class ProximityController(
         }
     }
 
-    /** Leaving after a drive or another key's unlock. One check per departure, while
-     * the authenticated link stays far. A disconnect has its own independent handler. */
+    /** Leaving after a drive or another key's unlock. Runs one parked-car check to completion
+     * once sustained far readings confirm departure. A disconnect has its own independent handler. */
     private fun checkConnectedDeparture(vin: String) {
         val target = ParkingTarget.from(store.current(), requireZones = false) ?: return
         if (target.vin != vin || !lockEnabled(vin) || departureCheck?.isActive == true) return

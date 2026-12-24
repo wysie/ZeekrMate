@@ -3,6 +3,10 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.61
+
+- **Walk-away auto-lock reliability** — stopped cancelling an in-flight walk-away vehicle check on brief Bluetooth RSSI bounces or a single missed RSSI poll once sustained far readings have already confirmed departure, fixing missed walk-away locks after driving from Home.
+
 ## ZeekrMate 0.4.60
 
 - **Unified quick-shortcut dock bar** — standardized the Vehicle Home shortcut bar to match the home-screen widget's single `16dp` rounded dock bar with concentric `12dp` nested pills for active/attention controls, aligning cleanly with the controls card below it.

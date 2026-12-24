@@ -45,6 +45,17 @@ class ApproachControllerTest {
     private var unlockReply: () -> ControlResult = { ControlResult.CONFIRMED }
     private var reconnectHandler: (() -> Boolean)? = null
     private val writes = mutableListOf<Long>()
+    private val lockWrites = mutableListOf<Long>()
+
+    private fun parkedUnlockedReport(age: Long = 5_623) =
+        approachReport(cfg.vin, System.currentTimeMillis(), age, speed = 0, engine = "engine-off") {
+            copy(
+                centralLockingStatus = "0",
+                doorLockStatusDriver = "0", doorLockStatusPassenger = "0",
+                doorLockStatusDriverRear = "0", doorLockStatusPassengerRear = "0",
+                electricParkBrakeStatus = "1",
+            )
+        }
 
     private fun parkedReport(age: Long = 14_920, speed: Int = 0) =
         approachReport(cfg.vin, System.currentTimeMillis(), age, speed)
@@ -99,6 +110,10 @@ class ApproachControllerTest {
                 unlockReply()
             } else null
         }.`when`(session).unlockOnApproach(eq(cfg.vin) ?: cfg.vin, anyLong(), any<() -> Boolean>() ?: { false })
+        doAnswer {
+            lockWrites += currentTime
+            ControlResult.CONFIRMED
+        }.`when`(session).control(eq(DkProtocol.CTRL_LOCK), anyLong(), eq(cfg.vin))
         val sensor = mock(MotionMonitor::class.java)
         doReturn(true).`when`(sensor).hasSource
         doAnswer { passive }.`when`(sensor).requiresMotionFallback
@@ -1414,5 +1429,63 @@ class ApproachControllerTest {
         arrival.onAuthenticatedDrop("CAR_A", 2_000L, 5_000L)
         arrival.onAuthenticatedLink("CAR_B", 3_000L)
         assertTrue(arrival.sample(3_200L, near = true, far = false, eligible = true, blocked = false, vin = "CAR_B"))
+    }
+
+    @Test fun walkAwayCheckSurvivesBriefRssiBounceWhileCloudReadInFlight() = exercise { controller ->
+        // Replay 09:30:29-09:30:34: trip from Home, walk away crossing -75 dBm, then a 2 dB
+        // bounce to -73 while the 265 ms cloud check is in flight.
+        controller.onTripFromHome(cfg.vin)
+        readStatus = {
+            delay(265)
+            parkedUnlockedReport(age = 5_623)
+        }
+        val walk = listOf(-70, -74, -76, -75, -74, -75, -78, -73, -71, -68, -72, -71, -71, -73, -76, -78, -79, -77, -75)
+        for (level in walk) {
+            signal = level
+            advanceTimeBy(200)
+        }
+        assertEquals(1, statusReads)
+        assertTrue(lockWrites.isEmpty())
+        // 200 ms later, while the 265 ms cloud read is still running, RSSI bounces 2 dB above -75.
+        signal = -73
+        advanceTimeBy(200)
+        // Cloud check finishes and locks even though the mid-flight sample was -73.
+        signal = -75
+        advanceTimeBy(200)
+        assertEquals(1, statusReads)
+        assertEquals(1, lockWrites.size)
+    }
+
+    @Test fun walkAwayCheckSurvivesSingleNullRssiPollDuringCloudRead() = exercise { controller ->
+        controller.onTripFromHome(cfg.vin)
+        readStatus = {
+            delay(265)
+            parkedUnlockedReport()
+        }
+        signal = -78
+        while (statusReads == 0) advanceTimeBy(200)
+        assertEquals(1, statusReads)
+        assertTrue(lockWrites.isEmpty())
+        signal = null
+        advanceTimeBy(200)
+        signal = -78
+        advanceTimeBy(200)
+        assertEquals(1, lockWrites.size)
+    }
+
+    @Test fun walkAwayCheckStillCancelsWhenWalkAwayDisabledMidFlight() = exercise { controller ->
+        controller.onTripFromHome(cfg.vin)
+        readStatus = {
+            delay(265)
+            parkedUnlockedReport()
+        }
+        signal = -78
+        while (statusReads == 0) advanceTimeBy(200)
+        assertEquals(1, statusReads)
+        assertTrue(lockWrites.isEmpty())
+        settings.value = cfg.copy(autoLockOnWalkAway = false)
+        signal = -78
+        advanceTimeBy(400)
+        assertTrue(lockWrites.isEmpty())
     }
 }
