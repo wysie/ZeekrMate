@@ -1664,4 +1664,68 @@ class ApproachControllerTest {
         assertEquals(2, statusReads)
         assertEquals(1, lockWrites.size)
     }
+
+    @Test fun followupMissingReportTime() = exercise(initialAge = 1_000) {
+        val now = System.currentTimeMillis()
+        val initial = now - 500 - 1 * 2000L
+        dashboard.value = approachReport(cfg.vin, initial, 0, speed = 35, engine = "engine-running")
+        advanceTimeBy(4_000)
+        for (i in 1..1) {
+            val at = initial + i * 2000L
+            val incoming = approachReport(cfg.vin, at, 0, speed = null, engine = null)
+            val selected = com.openzeekr.app.remote.newestVehicleReport(dashboard.value?.status, requireNotNull(incoming.status).copy(updateTime = null), at)
+            dashboard.value = incoming.copy(status = selected)
+        }
+        signal = -59
+        advanceTimeBy(4_000)
+        assertEquals(0, writes.size)
+    }
+
+    @Test fun followupRepeatedPartial() = exercise(initialAge = 1_000) {
+        val now = System.currentTimeMillis()
+        val initial = now - 500 - 3 * 40000L
+        dashboard.value = approachReport(cfg.vin, initial, 0, speed = 35, engine = "engine-running")
+        advanceTimeBy(4_000)
+        for (i in 1..3) {
+            val at = initial + i * 40000L
+            val incoming = approachReport(cfg.vin, at, 0, speed = null, engine = null)
+            val selected = com.openzeekr.app.remote.newestVehicleReport(dashboard.value?.status, requireNotNull(incoming.status), at)
+            dashboard.value = incoming.copy(status = selected)
+        }
+        signal = -59
+        advanceTimeBy(4_000)
+        assertEquals(1, writes.size)
+    }
+
+    @Test fun followupSinglePartial() = exercise(initialAge = 1_000) {
+        val now = System.currentTimeMillis()
+        val initial = now - 500 - 1 * 2000L
+        dashboard.value = approachReport(cfg.vin, initial, 0, speed = 35, engine = "engine-running")
+        advanceTimeBy(4_000)
+        for (i in 1..1) {
+            val at = initial + i * 2000L
+            val incoming = approachReport(cfg.vin, at, 0, speed = null, engine = null)
+            val selected = com.openzeekr.app.remote.newestVehicleReport(dashboard.value?.status, requireNotNull(incoming.status), at)
+            dashboard.value = incoming.copy(status = selected)
+        }
+        signal = -59
+        advanceTimeBy(4_000)
+        assertEquals(0, writes.size)
+    }
+
+    @Test fun followupStationary() = exercise(initialAge = 1_000) {
+        val now = System.currentTimeMillis()
+        val initial = now - 500 - 1 * 2000L
+        dashboard.value = approachReport(cfg.vin, initial, 0, speed = 35, engine = "engine-running")
+        advanceTimeBy(4_000)
+        for (i in 1..1) {
+            val at = initial + i * 2000L
+            val incoming = approachReport(cfg.vin, at, 0, speed = null, engine = null)
+            val selected = com.openzeekr.app.remote.newestVehicleReport(dashboard.value?.status, requireNotNull(incoming.status).let { it.copy(basicVehicleStatus = requireNotNull(it.basicVehicleStatus).copy(speed = 0)) }, at)
+            dashboard.value = incoming.copy(status = selected)
+        }
+        signal = -59
+        advanceTimeBy(4_000)
+        assertEquals(1, writes.size)
+    }
 }

@@ -22,8 +22,8 @@ android {
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 34
-        versionCode = 152
-        versionName = "0.4.62"
+        versionCode = 154
+        versionName = "0.4.63"
         // App-global secrets are baked in :core (SecretsConfig + BuildConfig live there).
     }
 

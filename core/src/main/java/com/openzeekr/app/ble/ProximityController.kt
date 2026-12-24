@@ -139,6 +139,8 @@ class ProximityController(
     private class DiscoveryWalk(val key: PassiveKeyTarget, val outsideAt: Long)
     private var discoveryWalk: DiscoveryWalk? = null
     private val arrival = ApproachArrival()
+    private val recentMotion = RecentVehicleMotion()
+    private var snapshotWatch: Job? = null
     private var departureCheck: Job? = null
     private var departureReturnCount = 0
     // Confirmed-lock loop (walk-away). Locking matters more than unlocking — never leave the car open —
@@ -150,6 +152,7 @@ class ProximityController(
     private var unconfirmedAlert: Pair<String, Long>? = null
 
     internal fun onVehicleReport(snapshot: VehicleSnapshot) {
+        recentMotion.observe(snapshot, System.currentTimeMillis())
         walkAwaySession.observeCloud(snapshot)
         if (snapshot.locked != true) return
         val warning = unconfirmedAlert ?: return
@@ -261,6 +264,10 @@ class ProximityController(
         ble.onInboundActivity = { activityWake?.complete(Unit) } // wake the unlocked idle-wait instantly
         motion.onMovingEdge = { motionWake?.complete(Unit) }      // wake the FAR-still sleep the instant you move
         Logx.d("prox", "monitor start (near/far thresholds on the keep-alive session)")
+        snapshotWatch?.cancel()
+        snapshotWatch = scope.launch {
+            proximitySnapshot.collect { recentMotion.observe(it, System.currentTimeMillis()) }
+        }
         monitorJob = scope.launch {
             combine(parkedInside, WearLinkArbiter.linkSuspended, WearLinkArbiter.generation) { inside, borrowed, generation ->
                 Triple(inside, borrowed, generation)
@@ -580,6 +587,8 @@ class ProximityController(
     }
 
     fun stop() {
+        snapshotWatch?.cancel(); snapshotWatch = null
+        recentMotion.reset()
         monitorJob?.cancel(); monitorJob = null
         resetEncounter()
         ble.onInboundActivity = null; activityWake?.complete(Unit); activityWake = null
@@ -1014,8 +1023,12 @@ class ProximityController(
                     ble.state.value != DkBleManager.State.SESSION_READY || ble.entryReportsFor(key, selected) !== reports ||
                     handedOver || lockJob?.isActive == true || parkedInside.value || rpaBusy()) return UnlockState.UNAVAILABLE
                 if (waitingSince != null && remaining() <= 0) return UnlockState.STALE
-                return vehicle.state(stage, reports.value, proximitySnapshot.value, approachMotion(evidence?.reachedDoor == true),
-                    System.currentTimeMillis(), android.os.SystemClock.elapsedRealtime(), waitingSince.takeUnless { initialLockFresh })
+                val now = System.currentTimeMillis()
+                val snap = proximitySnapshot.value
+                recentMotion.observe(snap, now)
+                return vehicle.state(stage, reports.value, snap, approachMotion(evidence?.reachedDoor == true),
+                    now, android.os.SystemClock.elapsedRealtime(), waitingSince.takeUnless { initialLockFresh },
+                    recentMotionAt = recentMotion.recentMotionAt(targetVin, now))
             }
 
             fun canUnlock(status: UnlockState): Boolean {
@@ -1144,10 +1157,14 @@ class ProximityController(
                                     recoveredSession.walkAwayReadingsFor(key)?.lockedThroughout == true &&
                                     !handedOver && lockJob?.isActive != true && !parkedInside.value && !rpaBusy()
                                 if (!valid) false else {
+                                    val now = System.currentTimeMillis()
+                                    val snap = proximitySnapshot.value
+                                    recentMotion.observe(snap, now)
                                     val st = recoveredCheck.state(
-                                        Stage.BEFORE_SEND, recoveredReports.value, proximitySnapshot.value,
-                                        approachMotion(allowStill = true), System.currentTimeMillis(),
+                                        Stage.BEFORE_SEND, recoveredReports.value, snap,
+                                        approachMotion(allowStill = true), now,
                                         android.os.SystemClock.elapsedRealtime(),
+                                        recentMotionAt = recentMotion.recentMotionAt(targetVin, now),
                                     )
                                     val effective = if (st == UnlockState.CLOUD_LOCKED) UnlockState.STALE else st
                                     if (!canUnlock(effective)) false else {

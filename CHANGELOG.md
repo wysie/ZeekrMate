@@ -3,6 +3,10 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.63
+
+- **Recent-movement tracking without mutating vehicle reports** — tracks credible movement separately with its original report timestamp (`RecentVehicleMotion`), expiring after 60 seconds or on a confirmed stationary reading, while keeping raw cloud reports intact for Home exclusion and repeated or timestamp-less partial updates.
+
 ## ZeekrMate 0.4.62
 
 - **Bluetooth key safety & walk-away fixes** — cancel an in-flight walk-away vehicle check on consecutive door-close readings (restoring departure tracking if you walk away again) or a manual door command while still tolerating brief RSSI jitter and missed polls; reject invalid-flagged zero speeds in walk-away checks; preserve recent credible movement across partial cloud reports; reject malformed `0x0111` Bluetooth receipts.

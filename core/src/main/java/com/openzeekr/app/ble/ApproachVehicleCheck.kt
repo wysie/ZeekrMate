@@ -102,7 +102,8 @@ internal class ApproachVehicleCheck(
     enum class Stage { CHECK, RECHECK, BEFORE_SEND }
 
     fun state(stage: Stage, entry: BluetoothEntryReport?, snapshot: VehicleSnapshot?,
-              moving: Boolean, now: Long, tick: Long, waitingSince: Long? = null): State {
+              moving: Boolean, now: Long, tick: Long, waitingSince: Long? = null,
+              recentMotionAt: Long? = null): State {
         val lock = entry?.lock
         // Keep recent cached telemetry for contradictions even if a later refresh failed.
         val report = snapshot?.takeIf { it.vin == vin }
@@ -136,7 +137,10 @@ internal class ApproachVehicleCheck(
         // have one-second resolution, so include the second the wait began.
         val freshBluetooth = lock != null && lock.freshAt(now) &&
             (waitingSince == null || lock.reportedAtMs / 1000 >= waitingSince / 1000)
-        val reportsMotion = recent && (basic?.speed ?: 0) > 0 && !parkedBrake
+        val priorMotion = recentMotionAt != null && recentMotionAt > 0L &&
+            now - recentMotionAt in -BluetoothLockReading.MAX_FUTURE_SKEW_MS..BluetoothLockReading.MAX_AGE_MS &&
+            !(stationary && (at == null || at >= recentMotionAt))
+        val reportsMotion = (recent && (basic?.speed ?: 0) > 0 && !parkedBrake) || priorMotion
         val result = when {
             entry == null -> State.UNAVAILABLE
             lock == null -> State.INCOMPLETE
@@ -198,5 +202,50 @@ internal fun DrivingSafetyStatusVo.doorsLocked(): Boolean? {
         "0" in locks -> false
         locks.all { it == "1" } -> true
         else -> null
+    }
+}
+
+/** Remembers the original timestamp of credible vehicle movement per VIN without mutating
+ * raw cloud reports. Cleared once a newer confirmed stationary reading arrives or after 60 s. */
+internal class RecentVehicleMotion {
+    private var vin: String? = null
+    private var movingAtMs: Long = 0L
+
+    @Synchronized
+    fun observe(snapshot: VehicleSnapshot?, now: Long) {
+        val report = snapshot?.takeIf { it.vin.isNotBlank() } ?: return
+        val status = report.status ?: return
+        val basic = status.basicVehicleStatus ?: return
+        val safety = status.additionalVehicleStatus?.drivingSafetyStatus
+        val at = status.updateTime?.takeIf {
+            it > 0L && now - it in -BluetoothLockReading.MAX_FUTURE_SKEW_MS..BluetoothLockReading.MAX_AGE_MS
+        }
+        val engineOff = basic.engineStatus?.trim().equals("engine-off", ignoreCase = true)
+        val speedExplicitlyValid = basic.speedValidity?.trim()?.lowercase() in setOf("true", "1", "valid")
+        val parkedBrake = engineOff && safety?.electricParkBrakeStatus == "1" && !speedExplicitlyValid
+        val credibleMotion = (basic.speed ?: 0) > 0 && !parkedBrake
+        if (credibleMotion && at != null) {
+            if (vin != report.vin || at > movingAtMs) {
+                vin = report.vin
+                movingAtMs = at
+            }
+        } else if (basic.hasStationaryReading && vin == report.vin && (at == null || at >= movingAtMs)) {
+            vin = null
+            movingAtMs = 0L
+        }
+    }
+
+    @Synchronized
+    fun recentMotionAt(targetVin: String, now: Long): Long? {
+        if (vin != targetVin || movingAtMs <= 0L) return null
+        return movingAtMs.takeIf {
+            now - it in -BluetoothLockReading.MAX_FUTURE_SKEW_MS..BluetoothLockReading.MAX_AGE_MS
+        }
+    }
+
+    @Synchronized
+    fun reset() {
+        vin = null
+        movingAtMs = 0L
     }
 }

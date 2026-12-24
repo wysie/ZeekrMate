@@ -22,6 +22,21 @@ class ParkedProximityZoneTest {
     private val target = ParkingTarget("driver", "account", "server", "009", listOf(home))
     private val park = ParkedProximityZone().apply { select("driver/009", listOf(home)) }
 
+    @Test fun followupHomeAfterDriving() {
+        val now = System.currentTimeMillis()
+        val prev = com.openzeekr.app.ble.approachReport("009", now, 20_000, speed = 35, engine = "engine-running")
+        val current = com.openzeekr.app.ble.approachReport("009", now, 500, speed = null, engine = "engine-off")
+        val raw = requireNotNull(current.status)
+        val incoming = raw.copy(basicVehicleStatus = requireNotNull(raw.basicVehicleStatus).copy(
+            position = com.openzeekr.app.net.model.PositionVo(home.lat, home.lng)))
+        val selected = newestVehicleReport(prev.status, incoming, now)
+        val control = ParkedProximityZone().apply { select("driver/009", listOf(home)) }
+        control.recordReport(current.copy(status = incoming), "009", now, true) { _, _ -> true }
+        assertTrue(control.inside.value)
+        park.recordReport(current.copy(status = selected), "009", now, true) { _, _ -> true }
+        assertTrue(park.inside.value)
+    }
+
     @Test fun renamingHomeKeepsThePauseButRemovingTheKeyRuleClearsIt() {
         park.recordVehicle(5_000L, moving = false, inside = true)
         park.select("driver/009", listOf(home.copy(name = "Flat")))
