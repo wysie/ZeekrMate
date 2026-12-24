@@ -3,6 +3,10 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.59
+
+- **Home-screen widget dock bar** — replaced separate shortcut boxes with a single unified rounded dock bar and concentric `10dp` bottom padding, with nested tinted pills for active/attention controls so the bar nests cleanly inside the widget's outer corners.
+
 ## ZeekrMate 0.4.58
 
 - **Quick shortcuts & home-screen widget** — shortened two-word shortcut labels (`Sentry`, `Port`, `Find`) so all 5 tiles on Vehicle Home stay the same crisp size without shrinking or truncating, and updated the Android home-screen widget to rounded tonal shortcut tiles matching the in-app Studio style.

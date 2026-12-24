@@ -218,17 +218,23 @@ private fun VehicleWidgetContent(size: DpSize, padding: Dp, buttonsPerRow: Int, 
     }
 
     if (!stacked) {
-        val capacity = ((size.width - padding * 2 - 52.dp + 4.dp).value / 52).toInt().coerceIn(1, 4)
-        Row(card.padding(horizontal = padding, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        val capacity = ((size.width - padding * 2 - 58.dp).value / 44).toInt().coerceIn(1, 4)
+        Row(card.padding(horizontal = padding, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(GlanceModifier.defaultWeight().fillMaxHeight().clickable(openApp), verticalAlignment = Alignment.CenterVertically) {
                 Text(battery, maxLines = 1, style = TextStyle(color = colors.text, fontWeight = FontWeight.Bold,
                     fontSize = if (size.width < 160.dp) 18.sp else 22.sp))
                 if (size.width >= 184.dp) Text(feedback ?: range ?: name, maxLines = 1,
                     style = TextStyle(color = colors.muted, fontSize = 10.sp))
             }
-            shortcuts.take(capacity).forEach { shortcut ->
-                if (size.width >= 124.dp) Spacer(GlanceModifier.width(6.dp))
-                ShortcutButton(shortcut, colors, selection, GlanceModifier.width(46.dp))
+            if (size.width >= 124.dp) Spacer(GlanceModifier.width(8.dp))
+            Row(
+                GlanceModifier.background(colors.surface).cornerRadius(16.dp).padding(3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                shortcuts.take(capacity).forEachIndexed { index, shortcut ->
+                    if (index > 0) Spacer(GlanceModifier.width(2.dp))
+                    ShortcutButton(shortcut, colors, selection, GlanceModifier.width(42.dp))
+                }
             }
         }
         return
@@ -270,7 +276,7 @@ private fun VehicleWidgetContent(size: DpSize, padding: Dp, buttonsPerRow: Int, 
     val captionSize = if (denseHeader) 10.sp else 11.sp
 
     val topPadding = when { denseHeader -> 2.dp; shortHeader || rich -> 4.dp; else -> 8.dp }
-    Column(card.padding(start = padding, end = padding, top = topPadding, bottom = if (denseHeader) 2.dp else 4.dp)) {
+    Column(card.padding(start = padding, end = padding, top = topPadding, bottom = if (denseHeader) 6.dp else 10.dp)) {
         Row(GlanceModifier.fillMaxWidth().defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
             Column(GlanceModifier.defaultWeight().clickable(openApp), verticalAlignment = Alignment.CenterVertically) {
                 Text(name, maxLines = 1, style = TextStyle(color = colors.text, fontWeight = FontWeight.Medium,
@@ -338,7 +344,7 @@ private fun VehicleWidgetContent(size: DpSize, padding: Dp, buttonsPerRow: Int, 
         }
         if (rich) {
             // Both states occupy one caption line, leaving the same height for the car.
-            Row(GlanceModifier.fillMaxWidth().clickable(openApp).padding(bottom = 1.dp)) {
+            Row(GlanceModifier.fillMaxWidth().clickable(openApp).padding(bottom = 3.dp)) {
                 Text(feedback.orEmpty(), modifier = GlanceModifier.defaultWeight(), maxLines = 1,
                     style = TextStyle(color = colors.text, fontSize = captionSize))
                 if (caption != null && (feedback == null || size.width >= 360.dp)) {
@@ -380,10 +386,13 @@ private fun VehicleArtwork(cfg: SecretsConfig, selection: WidgetSelection, ident
 
 @Composable
 private fun ShortcutRow(shortcuts: List<QuickControl>, colors: WidgetColors, selection: WidgetSelection) {
-    Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        GlanceModifier.fillMaxWidth().background(colors.surface).cornerRadius(16.dp).padding(3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         shortcuts.forEachIndexed { index, shortcut ->
             Row(GlanceModifier.defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
-                if (index > 0) Spacer(GlanceModifier.width(6.dp))
+                if (index > 0) Spacer(GlanceModifier.width(2.dp))
                 ShortcutButton(shortcut, colors, selection, GlanceModifier.defaultWeight())
             }
         }
@@ -425,7 +434,7 @@ private fun ShortcutButton(shortcut: QuickControl, colors: WidgetColors, selecti
         ControlTone.ACTIVE -> colors.accentTint
         ControlTone.GOOD -> colors.goodTint
         ControlTone.WARNING -> colors.warningTint
-        ControlTone.IDLE -> colors.surface
+        ControlTone.IDLE -> null
     }
     val tint = when (shortcut.tone) {
         ControlTone.ACTIVE -> colors.accent
@@ -433,13 +442,14 @@ private fun ShortcutButton(shortcut: QuickControl, colors: WidgetColors, selecti
         ControlTone.WARNING -> colors.warning
         ControlTone.IDLE -> colors.text
     }
+    val base = modifier.height(36.dp).cornerRadius(13.dp)
     Box(
-        modifier.height(44.dp).cornerRadius(12.dp).background(bg).clickable(action),
+        (if (bg != null) base.background(bg) else base).clickable(action),
         contentAlignment = Alignment.Center,
     ) {
         Image(
             ImageProvider(shortcut.icon), description,
-            modifier = GlanceModifier.size(21.dp), colorFilter = ColorFilter.tint(tint),
+            modifier = GlanceModifier.size(20.dp), colorFilter = ColorFilter.tint(tint),
         )
     }
 }
