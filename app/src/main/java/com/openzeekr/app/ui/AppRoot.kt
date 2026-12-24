@@ -347,7 +347,7 @@ internal fun AppRoot(
                     }
                     Row(
                         Modifier.fillMaxWidth().background(barColor)
-                            .statusBarsPadding().padding(start = if (studio) 20.dp else 16.dp, end = 12.dp, top = if (studio) 5.dp else 6.dp, bottom = 8.dp),
+                            .statusBarsPadding().padding(start = if (studio) 20.dp else 16.dp, end = 12.dp, top = if (studio) 4.dp else 6.dp, bottom = if (studio) 2.dp else 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (!studio) {
@@ -409,29 +409,45 @@ internal fun AppRoot(
                             if (!studio) Text(if (cfg.vin.isNotBlank()) stringResource(R.string.nav_vin_masked, cfg.vin.takeLast(3)) else stringResource(R.string.nav_name_your_car_hint),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        // Notifications bell with unread-count badge. A rounded pill that always shows the number
-                        // (grows for 2-3 digits), ringed in the bar's surface colour so it reads cleanly over the
-                        // bell, and nudged onto the icon's top-right corner. Caps at "99+".
+                        // Notifications bell with unread indicator. In Studio mode, show a calm accent dot instead
+                        // of a loud red counter so stale history doesn't look like an active fault; the exact count
+                        // remains in accessibility description and inside InboxScreen.
+                        val messagesLabel = stringResource(R.string.nav_messages_cd)
+                        val unreadCap = stringResource(R.string.nav_unread_cap)
+                        val unreadLabel = if (unread > 99) unreadCap else "$unread"
                         Box {
                             Icon(
-                                Icons.Filled.NotificationsNone, stringResource(R.string.nav_messages_cd), tint = MaterialTheme.colorScheme.onSurface,
+                                Icons.Filled.NotificationsNone,
+                                if (unread > 0) "$messagesLabel ($unreadLabel)" else messagesLabel,
+                                tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) { showInbox = true }.padding(12.dp),
                             )
                             if (unread > 0) {
-                                Box(
-                                    Modifier.align(Alignment.TopEnd)
-                                        .offset(x = 3.dp, y = (-1).dp)
-                                        .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
-                                        .clip(RoundedCornerShape(9.dp))
-                                        .background(Brand.crit)
-                                        .border(1.5.dp, barColor, RoundedCornerShape(9.dp))
-                                        .padding(horizontal = 4.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        if (unread > 99) stringResource(R.string.nav_unread_cap) else "$unread",
-                                        color = if (studio) Brand.onCrit else Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                                if (studio) {
+                                    Box(
+                                        Modifier.align(Alignment.TopEnd)
+                                            .offset(x = (-10).dp, y = 10.dp)
+                                            .size(9.dp)
+                                            .clip(CircleShape)
+                                            .background(Brand.accent)
+                                            .border(1.5.dp, barColor, CircleShape),
                                     )
+                                } else {
+                                    Box(
+                                        Modifier.align(Alignment.TopEnd)
+                                            .offset(x = 3.dp, y = (-1).dp)
+                                            .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
+                                            .clip(RoundedCornerShape(9.dp))
+                                            .background(Brand.crit)
+                                            .border(1.5.dp, barColor, RoundedCornerShape(9.dp))
+                                            .padding(horizontal = 4.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            unreadLabel,
+                                            color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                                        )
+                                    }
                                 }
                             }
                         }

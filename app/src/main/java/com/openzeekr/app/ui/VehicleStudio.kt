@@ -3,11 +3,13 @@ package com.openzeekr.app.ui
 import com.openzeekr.app.net.model.FindCarMode
 import com.openzeekr.app.net.model.WindowState
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.Canvas
@@ -31,7 +33,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -146,9 +150,12 @@ internal class StudioHomeState(
     val speedUnit: String,
     val acOn: Boolean?,
     val acHeating: Boolean,
+    val climateBusy: Boolean = false,
+    val canToggleClimate: Boolean = false,
     val cabinTemp: String?,
     val windowState: WindowState,
     val trunkOpen: Boolean,
+    val trunkAttention: Boolean = trunkOpen,
     val trunkStatus: String,
     val findCarModes: Set<FindCarMode>,
     val showFindTiles: Boolean = true,
@@ -167,6 +174,7 @@ internal class StudioHomeState(
 internal class StudioHomeActions(
     val onRefresh: () -> Unit,
     val onClimate: () -> Unit,
+    val onClimateToggle: (() -> Unit)? = null,
     val onCharge: () -> Unit,
     val onWindows: () -> Unit,
     val onTrunk: () -> Unit,
@@ -179,40 +187,130 @@ internal class StudioHomeActions(
 
 @Composable
 internal fun StudioHome(s: StudioHomeState, a: StudioHomeActions, shortcuts: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         StudioHeroCard(s, a.onChargeLimit, a.onCharge, a.onRefresh)
         shortcuts()
 
-        val climateColor = if (s.acOn != true) Brand.muted else if (s.acHeating) Brand.energy else Brand.accent
+        val climateActive = s.acOn == true
+        val climateColor = if (!climateActive) Brand.muted else if (s.acHeating) Brand.energy else Brand.accent
         val chargeStatus = when {
             s.charging -> R.string.vehicle_charging
             s.plugged == true -> R.string.vehicle_status_plugged_in
             s.plugged == false -> R.string.vehicle_status_unplugged
             else -> R.string.vehicle_status_unknown
         }
-        Column(Modifier.fillMaxWidth().cardSurface().padding(horizontal = 14.dp, vertical = 4.dp)) {
-            StudioNavRow(
-                stringResource(R.string.vehicle_climate),
-                icon = ImageVector.vectorResource(if (s.acOn == true) R.drawable.ic_widget_climate else R.drawable.ic_widget_climate_off),
-                value = listOfNotNull(s.cabinTemp, stringResource(climatePowerLabel(s.acOn)))
-                    .joinToString(stringResource(R.string.vehicle_join_dot)),
-                valueColor = climateColor, onClick = a.onClimate,
+        val dot = stringResource(R.string.vehicle_join_dot)
+        val chargeSubtitle = listOfNotNull(
+            stringResource(chargeStatus),
+            s.chargeLimitPct?.let { chargeLimitLabel(it) },
+        ).joinToString(dot)
+        val windowsAttention = s.windowState == WindowState.OPEN || s.windowState == WindowState.VENTING
+        val drawerShape = RoundedCornerShape(20.dp)
+        val drawerBorder = if (Brand.isDark) Brand.line.copy(alpha = 0.55f) else Brand.cardBorder
+
+        Column(
+            Modifier.fillMaxWidth()
+                .clip(drawerShape)
+                .background(Brand.surface)
+                .border(1.dp, drawerBorder, drawerShape)
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+        ) {
+            val haptic = LocalHapticFeedback.current
+            StudioControlRow(
+                title = stringResource(R.string.vehicle_climate),
+                subtitle = listOfNotNull(s.cabinTemp, stringResource(climatePowerLabel(s.acOn))).joinToString(dot),
+                icon = ImageVector.vectorResource(if (climateActive) R.drawable.ic_widget_climate else R.drawable.ic_widget_climate_off),
+                badgeColor = if (climateActive) climateColor else Brand.accent,
+                badgeHighlighted = climateActive,
+                subtitleColor = climateColor,
+                onClick = a.onClimate,
+                trailing = if (s.canToggleClimate && s.acOn != null && a.onClimateToggle != null) {
+                    {
+                        val toggleColor = if (climateActive) climateColor else Brand.accent
+                        val toggleBg by animateColorAsState(
+                            if (climateActive) Brand.tint(toggleColor) else Brand.surface2,
+                            label = "climateToggleBg",
+                        )
+                        val toggleEdge by animateColorAsState(
+                            if (climateActive) toggleColor.copy(alpha = 0.45f) else Brand.line.copy(alpha = 0.7f),
+                            label = "climateToggleEdge",
+                        )
+                        val toggleCd = stringResource(if (climateActive) R.string.vehicle_climate_stop else R.string.vehicle_climate_start)
+                        Box(
+                            Modifier.size(48.dp).clip(CircleShape)
+                                .clickable(enabled = !s.climateBusy, role = Role.Button) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    a.onClimateToggle.invoke()
+                                }
+                                .semantics { contentDescription = toggleCd },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                Modifier.size(34.dp).clip(CircleShape)
+                                    .background(toggleBg)
+                                    .border(1.dp, toggleEdge, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (s.climateBusy) {
+                                    CircularProgressIndicator(Modifier.size(16.dp), color = toggleColor, strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Filled.PowerSettingsNew, null, tint = toggleColor, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                } else null,
             )
             StudioDivider()
-            StudioNavRow(stringResource(R.string.vehicle_charging), icon = Icons.Filled.Bolt,
-                value = stringResource(chargeStatus), valueColor = if (s.charging) Brand.energy else Brand.muted, onClick = a.onCharge)
+            StudioControlRow(
+                title = stringResource(R.string.vehicle_charging),
+                subtitle = chargeSubtitle,
+                icon = Icons.Filled.Bolt,
+                badgeColor = if (s.charging) Brand.good else Brand.accent,
+                badgeHighlighted = s.charging || s.plugged == true,
+                subtitleColor = when {
+                    s.charging -> Brand.good
+                    s.plugged == true -> Brand.accent
+                    else -> Brand.muted
+                },
+                onClick = a.onCharge,
+            )
             StudioDivider()
-            StudioNavRow(stringResource(R.string.vehicle_label_windows), icon = OzIcons.CarWindow,
-                value = stringResource(s.windowState.label), valueColor = if (s.windowState == WindowState.OPEN || s.windowState == WindowState.VENTING) Brand.energy else Brand.muted,
-                onClick = a.onWindows)
+            StudioControlRow(
+                title = stringResource(R.string.vehicle_label_windows),
+                subtitle = stringResource(s.windowState.label),
+                icon = OzIcons.CarWindow,
+                badgeColor = Brand.energy,
+                badgeHighlighted = windowsAttention,
+                subtitleColor = if (windowsAttention) Brand.energy else Brand.muted,
+                onClick = a.onWindows,
+            )
             StudioDivider()
-            StudioNavRow(stringResource(R.string.vehicle_trunk),
+            StudioControlRow(
+                title = stringResource(R.string.vehicle_trunk),
+                subtitle = s.trunkStatus,
                 icon = ImageVector.vectorResource(if (s.trunkOpen) R.drawable.ic_widget_trunk_open else R.drawable.ic_widget_trunk),
-                value = s.trunkStatus, valueColor = if (s.trunkOpen) Brand.energy else Brand.muted, onClick = a.onTrunk)
+                badgeColor = Brand.energy,
+                badgeHighlighted = s.trunkAttention,
+                subtitleColor = if (s.trunkAttention) Brand.energy else Brand.muted,
+                onClick = a.onTrunk,
+            )
             if (s.hasFridge) {
                 StudioDivider()
-                StudioNavRow(stringResource(R.string.vehicle_fridge), icon = Icons.Filled.Kitchen,
-                    value = stringResource(when (s.fridgeOn) { true -> R.string.vehicle_state_on; false -> R.string.vehicle_fridge_off; null -> R.string.vehicle_status_unknown }), onClick = a.onFridge)
+                val fridgeActive = s.fridgeOn == true
+                StudioControlRow(
+                    title = stringResource(R.string.vehicle_fridge),
+                    subtitle = stringResource(when (s.fridgeOn) {
+                        true -> R.string.vehicle_state_on
+                        false -> R.string.vehicle_fridge_off
+                        null -> R.string.vehicle_status_unknown
+                    }),
+                    icon = Icons.Filled.Kitchen,
+                    badgeColor = Brand.accent,
+                    badgeHighlighted = fridgeActive,
+                    subtitleColor = if (fridgeActive) Brand.accent else Brand.muted,
+                    onClick = a.onFridge,
+                )
             }
         }
 
@@ -247,6 +345,54 @@ internal fun StudioHome(s: StudioHomeState, a: StudioHomeActions, shortcuts: @Co
     }
 }
 
+@Composable
+private fun StudioControlRow(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    badgeColor: Color,
+    badgeHighlighted: Boolean,
+    subtitleColor: Color,
+    onClick: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val badgeShape = RoundedCornerShape(11.dp)
+    val badgeFill by animateColorAsState(
+        if (badgeHighlighted) Brand.tint(badgeColor) else Brand.surface2,
+        label = "ctrlBadgeFill",
+    )
+    val badgeEdge by animateColorAsState(
+        if (badgeHighlighted) badgeColor.copy(alpha = 0.34f) else Color.Transparent,
+        label = "ctrlBadgeEdge",
+    )
+    val iconTint by animateColorAsState(
+        if (badgeHighlighted) badgeColor else Brand.text,
+        label = "ctrlBadgeTint",
+    )
+    Row(
+        Modifier.fillMaxWidth()
+            .heightIn(min = 58.dp)
+            .clip(MaterialTheme.shapes.small)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            Modifier.size(36.dp).clip(badgeShape).background(badgeFill).border(1.dp, badgeEdge, badgeShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, null, tint = iconTint, modifier = Modifier.size(20.dp))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Brand.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = subtitleColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        trailing?.invoke()
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Brand.faint, modifier = Modifier.size(20.dp))
+    }
+}
+
 // ---------------------------------------------------------------------------------------------- hero
 
 @Composable
@@ -269,6 +415,14 @@ private fun StudioHeroCard(s: StudioHomeState, onChargeLimit: (Int) -> Unit, onC
     val dash = stringResource(R.string.vehicle_dash)
     var previewLimit by remember { mutableStateOf<Int?>(null) }
     var rotated by rememberSaveable(s.heroPack) { mutableStateOf(false) }
+    val ambientTarget = when {
+        s.charging -> Brand.neon
+        s.acOn == true && s.acHeating -> Brand.energy
+        s.acOn == true -> Brand.accent
+        else -> lerp(Color(0xFF96ACC4), s.paint.color, 0.55f)
+    }
+    val ambientGlow by animateColorAsState(ambientTarget, tween(600), label = "studioStageGlow")
+
     Column(Modifier.fillMaxWidth()) {
         val motionStatus = when {
             s.charging -> stringResource(R.string.vehicle_charging)
@@ -280,21 +434,58 @@ private fun StudioHeroCard(s: StudioHomeState, onChargeLimit: (Int) -> Unit, onC
         val battery = s.soc?.let { stringResource(R.string.vehicle_pct, fmt(it)) } ?: dash
         val range = s.range ?: dash
         val summary = stringResource(R.string.design_energy_summary, battery, range)
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(
-                role = Role.Button, onClickLabel = stringResource(R.string.vehicle_charge_limit_target),
-            ) { expanded = !expanded }.semantics { contentDescription = summary },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        val dot = stringResource(R.string.vehicle_join_dot)
+        val reportText = listOfNotNull(motionStatus, if (expanded) s.detailedStatus else s.statusLine).joinToString(dot)
+
+        Column(
+            Modifier.fillMaxWidth()
+                .clip(MaterialTheme.shapes.small)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = stringResource(R.string.vehicle_charge_limit_target),
+                ) { expanded = !expanded },
         ) {
-            BatteryGlyph(s.soc, if (s.charging) Brand.good else Brand.muted)
-            Text(battery, color = Brand.text, fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
-            Text(stringResource(R.string.vehicle_join_dot).trim(), color = Brand.faint)
-            Text(range, color = Brand.text, fontSize = 20.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-            Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, tint = Brand.muted, modifier = Modifier.size(18.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(
+                    Modifier.weight(1f)
+                        .heightIn(min = 48.dp)
+                        .semantics(mergeDescendants = true) { contentDescription = summary }
+                        .padding(vertical = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        BatteryGlyph(s.soc, if (s.charging) Brand.good else Brand.muted)
+                        Text(battery, color = Brand.text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                        Text(range, color = Brand.muted, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Icon(
+                            if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            null, tint = Brand.faint, modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    if (reportText.isNotBlank()) {
+                        Text(
+                            reportText, color = Brand.muted, fontSize = 12.5.sp,
+                            maxLines = if (expanded) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                VehicleReadButton(onRefresh)
+            }
+
+            AnimatedVisibility(
+                visible = !expanded && s.pendingChargeLimit == null && s.soc != null,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                SlimSocBar(
+                    soc = s.soc,
+                    limitPct = s.chargeLimitPct,
+                    charging = s.charging,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp),
+                )
+            }
         }
-        VehicleReportRow(listOfNotNull(motionStatus, if (expanded) s.detailedStatus else s.statusLine)
-            .joinToString(stringResource(R.string.vehicle_join_dot)), onRefresh)
+
         AnimatedVisibility(
             visible = expanded || s.pendingChargeLimit != null,
             enter = expandVertically() + fadeIn(),
@@ -322,6 +513,27 @@ private fun StudioHeroCard(s: StudioHomeState, onChargeLimit: (Int) -> Unit, onC
         }
 
         Box(Modifier.fillMaxWidth()) {
+            if (Brand.isDark) {
+                Canvas(Modifier.matchParentSize()) {
+                    val rx = size.width * 0.52f
+                    val ry = size.height * 0.56f
+                    val cx = size.width * 0.5f
+                    val cy = size.height * 0.52f
+                    if (rx > 0f && ry > 0f) {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                0f to ambientGlow.copy(alpha = 0.14f),
+                                0.55f to ambientGlow.copy(alpha = 0.05f),
+                                1f to Color.Transparent,
+                                center = Offset(cx, cy),
+                                radius = maxOf(rx, ry),
+                            ),
+                            radius = maxOf(rx, ry),
+                            center = Offset(cx, cy),
+                        )
+                    }
+                }
+            }
             when {
                 s.loading -> Box(Modifier.fillMaxWidth().aspectRatio(2f), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(Modifier.size(30.dp), color = Brand.muted, strokeWidth = 3.dp)
@@ -330,6 +542,7 @@ private fun StudioHeroCard(s: StudioHomeState, onChargeLimit: (Int) -> Unit, onC
                     s.heroPack, s.paint.color, s.heroStatus, s.heroFx,
                     showRotationHint = !rotated, onRotate = { rotated = true },
                     displayScale = if (s.model.key == "009" && !s.heroPack.endsWith("/orbit")) 1.10f else 1f,
+                    ambientColor = ambientGlow,
                 )
                 else -> {
                     StaticVehicleArtwork(s.model, Modifier.fillMaxWidth().padding(horizontal = 6.dp).aspectRatio(2f))
@@ -340,6 +553,43 @@ private fun StudioHeroCard(s: StudioHomeState, onChargeLimit: (Int) -> Unit, onC
 
         if (s.charging) {
             ChargingStrip(s.powerKw, s.phases, s.chargeAmps, s.chargeVolts, s.timeToFullMin, s.chargeLimitPct)
+        }
+    }
+}
+
+@Composable
+private fun SlimSocBar(soc: Float?, limitPct: Float?, charging: Boolean, modifier: Modifier = Modifier) {
+    val track = if (Brand.isDark) Brand.line.copy(alpha = 0.65f) else Brand.surface2
+    val startColor = if (charging) Brand.good else Brand.accent
+    val endColor = if (charging) Brand.neon else Brand.good
+    val tickColor = Brand.text.copy(alpha = 0.85f)
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    Canvas(modifier.height(10.dp)) {
+        val barH = 4.5.dp.toPx()
+        val y = (size.height - barH) / 2f
+        val r = CornerRadius(barH / 2f)
+        drawRoundRect(track, topLeft = Offset(0f, y), size = Size(size.width, barH), cornerRadius = r)
+        val f = ((soc ?: 0f) / 100f).coerceIn(0f, 1f)
+        if (f > 0f) {
+            val fillW = size.width * f
+            val left = if (rtl) size.width - fillW else 0f
+            val brush = Brush.horizontalGradient(
+                colors = if (rtl) listOf(endColor, startColor) else listOf(startColor, endColor),
+                startX = left, endX = left + fillW,
+            )
+            drawRoundRect(brush, topLeft = Offset(left, y), size = Size(fillW, barH), cornerRadius = r)
+        }
+        if (limitPct != null) {
+            val lf = (limitPct / 100f).coerceIn(0f, 1f)
+            val tickW = 2.dp.toPx()
+            val tx = (if (rtl) size.width * (1f - lf) else size.width * lf)
+                .coerceIn(tickW / 2f, size.width - tickW / 2f)
+            drawRoundRect(
+                tickColor,
+                topLeft = Offset(tx - tickW / 2f, 0f),
+                size = Size(tickW, size.height),
+                cornerRadius = CornerRadius(tickW / 2f),
+            )
         }
     }
 }

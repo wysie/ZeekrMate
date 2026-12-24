@@ -3,6 +3,7 @@ package com.openzeekr.app.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -411,6 +412,7 @@ fun Hero3d(
     showRotationHint: Boolean = false,
     onRotate: () -> Unit = {},
     displayScale: Float = 1f,
+    ambientColor: Color = POOL_COLOR,
 ) {
     val ctx = LocalContext.current.applicationContext
     val orbitView = modelKey.endsWith("/orbit")
@@ -427,12 +429,12 @@ fun Hero3d(
         }
     }
     Box(modifier.fillMaxWidth().padding(horizontal = 6.dp)
-        .padding(top = if (orbitView) 12.dp else 0.dp, bottom = if (orbitView) 6.dp else 0.dp)
+        .padding(top = if (orbitView) 4.dp else 0.dp, bottom = if (orbitView) 4.dp else 0.dp)
         .aspectRatio(if (orbitView) 1.45f else 2f), contentAlignment = Alignment.Center) {
         val p = pack
         if (p == null) CircularProgressIndicator(Modifier.size(30.dp), color = Brand.muted, strokeWidth = 3.dp)
         else {
-            Hero3dCanvas(p, status, fx, spin, displayScale, onRotate)
+            Hero3dCanvas(p, status, fx, spin, displayScale, ambientColor, onRotate)
             if (showRotationHint && p.orbit == null && spin.any { it != null }) {
                 Text(stringResource(R.string.design_rotate), color = Brand.muted, fontSize = 12.sp,
                     modifier = Modifier.align(Alignment.BottomCenter))
@@ -445,16 +447,20 @@ private val POOL_COLOR = Color(0xFF96ACC4)
 private val POOL_FALLOFF = listOf(0f to 1f, 0.45f to 0.92f, 0.70f to 0.50f, 0.88f to 0.15f, 1f to 0f)
 
 /** One elliptical glow, brightest in the middle and gone at its edge. */
-private fun DrawScope.lightPool(cx: Float, cy: Float, rx: Float, ry: Float, alpha: Float) {
+private fun DrawScope.lightPool(cx: Float, cy: Float, rx: Float, ry: Float, alpha: Float, color: Color = POOL_COLOR) {
     if (rx <= 0f || ry <= 0f || alpha <= 0f) return
-    val stops = POOL_FALLOFF.map { (t, a) -> t to POOL_COLOR.copy(alpha = a * alpha) }.toTypedArray()
+    val stops = POOL_FALLOFF.map { (t, a) -> t to color.copy(alpha = a * alpha) }.toTypedArray()
     withTransform({ translate(cx, cy); scale(1f, ry / rx, pivot = Offset.Zero) }) {
         drawCircle(Brush.radialGradient(*stops, center = Offset.Zero, radius = rx), radius = rx, center = Offset.Zero)
     }
 }
 
 @Composable
-private fun Hero3dCanvas(p: H3Pack, status: Hero3dStatus, fx: Hero3dFx, spin: List<H3Layer?>, displayScale: Float, onRotate: () -> Unit) {
+private fun Hero3dCanvas(
+    p: H3Pack, status: Hero3dStatus, fx: Hero3dFx, spin: List<H3Layer?>, displayScale: Float,
+    ambientColor: Color, onRotate: () -> Unit,
+) {
+    val poolColor by animateColorAsState(ambientColor, tween(600), label = "heroPoolColor")
     val notifyRotation by rememberUpdatedState(onRotate)
     @Composable
     fun part(name: String, open: Boolean, ms: Int = 900): Float {
@@ -583,9 +589,9 @@ private fun Hero3dCanvas(p: H3Pack, status: Hero3dStatus, fx: Hero3dFx, spin: Li
                 val ch = p.carBottom - p.carTop
                 val maxRx = min(cx, p.w - cx)          // keep both glows inside the canvas so they never end in an edge
                 val backY = p.carTop + 0.45f * ch
-                lightPool(cx, backY, min(0.70f * cw, maxRx), min(0.95f * ch, min(backY, p.h - backY)), 0.30f * pool)
+                lightPool(cx, backY, min(0.70f * cw, maxRx), min(0.95f * ch, min(backY, p.h - backY)), 0.32f * pool, poolColor)
                 val floorY = p.carBottom - 0.05f * ch
-                lightPool(cx, floorY, min(0.62f * cw, maxRx), min(0.24f * ch, p.h - floorY), 0.24f * pool)
+                lightPool(cx, floorY, min(0.62f * cw, maxRx), min(0.24f * ch, p.h - floorY), 0.26f * pool, poolColor)
             }
             if (orbit != null && frame !== p.body) {
                 layer(frame)

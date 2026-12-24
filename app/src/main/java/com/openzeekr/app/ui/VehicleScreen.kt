@@ -552,6 +552,28 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
             }
         }
     }
+    fun toggleClimateQuick() {
+        val vehicle = selection ?: return
+        val active = acOn ?: return
+        if (WidgetSelection.from(deps.config.current()) != vehicle || shortcutBusy != null) return
+        shortcutBusy = VehicleShortcut.CLIMATE
+        scope.launch {
+            try {
+                val cmd = if (active) Command.AC_OFF else Command.AC_ON
+                val result = runShortcutCommand(ctx, deps, vehicle, cmd, targetTemp)
+                if (WidgetSelection.from(deps.config.current()) != vehicle) return@launch
+                when (result) {
+                    is CallResult.Err -> snackbar(result.message)
+                    is CallResult.Ok -> {
+                        snackbar(ctx.getString(result.value))
+                        QuickActionWidget.refreshAll(ctx)
+                    }
+                }
+            } finally {
+                shortcutBusy = null
+            }
+        }
+    }
     // What the rendered hero car shows. The pack's camera looks at the car's RIGHT-hand side ("near"). Which
     // doors those are depends on the steering side: the cloud config says so when it can
     // (VehicleInfo.rightHandDrive), otherwise we go by the account's country.
@@ -642,9 +664,13 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
                     pendingChargeLimit = pendingChargeLimit,
                     driving = driving, speed = heroSpeed, speedUnit = heroSpeedUnit,
                     acOn = acOn, acHeating = acHeating,
+                    climateBusy = shortcutBusy == VehicleShortcut.CLIMATE,
+                    canToggleClimate = acOn != null && availableControls.any { it.id == VehicleShortcut.CLIMATE },
                     cabinTemp = Units.temp(climate?.interiorTemp, cfg.tempUnit, locale),
                     windowState = windowState,
-                    trunkOpen = trunkOpen, trunkStatus = trunkStatus,
+                    trunkOpen = trunkOpen,
+                    trunkAttention = trunkOpen || trunk.locked == false,
+                    trunkStatus = trunkStatus,
                     findCarModes = findModes,
                     showFindTiles = controls.none { it.id == VehicleShortcut.FIND },
                     hasFrunk = caps.frunk, hasFridge = caps.fridge, fridgeOn = fridgeOn,
@@ -658,6 +684,7 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
                 StudioHomeActions(
                     onRefresh = deps.vehicleState.foregroundRefresh::requestAll,
                     onClimate = { showClimate = true },
+                    onClimateToggle = ::toggleClimateQuick,
                     onCharge = { showCharge = true },
                     onWindows = { showWindows = true },
                     onTrunk = { showTrunk = true },
