@@ -135,13 +135,26 @@ private class WidgetColors(theme: String) {
         return if (day == night) ColorProvider(day) else androidx.glance.color.ColorProvider(day, night)
     }
 
+    private fun blend(a: Color, b: Color, t: Float) = Color(
+        a.red + (b.red - a.red) * t,
+        a.green + (b.green - a.green) * t,
+        a.blue + (b.blue - a.blue) * t,
+        1f,
+    )
+    private fun tint(get: (Palette) -> Color): ColorProvider =
+        color { p -> blend(p.surface, get(p), if (p.dark) 0.18f else 0.12f) }
+
     val card = color { it.bg }
+    val surface = color { it.surface }
     val line = color { it.line }
     val text = color { it.text }
     val muted = color { it.muted }
     val accent = color { it.accent }
     val good = color { it.good }
     val warning = color { it.energy }
+    val accentTint = tint { it.accent }
+    val goodTint = tint { it.good }
+    val warningTint = tint { it.energy }
 }
 
 @Composable
@@ -214,8 +227,8 @@ private fun VehicleWidgetContent(size: DpSize, padding: Dp, buttonsPerRow: Int, 
                     style = TextStyle(color = colors.muted, fontSize = 10.sp))
             }
             shortcuts.take(capacity).forEach { shortcut ->
-                if (size.width >= 124.dp) ShortcutSeparator(colors)
-                ShortcutButton(shortcut, colors, selection, GlanceModifier.width(48.dp))
+                if (size.width >= 124.dp) Spacer(GlanceModifier.width(6.dp))
+                ShortcutButton(shortcut, colors, selection, GlanceModifier.width(46.dp))
             }
         }
         return
@@ -370,17 +383,10 @@ private fun ShortcutRow(shortcuts: List<QuickControl>, colors: WidgetColors, sel
     Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         shortcuts.forEachIndexed { index, shortcut ->
             Row(GlanceModifier.defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
-                if (index > 0) ShortcutSeparator(colors)
+                if (index > 0) Spacer(GlanceModifier.width(6.dp))
                 ShortcutButton(shortcut, colors, selection, GlanceModifier.defaultWeight())
             }
         }
-    }
-}
-
-@Composable
-private fun ShortcutSeparator(colors: WidgetColors) {
-    Box(GlanceModifier.width(4.dp).height(24.dp), contentAlignment = Alignment.Center) {
-        Box(GlanceModifier.width(1.dp).height(24.dp).background(colors.line)) {}
     }
 }
 
@@ -415,15 +421,25 @@ private fun ShortcutButton(shortcut: QuickControl, colors: WidgetColors, selecti
     } else {
         context.getString(R.string.widget_shortcut_description, shortcut.state, shortcut.actionLabel)
     }
-    Box(modifier.height(48.dp).clickable(action), contentAlignment = Alignment.Center) {
+    val bg = when (shortcut.tone) {
+        ControlTone.ACTIVE -> colors.accentTint
+        ControlTone.GOOD -> colors.goodTint
+        ControlTone.WARNING -> colors.warningTint
+        ControlTone.IDLE -> colors.surface
+    }
+    val tint = when (shortcut.tone) {
+        ControlTone.ACTIVE -> colors.accent
+        ControlTone.GOOD -> colors.good
+        ControlTone.WARNING -> colors.warning
+        ControlTone.IDLE -> colors.text
+    }
+    Box(
+        modifier.height(44.dp).cornerRadius(12.dp).background(bg).clickable(action),
+        contentAlignment = Alignment.Center,
+    ) {
         Image(
             ImageProvider(shortcut.icon), description,
-            modifier = GlanceModifier.size(22.dp), colorFilter = ColorFilter.tint(when (shortcut.tone) {
-                ControlTone.ACTIVE -> colors.accent
-                ControlTone.GOOD -> colors.good
-                ControlTone.WARNING -> colors.warning
-                ControlTone.IDLE -> colors.muted
-            }),
+            modifier = GlanceModifier.size(21.dp), colorFilter = ColorFilter.tint(tint),
         )
     }
 }

@@ -110,8 +110,12 @@ internal fun SavedLocationsScreen(
     }
 
     StudioPage(modifier) {
-        Text(stringResource(if (locations.isEmpty()) R.string.locations_empty else R.string.locations_hint),
-            style = MaterialTheme.typography.bodyMedium, color = Brand.muted)
+        if (locations.isEmpty()) {
+            PagesEmptyCard(Icons.Filled.LocationOn, stringResource(R.string.saved_locations),
+                stringResource(R.string.locations_empty))
+        } else {
+            Text(stringResource(R.string.locations_hint), style = MaterialTheme.typography.bodyMedium, color = Brand.muted)
+        }
         locations.forEach { place ->
             key(place.zone) {
                 LocationCard(place, supportsSentry, canEdit = !locating, onEdit = {
@@ -152,14 +156,15 @@ private fun LocationCard(
 ) {
     val zone = place.zone
     val title = zone.name.ifBlank { stringResource(R.string.sec_unnamed_zone) }
-    StudioCard(padding = PaddingValues(horizontal = 16.dp, vertical = 10.dp), spacing = 4.dp) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            StudioIconButton(Icons.Filled.Edit, stringResource(R.string.location_edit_name, title),
-                tint = Brand.accent, enabled = canEdit, onClick = onEdit)
+    StudioCard(padding = PaddingValues(horizontal = 16.dp, vertical = 10.dp), spacing = 6.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             StudioSwitchRow(title, place.enabled, Modifier.weight(1f),
                 subtitle = stringResource(R.string.sec_zone_coords, "%.4f".format(zone.lat), "%.4f".format(zone.lng),
                     zone.radiusMeters.toInt())) { onChange(place.copy(enabled = it)) }
+            StudioIconButton(Icons.Filled.Edit, stringResource(R.string.location_edit_name, title),
+                tint = Brand.accent, enabled = canEdit, onClick = onEdit)
         }
+        StudioDivider()
         LocationRules(place, supportsSentry, onChange)
     }
 }

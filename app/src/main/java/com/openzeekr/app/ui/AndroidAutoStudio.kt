@@ -1,7 +1,19 @@
 package com.openzeekr.app.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -144,18 +156,37 @@ internal fun StudioAndroidAuto(s: StudioAaState, a: StudioAaActions, modifier: M
                 onClick = a.onOpenAndroidAuto)
         }
 
-        StudioCard(spacing = 14.dp) {
-            StudioCardTitle(stringResource(R.string.aa_setup_header))
-            // Step 1 opens Android Auto so its developer settings can be reached.
-            SetupStep(1, stringResource(R.string.aa_setup_step1)) {
-                StudioButton(stringResource(R.string.aa_open_android_auto), Modifier.fillMaxWidth(), StudioButtonStyle.Tonal, icon = Icons.Filled.Cast,
-                    onClick = a.onOpenAndroidAuto)
+        var setupExpanded by rememberSaveable(s.enabled) { mutableStateOf(!s.enabled) }
+        StudioCard(spacing = 12.dp) {
+            Row(
+                Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+                    .clickable(role = Role.Button) { setupExpanded = !setupExpanded },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StudioCardTitle(stringResource(R.string.aa_setup_header), modifier = Modifier.weight(1f))
+                Icon(
+                    if (setupExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = null, tint = Brand.muted, modifier = Modifier.size(22.dp),
+                )
             }
-            SetupStep(2, stringResource(R.string.aa_setup_step2))
-            SetupStep(3, stringResource(R.string.aa_setup_step3))
-            SetupStep(4, stringResource(R.string.aa_setup_step4))
-            StudioDivider()
-            LinkRow(stringResource(R.string.aa_setup_devmode_help), a.onDevModeHelp)
+            AnimatedVisibility(
+                visible = setupExpanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    // Step 1 opens Android Auto so its developer settings can be reached.
+                    SetupStep(1, stringResource(R.string.aa_setup_step1)) {
+                        StudioButton(stringResource(R.string.aa_open_android_auto), Modifier.fillMaxWidth(), StudioButtonStyle.Tonal, icon = Icons.Filled.Cast,
+                            onClick = a.onOpenAndroidAuto)
+                    }
+                    SetupStep(2, stringResource(R.string.aa_setup_step2))
+                    SetupStep(3, stringResource(R.string.aa_setup_step3))
+                    SetupStep(4, stringResource(R.string.aa_setup_step4))
+                    StudioDivider()
+                    LinkRow(stringResource(R.string.aa_setup_devmode_help), a.onDevModeHelp)
+                }
+            }
         }
 
         // The feature's settings: only while it is on.

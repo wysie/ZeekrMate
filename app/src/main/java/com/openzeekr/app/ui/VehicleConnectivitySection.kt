@@ -2,13 +2,16 @@ package com.openzeekr.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -18,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -70,13 +74,19 @@ internal fun VehicleConnectivitySection(deps: Deps, config: SecretsConfig, modif
 
     if (!signedIn || (!canReadStore && usage == null)) return
     Column(
-        modifier.fillMaxWidth().cardSurface().padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier.fillMaxWidth().cardSurface().padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Text(stringResource(R.string.vehicle_sim_balance), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
-            if (canReadStore) TextButton(onClick = { refresh++ }, enabled = !refreshing) {
-                Text(stringResource(if (refreshing) R.string.vehicle_sim_refreshing else R.string.vehicle_sim_refresh))
+            if (canReadStore) {
+                if (refreshing) {
+                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(16.dp), color = Brand.accent, strokeWidth = 2.dp)
+                    }
+                } else {
+                    VehicleReadButton(onRefresh = { refresh++ })
+                }
             }
         }
         val reported = balance
@@ -86,10 +96,12 @@ internal fun VehicleConnectivitySection(deps: Deps, config: SecretsConfig, modif
                 Text(stringResource(R.string.vehicle_sim_last_balance), color = Brand.muted, fontSize = 12.sp)
             }
             reported.activePlans?.takeIf { it.isNotEmpty() }?.let { plans ->
-                Text(stringResource(R.string.vehicle_sim_active_plans), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
-                plans.forEach { plan ->
-                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(plan.name, color = Brand.text, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                StudioDivider()
+                Text(stringResource(R.string.vehicle_sim_active_plans), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Brand.muted)
+                plans.forEachIndexed { idx, plan ->
+                    if (idx > 0) StudioDivider()
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(plan.name, color = Brand.text, fontWeight = FontWeight.Medium, fontSize = 13.5.sp)
                         SimAllowanceReadout(plan.allowance, compact = true)
                     }
                 }
@@ -115,11 +127,24 @@ private fun String?.gbToMb(): Double? = this?.toDoubleOrNull()?.takeIf { it.isFi
 private fun SimAllowanceReadout(allowance: SimDataAllowance, compact: Boolean = false) {
     val total = simDataAmount(allowance.totalMb, allowance.unlimited)
     val remaining = simDataAmount(allowance.remainingMb, allowance.unlimited)
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        SimStat(stringResource(R.string.vehicle_stat_total), total, compact, Modifier.weight(1f))
-        SimStat(stringResource(R.string.vehicle_stat_remaining), remaining, compact, Modifier.weight(1f))
-        allowance.expiresOn?.let {
-            SimStat(stringResource(R.string.vehicle_sim_expires), it.toString(), compact, Modifier.weight(1.25f))
+    val totalMb = allowance.totalMb
+    val remainingMb = allowance.remainingMb
+    val fraction = if (!allowance.unlimited && totalMb != null && totalMb > 0.0 && remainingMb != null) {
+        (remainingMb / totalMb).toFloat().coerceIn(0f, 1f)
+    } else null
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SimStat(stringResource(R.string.vehicle_stat_total), total, compact, Modifier.weight(1f))
+            SimStat(stringResource(R.string.vehicle_stat_remaining), remaining, compact, Modifier.weight(1f))
+            allowance.expiresOn?.let {
+                SimStat(stringResource(R.string.vehicle_sim_expires), it.toString(), compact, Modifier.weight(1.25f))
+            }
+        }
+        if (fraction != null) {
+            val fill = if (fraction < 0.15f) Brand.energy else Brand.accent
+            Box(Modifier.fillMaxWidth().height(if (compact) 4.dp else 5.dp).clip(CircleShape).background(Brand.surface3)) {
+                Box(Modifier.fillMaxWidth(fraction).height(if (compact) 4.dp else 5.dp).clip(CircleShape).background(fill))
+            }
         }
     }
 }

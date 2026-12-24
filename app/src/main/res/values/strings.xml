@@ -1110,6 +1110,8 @@
     <string name="widget_trunk_short" tools:ignore="MissingTranslation">Trunk</string>
     <string name="widget_charge_short" tools:ignore="MissingTranslation">Charge port</string>
     <string name="widget_sentry_short" tools:ignore="MissingTranslation">Sentry</string>
+    <string name="widget_port_short" tools:ignore="MissingTranslation">Port</string>
+    <string name="widget_find_short" tools:ignore="MissingTranslation">Find</string>
     <string name="widget_sentry_on_short" tools:ignore="MissingTranslation">Sentry On</string>
     <string name="widget_sentry_off_short" tools:ignore="MissingTranslation">Sentry Off</string>
 

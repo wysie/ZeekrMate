@@ -26,10 +26,14 @@ internal val TrunkStatus.label: Int get() = when (this) {
     TrunkStatus.UNKNOWN -> R.string.vehicle_status_unknown
 }
 
-internal enum class VehicleShortcut(val label: Int) {
-    LOCK(R.string.vehicle_lock), CLIMATE(R.string.vehicle_climate), PORT(R.string.vehicle_charge_port),
-    TRUNK(R.string.vehicle_trunk), FRIDGE(R.string.vehicle_fridge), SENTRY(R.string.sec_sentry_guard),
-    FIND(R.string.design_find_car)
+internal enum class VehicleShortcut(val label: Int, val shortLabel: Int = label) {
+    LOCK(R.string.vehicle_lock),
+    CLIMATE(R.string.vehicle_climate),
+    PORT(R.string.vehicle_charge_port, R.string.widget_port_short),
+    TRUNK(R.string.vehicle_trunk),
+    FRIDGE(R.string.vehicle_fridge),
+    SENTRY(R.string.sec_sentry_guard, R.string.widget_sentry_short),
+    FIND(R.string.design_find_car, R.string.widget_find_short),
 }
 
 internal const val MAX_SHORTCUTS = 5

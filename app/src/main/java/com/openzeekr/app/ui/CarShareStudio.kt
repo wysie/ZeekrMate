@@ -1,11 +1,14 @@
 package com.openzeekr.app.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Group
@@ -13,11 +16,13 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -109,7 +114,12 @@ private fun StudioShareCard(g: ShareGrant, onRevoke: () -> Unit) {
     val context = LocalContext.current
     StudioCard {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StudioIconDot(Icons.Filled.Person)
+            Box(
+                Modifier.size(38.dp).clip(CircleShape).background(Brand.tint(Brand.accent)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.Person, null, tint = Brand.accent, modifier = Modifier.size(20.dp))
+            }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(g.toName?.takeIf { it.isNotBlank() } ?: g.toContact ?: stringResource(R.string.carshare_shared_user),
                     fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)

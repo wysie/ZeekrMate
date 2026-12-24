@@ -116,10 +116,10 @@ internal fun ShortcutBar(controls: List<QuickControl>, busy: VehicleShortcut?, e
                     else Icon(painterResource(item.icon), null, Modifier.size(22.dp), tint = tint)
                 }
                 AutoSizeText(
-                    stringResource(item.id.label),
+                    stringResource(item.id.shortLabel),
                     color = if (highlighted) tint else Brand.muted,
                     maxFontSize = 11.sp,
-                    minFontSize = 8.5.sp,
+                    minFontSize = 9.5.sp,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.fillMaxWidth(),
                 )

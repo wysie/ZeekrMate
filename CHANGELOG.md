@@ -3,6 +3,12 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.58
+
+- **Quick shortcuts & home-screen widget** — shortened two-word shortcut labels (`Sentry`, `Port`, `Find`) so all 5 tiles on Vehicle Home stay the same crisp size without shrinking or truncating, and updated the Android home-screen widget to rounded tonal shortcut tiles matching the in-app Studio style.
+- **Phone Key Activity & SIM card** — added color-coded outcome icons and dividers to the Phone Key Activity sheet, plus a remaining-data progress bar, plan dividers, and a matching refresh button on the Vehicle SIM card.
+- **Secondary screens** — added an empty-state card and cleaner edit layout in Saved Locations, made Android Auto setup instructions collapsible once enabled, and gave Car Sharing user rows tinted avatar badges.
+
 ## ZeekrMate 0.4.57
 
 - **Navigation & global feel** — added an active pill indicator and light haptics on Bottom Nav / Rail, smooth `150ms` tab crossfades, and haptic ticks on `StudioStepper` (Fridge temperature and AC charge current).
