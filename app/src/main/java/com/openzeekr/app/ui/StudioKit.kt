@@ -156,6 +156,45 @@ fun StudioIconDot(icon: ImageVector, modifier: Modifier = Modifier, tint: Color?
     }
 }
 
+/** Rounded tinted icon badge used across Studio rows so Home, Security, Location, Schedule and Settings feel cohesive. */
+@Composable
+fun StudioRowBadge(
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    color: Color = Brand.text,
+    highlighted: Boolean = false,
+    enabled: Boolean = true,
+    size: Dp = 36.dp,
+) {
+    val shape = RoundedCornerShape(11.dp)
+    val fill by animateColorAsState(
+        when {
+            !enabled -> Brand.surface2
+            highlighted -> Brand.tint(color)
+            else -> Brand.surface2
+        },
+        label = "rowBadgeFill",
+    )
+    val edge by animateColorAsState(
+        if (enabled && highlighted) color.copy(alpha = 0.34f) else Color.Transparent,
+        label = "rowBadgeEdge",
+    )
+    val tint by animateColorAsState(
+        when {
+            !enabled -> Brand.faint
+            highlighted -> color
+            else -> Brand.text
+        },
+        label = "rowBadgeTint",
+    )
+    Box(
+        modifier.size(size).clip(shape).background(fill).border(1.dp, edge, shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, null, tint = tint, modifier = Modifier.size(size * 0.54f))
+    }
+}
+
 /**
  * One line of a card: optional icon, title, optional supporting text, optional trailing content. With [onClick]
  * the whole row is a button. Text wraps rather than clipping, and the row grows with it.
@@ -167,17 +206,30 @@ fun StudioRow(
     subtitle: String? = null,
     icon: ImageVector? = null,
     iconTint: Color? = null,
+    badgeHighlighted: Boolean = false,
     titleColor: Color = Brand.text,
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     Row(
-        modifier.fillMaxWidth().heightIn(min = 48.dp).clip(MaterialTheme.shapes.small)
-            .let { if (onClick != null) it.clickable(enabled = enabled, role = Role.Button, onClick = onClick) else it },
+        modifier.fillMaxWidth().heightIn(min = 52.dp).clip(MaterialTheme.shapes.small)
+            .let { if (onClick != null) it.clickable(enabled = enabled, role = Role.Button, onClick = onClick) else it }
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (icon != null) Icon(icon, null, tint = iconTint ?: Brand.text, modifier = Modifier.size(22.dp))
+        if (icon != null) {
+            if (Brand.isStudio) {
+                StudioRowBadge(
+                    icon = icon,
+                    color = iconTint ?: Brand.accent,
+                    highlighted = badgeHighlighted || iconTint != null,
+                    enabled = enabled,
+                )
+            } else {
+                Icon(icon, null, tint = iconTint ?: Brand.text, modifier = Modifier.size(22.dp))
+            }
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (enabled) titleColor else Brand.faint)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = if (enabled) Brand.muted else Brand.faint)
@@ -190,9 +242,10 @@ fun StudioRow(
 @Composable
 fun StudioNavRow(
     title: String, modifier: Modifier = Modifier, subtitle: String? = null, icon: ImageVector? = null,
+    iconTint: Color? = null, badgeHighlighted: Boolean = false,
     value: String? = null, valueColor: Color = Brand.muted, onClick: () -> Unit,
 ) {
-    StudioRow(title, modifier, subtitle, icon, onClick = onClick) {
+    StudioRow(title, modifier, subtitle, icon, iconTint = iconTint, badgeHighlighted = badgeHighlighted, onClick = onClick) {
         if (value != null) Text(value, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = valueColor, maxLines = 1)
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Brand.faint, modifier = Modifier.size(22.dp))
     }
@@ -207,14 +260,26 @@ fun StudioSwitchRow(
     val haptic = LocalHapticFeedback.current
     val tint by animateColorAsState(if (enabled) iconTint else Brand.faint, label = "switchIcon")
     Row(
-        modifier.fillMaxWidth().heightIn(min = 48.dp).clip(MaterialTheme.shapes.small)
+        modifier.fillMaxWidth().heightIn(min = 52.dp).clip(MaterialTheme.shapes.small)
             .toggleable(value = checked, enabled = enabled, role = Role.Switch) {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onCheckedChange(it)
-            },
+            }
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (icon != null) Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp))
+        if (icon != null) {
+            if (Brand.isStudio) {
+                StudioRowBadge(
+                    icon = icon,
+                    color = if (checked) iconTint else Brand.text,
+                    highlighted = checked,
+                    enabled = enabled,
+                )
+            } else {
+                Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp))
+            }
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (enabled) Brand.text else Brand.faint)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = if (enabled) Brand.muted else Brand.faint)

@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -137,36 +138,76 @@ fun SecurityScreen(
         val showSentry = SecurityControl.SENTRY.available(equipment, owner)
         val showGlovebox = SecurityControl.GLOVEBOX.available(equipment, owner)
         val showVisitor = SecurityControl.VISITOR.available(equipment, owner)
-        if (showSentry || showGlovebox || showVisitor || !equipment.known) {
-            if (Brand.isStudio) StudioCardTitle(stringResource(R.string.design_protection))
+        val onAutoArm: (Boolean) -> Unit = { on -> deps.config.update { it.copy(autoSentryOnLock = on) } }
+        if (Brand.isStudio) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (showSentry || showGlovebox || showVisitor || !equipment.known) {
+                    StudioCardTitle(stringResource(R.string.design_protection))
+                }
+                StudioCard(padding = PaddingValues(horizontal = 14.dp, vertical = 6.dp), spacing = 4.dp) {
+                    var hasRow = false
+                    if (!equipment.known && selection != null) {
+                        SecurityStatusRow(stringResource(R.string.sec_equipment_status), stringResource(R.string.vehicle_status_unknown)) { refresh++ }
+                        hasRow = true
+                    }
+                    if (showSentry) {
+                        if (hasRow) StudioDivider()
+                        SecuritySwitch(Icons.Filled.Shield, R.string.sec_sentry_guard, SecurityControl.SENTRY.reportedState(states),
+                            R.string.sec_armed, R.string.sec_off, sending, { refresh++ }, activeColor = Brand.good) { on ->
+                            fire(if (on) Command.SENTINEL_ON else Command.SENTINEL_OFF)
+                        }
+                        StudioDivider()
+                        StudioSwitchRow(
+                            stringResource(R.string.sec_auto_sentry_title), cfg.autoSentryOnLock,
+                            subtitle = stringResource(R.string.sec_auto_sentry_sub),
+                            icon = Icons.Filled.Shield, iconTint = Brand.good, onCheckedChange = onAutoArm,
+                        )
+                        hasRow = true
+                    }
+                    if (hasRow) StudioDivider()
+                    SavedLocationsLink(cfg.savedLocations.size, onOpenLocations)
+                    hasRow = true
+                    if (showGlovebox) {
+                        StudioDivider()
+                        SecuritySwitch(Icons.Filled.Inventory2, R.string.sec_glovebox_lock, SecurityControl.GLOVEBOX.reportedState(states),
+                            R.string.sec_glovebox_locked_sub, R.string.sec_glovebox_unlocked_sub, sending, { refresh++ }) { lock ->
+                            pinFor = if (lock) Command.GLOVEBOX_LOCK else Command.GLOVEBOX_UNLOCK
+                        }
+                    }
+                    if (showVisitor) {
+                        StudioDivider()
+                        SecuritySwitch(Icons.Filled.Person, R.string.sec_visitor_mode, SecurityControl.VISITOR.reportedState(states),
+                            R.string.vehicle_state_on, R.string.sec_off, sending, { refresh++ }, activeColor = Brand.energy) { on ->
+                            pinFor = if (on) Command.VISITOR_ON else Command.VISITOR_OFF
+                        }
+                    }
+                }
+            }
+        } else {
             if (!equipment.known && selection != null) {
                 SecurityStatusRow(stringResource(R.string.sec_equipment_status), stringResource(R.string.vehicle_status_unknown)) { refresh++ }
             }
-        }
-        if (showSentry) {
-            SecuritySwitch(Icons.Filled.Shield, R.string.sec_sentry_guard, SecurityControl.SENTRY.reportedState(states),
-                R.string.sec_armed, R.string.sec_off, sending, { refresh++ }) { on ->
-                fire(if (on) Command.SENTINEL_ON else Command.SENTINEL_OFF)
+            if (showSentry) {
+                SecuritySwitch(Icons.Filled.Shield, R.string.sec_sentry_guard, SecurityControl.SENTRY.reportedState(states),
+                    R.string.sec_armed, R.string.sec_off, sending, { refresh++ }) { on ->
+                    fire(if (on) Command.SENTINEL_ON else Command.SENTINEL_OFF)
+                }
+                SecRow(Icons.Filled.Shield, stringResource(R.string.sec_auto_sentry_title), stringResource(R.string.sec_auto_sentry_sub)) {
+                    Switch(cfg.autoSentryOnLock, onCheckedChange = onAutoArm, colors = brandSwitchColors(Brand.good))
+                }
             }
-            val onAutoArm: (Boolean) -> Unit = { on -> deps.config.update { it.copy(autoSentryOnLock = on) } }
-            val title = stringResource(R.string.sec_auto_sentry_title)
-            val hint = stringResource(R.string.sec_auto_sentry_sub)
-            if (Brand.isStudio) StudioSwitchRow(title, cfg.autoSentryOnLock, subtitle = hint, onCheckedChange = onAutoArm)
-            else SecRow(Icons.Filled.Shield, title, hint) {
-                Switch(cfg.autoSentryOnLock, onCheckedChange = onAutoArm, colors = brandSwitchColors(Brand.good))
+            SavedLocationsLink(cfg.savedLocations.size, onOpenLocations)
+            if (showGlovebox) {
+                SecuritySwitch(Icons.Filled.Inventory2, R.string.sec_glovebox_lock, SecurityControl.GLOVEBOX.reportedState(states),
+                    R.string.sec_glovebox_locked_sub, R.string.sec_glovebox_unlocked_sub, sending, { refresh++ }) { lock ->
+                    pinFor = if (lock) Command.GLOVEBOX_LOCK else Command.GLOVEBOX_UNLOCK
+                }
             }
-        }
-        SavedLocationsLink(cfg.savedLocations.size, onOpenLocations)
-        if (showGlovebox) {
-            SecuritySwitch(Icons.Filled.Inventory2, R.string.sec_glovebox_lock, SecurityControl.GLOVEBOX.reportedState(states),
-                R.string.sec_glovebox_locked_sub, R.string.sec_glovebox_unlocked_sub, sending, { refresh++ }) { lock ->
-                pinFor = if (lock) Command.GLOVEBOX_LOCK else Command.GLOVEBOX_UNLOCK
-            }
-        }
-        if (showVisitor) {
-            SecuritySwitch(Icons.Filled.Person, R.string.sec_visitor_mode, SecurityControl.VISITOR.reportedState(states),
-                R.string.vehicle_state_on, R.string.sec_off, sending, { refresh++ }) { on ->
-                pinFor = if (on) Command.VISITOR_ON else Command.VISITOR_OFF
+            if (showVisitor) {
+                SecuritySwitch(Icons.Filled.Person, R.string.sec_visitor_mode, SecurityControl.VISITOR.reportedState(states),
+                    R.string.vehicle_state_on, R.string.sec_off, sending, { refresh++ }) { on ->
+                    pinFor = if (on) Command.VISITOR_ON else Command.VISITOR_OFF
+                }
             }
         }
     }
@@ -213,7 +254,7 @@ private fun SecurityStatusRow(title: String, subtitle: String, icon: ImageVector
 @Composable
 private fun SecuritySwitch(
     icon: ImageVector, titleId: Int, state: Boolean?, onLabel: Int, offLabel: Int,
-    sending: Boolean, refresh: () -> Unit, toggle: (Boolean) -> Unit,
+    sending: Boolean, refresh: () -> Unit, activeColor: Color = Brand.accent, toggle: (Boolean) -> Unit,
 ) {
     val title = stringResource(titleId)
     if (state == null) {
@@ -221,7 +262,8 @@ private fun SecuritySwitch(
         return
     }
     val subtitle = stringResource(if (state) onLabel else offLabel)
-    if (Brand.isStudio) StudioSwitchRow(title, state, subtitle = subtitle, icon = icon, enabled = !sending, onCheckedChange = toggle)
+    if (Brand.isStudio) StudioSwitchRow(title, state, subtitle = subtitle, icon = icon, enabled = !sending,
+        iconTint = if (state) activeColor else Brand.text, onCheckedChange = toggle)
     else SecRow(icon, title, subtitle) {
         Switch(checked = state, onCheckedChange = toggle, enabled = !sending, colors = brandSwitchColors(Brand.good))
     }

@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.ArrowDownward
@@ -122,6 +124,34 @@ internal fun StudioLocationPage(
         val stackActions = maxWidth < 300.dp * fontScale
         StudioPage {
             StudioPageHeader(stringResource(R.string.nav_tab_location))
+            if (known) {
+                val mapShape = RoundedCornerShape(20.dp)
+                val mapEdge = if (Brand.isDark) Brand.line.copy(alpha = 0.55f) else Brand.cardBorder
+                Box(Modifier.fillMaxWidth().clip(mapShape).border(1.dp, mapEdge, mapShape)) {
+                    CarMap(lat, lng, Modifier.fillMaxWidth(),
+                        interactive = true, darkMap = Brand.isDark, showLoadStatus = true, previewHeight = mapHeight)
+                    if (s.parked) {
+                        Row(
+                            Modifier.align(Alignment.TopStart)
+                                .padding(12.dp)
+                                .clip(CircleShape)
+                                .background(Brand.bg.copy(alpha = 0.86f))
+                                .border(1.dp, Brand.line.copy(alpha = 0.65f), CircleShape)
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(Modifier.size(7.dp).clip(CircleShape).background(Brand.good))
+                            Text(
+                                stringResource(R.string.vehicle_state_parked),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Brand.text,
+                            )
+                        }
+                    }
+                }
+            }
             val placeLabel = s.address ?: coords
             val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
             val context = androidx.compose.ui.platform.LocalContext.current
@@ -152,10 +182,6 @@ internal fun StudioLocationPage(
                 ) else StudioButton(stringResource(R.string.design_directions), Modifier.fillMaxWidth(),
                     icon = Icons.Filled.Navigation, enabled = known, onClick = onNavigate)
             }
-            if (known) {
-                CarMap(lat, lng, Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large),
-                    interactive = true, darkMap = Brand.isDark, showLoadStatus = true, previewHeight = mapHeight)
-            }
             if (s.devMode) {
                 RemoteParkingCard(
                     state = s.rpa, a = rpa,
@@ -179,12 +205,16 @@ private fun LocationSummary(known: Boolean, place: String?, placeDetail: String,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(if (known) Icons.Filled.Place else Icons.Filled.LocationOff, contentDescription = null,
-            tint = Brand.accent, modifier = Modifier.size(25.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(place ?: stringResource(R.string.map_location_unavailable), fontSize = 18.sp,
+        StudioRowBadge(
+            icon = if (known) Icons.Filled.Place else Icons.Filled.LocationOff,
+            color = if (known) Brand.accent else Brand.muted,
+            highlighted = known,
+            size = 40.dp,
+        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(place ?: stringResource(R.string.map_location_unavailable), fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold, color = Brand.text)
-            if (placeDetail.isNotEmpty()) Text(placeDetail, fontSize = 13.5.sp, color = Brand.muted)
+            if (placeDetail.isNotEmpty()) Text(placeDetail, fontSize = 13.sp, color = Brand.muted)
         }
         if (onCopy != null) {
             StudioIconButton(

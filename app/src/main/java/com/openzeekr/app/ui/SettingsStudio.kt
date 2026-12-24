@@ -111,8 +111,14 @@ internal fun SettingsHome(
 ) {
     StudioPage(modifier, scroll) {
         StudioPageHeader(stringResource(R.string.nav_tab_settings))
-        StudioCard(padding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)) {
-            StudioNavRow(stringResource(R.string.design_account), subtitle = accountSummary, icon = Icons.Filled.Person) {
+        StudioCard(padding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
+            StudioNavRow(
+                stringResource(R.string.design_account),
+                subtitle = accountSummary,
+                icon = Icons.Filled.Person,
+                iconTint = Brand.accent,
+                badgeHighlighted = true,
+            ) {
                 onOpen(SettingsDestination.Account)
             }
         }
@@ -138,7 +144,7 @@ internal fun SettingsHome(
             StudioSwitchRow(
                 stringResource(R.string.settings_slide_to_unlock), slideToUnlock,
                 modifier = Modifier.semantics { onClick(label = hint, action = null) },
-                icon = Icons.Filled.LockOpen, iconTint = Brand.text, onCheckedChange = onSlideToUnlock,
+                icon = Icons.Filled.LockOpen, iconTint = Brand.accent, onCheckedChange = onSlideToUnlock,
             )
             onVehicleUpdates?.let {
                 StudioDivider()
@@ -196,11 +202,17 @@ internal fun SettingsLink(
     title: Int, icon: ImageVector? = null, value: String, highlight: Boolean = false, onClick: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(MaterialTheme.shapes.small)
-            .clickable(role = Role.Button, onClick = onClick).padding(vertical = 8.dp),
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(MaterialTheme.shapes.small)
+            .clickable(role = Role.Button, onClick = onClick).padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon != null) Icon(icon, null, tint = Brand.text, modifier = Modifier.size(22.dp))
+        if (icon != null) {
+            if (Brand.isStudio) {
+                StudioRowBadge(icon = icon, color = Brand.accent, highlighted = highlight)
+            } else {
+                Icon(icon, null, tint = Brand.text, modifier = Modifier.size(22.dp))
+            }
+        }
         FlowRow(
             Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceBetween,
             verticalArrangement = Arrangement.spacedBy(2.dp),

@@ -49,12 +49,23 @@ internal fun StudioSecurity(
             null -> R.string.vehicle_lock_state_unknown
         })
         val lockTint = when (locked) { true -> Brand.good; false -> Brand.energy; null -> Brand.muted }
-        val lockBg by animateColorAsState(if (locked == false) Brand.tint(Brand.energy) else Brand.surface, label = "secLockBg")
+        val lockBg by animateColorAsState(
+            when (locked) {
+                false -> Brand.tint(Brand.energy)
+                true -> Brand.tint(Brand.good)
+                null -> Brand.surface
+            },
+            label = "secLockBg",
+        )
         val lockEdge by animateColorAsState(
-            if (locked == false) Brand.energy.copy(alpha = 0.45f) else if (Brand.isDark) Color.Transparent else Brand.cardBorder,
+            when (locked) {
+                false -> Brand.energy.copy(alpha = 0.45f)
+                true -> Brand.good.copy(alpha = 0.35f)
+                null -> if (Brand.isDark) Brand.line.copy(alpha = 0.50f) else Brand.cardBorder
+            },
             label = "secLockEdge",
         )
-        val lockShape = RoundedCornerShape(cardRadius)
+        val lockShape = RoundedCornerShape(20.dp)
         Row(
             Modifier.fillMaxWidth().clip(lockShape).background(lockBg).border(1.dp, lockEdge, lockShape)
                 .clickable(role = Role.Button, onClick = onOpenLock)
@@ -62,10 +73,14 @@ internal fun StudioSecurity(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Icon(if (locked == false) Icons.Filled.LockOpen else Icons.Filled.Lock, contentDescription = null,
-                tint = lockTint, modifier = Modifier.size(26.dp))
+            StudioRowBadge(
+                icon = if (locked == false) Icons.Filled.LockOpen else Icons.Filled.Lock,
+                color = lockTint,
+                highlighted = locked != null,
+                size = 44.dp,
+            )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(lockLabel, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
+                Text(lockLabel, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
                 Text(stringResource(R.string.design_vehicle_lock), fontSize = 13.sp, color = Brand.muted)
             }
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null,
@@ -74,16 +89,30 @@ internal fun StudioSecurity(
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             StudioCardTitle(stringResource(R.string.sec_studio_access_title))
-            StudioCard(padding = PaddingValues(horizontal = 14.dp, vertical = 4.dp), spacing = 4.dp) {
-                StudioNavRow(stringResource(R.string.setup_digital_key), subtitle = stringResource(R.string.sec_digital_key_sub),
-                    icon = Icons.Filled.VpnKey, onClick = onDigitalKey)
+            StudioCard(padding = PaddingValues(horizontal = 14.dp, vertical = 6.dp), spacing = 4.dp) {
+                StudioNavRow(
+                    stringResource(R.string.setup_digital_key),
+                    subtitle = stringResource(R.string.sec_digital_key_sub),
+                    icon = Icons.Filled.VpnKey,
+                    iconTint = Brand.accent,
+                    badgeHighlighted = true,
+                    onClick = onDigitalKey,
+                )
                 if (owner) {
                     StudioDivider()
-                    StudioNavRow(stringResource(R.string.sec_car_sharing), subtitle = stringResource(R.string.sec_car_sharing_sub),
-                        icon = Icons.Filled.Group, onClick = onCarSharing)
+                    StudioNavRow(
+                        stringResource(R.string.sec_car_sharing),
+                        subtitle = stringResource(R.string.sec_car_sharing_sub),
+                        icon = Icons.Filled.Group,
+                        onClick = onCarSharing,
+                    )
                     StudioDivider()
-                    StudioNavRow(stringResource(R.string.sec_journey_log), subtitle = stringResource(R.string.sec_journey_sub),
-                        icon = Icons.Filled.Timeline, onClick = onJourney)
+                    StudioNavRow(
+                        stringResource(R.string.sec_journey_log),
+                        subtitle = stringResource(R.string.sec_journey_sub),
+                        icon = Icons.Filled.Timeline,
+                        onClick = onJourney,
+                    )
                 }
             }
         }

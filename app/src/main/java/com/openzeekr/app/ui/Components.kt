@@ -100,8 +100,8 @@ val cardRadius get() = if (Brand.isStudio) 16.dp else 18.dp
 /** The fill, shape and (where the look has one) outline of a content card. */
 fun Modifier.cardSurface(radius: androidx.compose.ui.unit.Dp = cardRadius, fill: Color = Brand.surface): Modifier {
     val shape = RoundedCornerShape(radius)
-    val panel = clip(shape).background(fill)
-    return if (Brand.isStudio && Brand.isDark) panel else panel.border(1.dp, Brand.cardBorder, shape)
+    val borderColor = if (Brand.isStudio && Brand.isDark) Brand.line.copy(alpha = 0.50f) else Brand.cardBorder
+    return clip(shape).background(fill).border(1.dp, borderColor, shape)
 }
 
 /** Rounded surface panel — the "card". */

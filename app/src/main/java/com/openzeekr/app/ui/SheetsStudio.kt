@@ -453,69 +453,80 @@ internal fun ColumnScope.StudioFridgeBody(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(144.dp), contentAlignment = Alignment.Center) {
-                Canvas(Modifier.fillMaxSize()) {
-                    val stroke = 8.dp.toPx()
-                    val pad = stroke / 2f + 4.dp.toPx()
-                    val arcSize = Size(size.width - pad * 2f, size.height - pad * 2f)
-                    val topLeft = Offset(pad, pad)
-                    val startAngle = 150f
-                    val sweepTotal = 240f
-                    drawArc(
-                        color = trackColor,
-                        startAngle = startAngle,
-                        sweepAngle = sweepTotal,
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = arcSize,
-                        style = Stroke(stroke, cap = StrokeCap.Round),
-                    )
-                    drawArc(
-                        color = if (on == true) modeAccent else modeAccent.copy(alpha = 0.55f),
-                        startAngle = startAngle,
-                        sweepAngle = (sweepTotal * targetFraction).coerceAtLeast(6f),
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = arcSize,
-                        style = Stroke(stroke, cap = StrokeCap.Round),
-                    )
-                    // Target knob marker on the arc
-                    val angleDeg = startAngle + sweepTotal * targetFraction
-                    val rad = Math.toRadians(angleDeg.toDouble())
-                    val r = arcSize.width / 2f
-                    val cx = size.width / 2f + (cos(rad) * r).toFloat()
-                    val cy = size.height / 2f + (sin(rad) * r).toFloat()
-                    drawCircle(color = Brand.text, radius = 5.dp.toPx(), center = Offset(cx, cy))
-                    // Optional live current-temp indicator dot on the arc
-                    currentFraction?.let { cf ->
-                        val cRad = Math.toRadians((startAngle + sweepTotal * cf).toDouble())
-                        val mx = size.width / 2f + (cos(cRad) * r).toFloat()
-                        val my = size.height / 2f + (sin(cRad) * r).toFloat()
-                        drawCircle(color = Brand.good, radius = 3.5.dp.toPx(), center = Offset(mx, my))
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.size(144.dp), contentAlignment = Alignment.Center) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        val stroke = 8.dp.toPx()
+                        val pad = stroke / 2f + 4.dp.toPx()
+                        val arcSize = Size(size.width - pad * 2f, size.height - pad * 2f)
+                        val topLeft = Offset(pad, pad)
+                        val startAngle = 150f
+                        val sweepTotal = 240f
+                        drawArc(
+                            color = trackColor,
+                            startAngle = startAngle,
+                            sweepAngle = sweepTotal,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(stroke, cap = StrokeCap.Round),
+                        )
+                        drawArc(
+                            color = if (on == true) modeAccent else modeAccent.copy(alpha = 0.55f),
+                            startAngle = startAngle,
+                            sweepAngle = (sweepTotal * targetFraction).coerceAtLeast(6f),
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(stroke, cap = StrokeCap.Round),
+                        )
+                        // Target knob marker on the arc
+                        val angleDeg = startAngle + sweepTotal * targetFraction
+                        val rad = Math.toRadians(angleDeg.toDouble())
+                        val r = arcSize.width / 2f
+                        val cx = size.width / 2f + (cos(rad) * r).toFloat()
+                        val cy = size.height / 2f + (sin(rad) * r).toFloat()
+                        drawCircle(color = Brand.text, radius = 5.dp.toPx(), center = Offset(cx, cy))
+                        // Optional live current-temp indicator dot on the arc
+                        currentFraction?.let { cf ->
+                            val cRad = Math.toRadians((startAngle + sweepTotal * cf).toDouble())
+                            val mx = size.width / 2f + (cos(cRad) * r).toFloat()
+                            val my = size.height / 2f + (sin(cRad) * r).toFloat()
+                            drawCircle(color = Brand.good, radius = 3.5.dp.toPx(), center = Offset(mx, my))
+                        }
+                    }
+                    Column(
+                        Modifier.padding(horizontal = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        AutoSizeText(
+                            displayTemperature,
+                            color = Brand.text,
+                            maxFontSize = 34.sp,
+                            minFontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        AutoSizeText(
+                            stringResource(
+                                if (on == null) R.string.vehicle_status_unknown
+                                else if (on) (if (constTemp) R.string.vehicle_fridge_holding else R.string.vehicle_fridge_running)
+                                else R.string.vehicle_fridge_off,
+                            ),
+                            color = if (on == true) modeAccent else Brand.muted,
+                            maxFontSize = 12.sp,
+                            minFontSize = 9.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(temperatureLabel, fontSize = 11.sp, color = Brand.muted, maxLines = 1)
-                    AutoSizeText(
-                        displayTemperature,
-                        color = Brand.text,
-                        maxFontSize = 32.sp,
-                        minFontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                    )
-                    Text(
-                        stringResource(
-                            if (on == null) R.string.vehicle_status_unknown
-                            else if (on) (if (constTemp) R.string.vehicle_fridge_holding else R.string.vehicle_fridge_running)
-                            else R.string.vehicle_fridge_off,
-                        ),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (on == true) modeAccent else Brand.muted,
-                        maxLines = 1,
-                    )
-                }
+                Text(
+                    temperatureLabel,
+                    fontSize = 12.sp,
+                    color = Brand.muted,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                )
             }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 StudioPowerButton(on == true, stringResource(when {

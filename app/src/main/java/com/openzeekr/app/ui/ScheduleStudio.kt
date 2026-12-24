@@ -49,6 +49,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
@@ -200,6 +202,7 @@ internal fun StudioSchedule(
 }
 
 /** The edit target and enable switch have independent touch targets. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StudioDeparture(v: DepartureView, enabled: Boolean, onToggle: (Boolean) -> Unit, onEdit: () -> Unit) {
     val warmUp = listOfNotNull(
@@ -209,11 +212,6 @@ private fun StudioDeparture(v: DepartureView, enabled: Boolean, onToggle: (Boole
         stringResource(R.string.vehicle_wheel_heat).takeIf { v.steeringHeat },
         stringResource(R.string.sched_battery_maintenance).takeIf { v.batteryPreheat },
     ).joinToString(stringResource(R.string.sched_join_dot))
-    val cadence = if (v.days.isEmpty()) {
-        stringResource(if (v.recurring) R.string.sched_cycle else R.string.sched_once)
-    } else {
-        v.days.joinToString(" ")
-    }
     val switchLabel = stringResource(R.string.design_enable_departure, v.name)
     Row(
         Modifier.fillMaxWidth(),
@@ -221,15 +219,40 @@ private fun StudioDeparture(v: DepartureView, enabled: Boolean, onToggle: (Boole
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
-            Modifier.weight(1f).heightIn(min = 64.dp).clip(MaterialTheme.shapes.small)
+            Modifier.weight(1f).heightIn(min = 68.dp).clip(MaterialTheme.shapes.small)
                 .clickable(enabled = enabled, role = Role.Button, onClick = onEdit).padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            DisplayFigure(v.time, if (v.enabled) Brand.text else Brand.muted, 22.sp, 14.sp, Modifier.weight(0.65f))
-            Column(Modifier.weight(1.35f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(v.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
-                Text(cadence, fontSize = 12.sp, color = Brand.muted)
+            DisplayFigure(v.time, if (v.enabled) Brand.text else Brand.muted, 24.sp, 14.sp, Modifier.weight(0.62f))
+            Column(Modifier.weight(1.38f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(v.name, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
+                if (v.days.isEmpty()) {
+                    Text(
+                        stringResource(if (v.recurring) R.string.sched_cycle else R.string.sched_once),
+                        fontSize = 12.sp,
+                        color = Brand.muted,
+                    )
+                } else {
+                    val chipShape = RoundedCornerShape(6.dp)
+                    val chipBg = if (v.enabled) Brand.tint(Brand.accent) else Brand.surface2
+                    val chipText = if (v.enabled) Brand.accent else Brand.muted
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        v.days.forEach { day ->
+                            Text(
+                                day,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = chipText,
+                                maxLines = 1,
+                                modifier = Modifier.clip(chipShape).background(chipBg).padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
                 if (warmUp.isNotEmpty()) Text(warmUp, fontSize = 12.sp, color = Brand.muted)
             }
         }
@@ -241,21 +264,35 @@ private fun StudioDeparture(v: DepartureView, enabled: Boolean, onToggle: (Boole
     }
 }
 
-/** The highlighted portions are the selected daily charging window, including the midnight wrap. */
+/** The highlighted portions are the selected daily charging window, including the midnight wrap, with a current-time marker. */
 @Composable
 private fun ChargingTimeline(start: String, end: String, enabled: Boolean) {
     val from = chargingDayFraction(start) ?: return
     val to = chargingDayFraction(end) ?: return
+    val nowFraction = LocalTime.now().toSecondOfDay() / 86_400f
     val track = Brand.surface3
-    val fill = if (enabled) Brand.accent else Brand.muted
+    val tickColor = Brand.line
+    val nowColor = Brand.text
+    val fillBrush = if (enabled) {
+        Brush.horizontalGradient(listOf(Brand.accent, Brand.good))
+    } else {
+        Brush.horizontalGradient(listOf(Brand.muted, Brand.muted))
+    }
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.clearAndSetSemantics {}) {
-            Canvas(Modifier.fillMaxWidth().height(7.dp)) {
-                val radius = CornerRadius(size.height / 2)
-                drawRoundRect(track, cornerRadius = radius)
+            Canvas(Modifier.fillMaxWidth().height(12.dp)) {
+                val barH = 8.dp.toPx()
+                val y = (size.height - barH) / 2f
+                val radius = CornerRadius(barH / 2f)
+                drawRoundRect(track, Offset(0f, y), Size(size.width, barH), radius)
+                // Quarter-day divider ticks (06, 12, 18)
+                listOf(0.25f, 0.50f, 0.75f).forEach { q ->
+                    val x = size.width * q
+                    drawLine(tickColor.copy(alpha = 0.55f), Offset(x, y), Offset(x, y + barH), strokeWidth = 1.dp.toPx())
+                }
                 fun drawWindow(first: Float, last: Float) {
-                    if (last > first) drawRoundRect(fill, Offset(first * size.width, 0f),
-                        Size((last - first) * size.width, size.height), radius)
+                    if (last > first) drawRoundRect(fillBrush, Offset(first * size.width, y),
+                        Size((last - first) * size.width, barH), radius)
                 }
                 if (to < from) {
                     drawWindow(0f, to)
@@ -263,6 +300,10 @@ private fun ChargingTimeline(start: String, end: String, enabled: Boolean) {
                 } else {
                     drawWindow(from, to)
                 }
+                // Live current-time marker
+                val nx = (size.width * nowFraction).coerceIn(3.dp.toPx(), size.width - 3.dp.toPx())
+                drawCircle(Brand.bg, radius = 4.5.dp.toPx(), center = Offset(nx, size.height / 2f))
+                drawCircle(nowColor, radius = 3.dp.toPx(), center = Offset(nx, size.height / 2f))
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 listOf("00", "06", "12", "18", "24").forEach { Text(it, fontSize = 11.sp, color = Brand.muted) }
