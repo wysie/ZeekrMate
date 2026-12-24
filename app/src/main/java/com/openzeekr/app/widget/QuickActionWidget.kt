@@ -322,20 +322,20 @@ private fun VehicleWidgetContent(size: DpSize, padding: Dp, buttonsPerRow: Int, 
             if (rich && (identity != null || showRefresh)) {
                 val refreshWidth = if (showRefresh) 48.dp else 0.dp
                 val halfWidth = (size.width - padding * 2 - refreshWidth) / 2
-                // Share spare width with the car when the refresh button occupies its own column.
-                val extraWidth = if (showRefresh && identity != null) {
-                    (halfWidth - 132.dp * fontScale).coerceIn(0.dp, 20.dp)
-                } else 0.dp
                 val artworkWidth = when {
                     identity == null -> 0.dp
                     showRefresh && size.width < 340.dp -> minOf(halfWidth, (halfWidth * 2 - 124.dp * fontScale).coerceAtLeast(60.dp))
-                    else -> halfWidth + extraWidth
+                    else -> halfWidth
                 }
                 Row(GlanceModifier.width(artworkWidth + refreshWidth).fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
-                    val roofInset = when { denseHeader -> 4.dp; shortHeader -> 8.dp; else -> 12.dp }
+                    val roofInset = when { denseHeader -> 6.dp; shortHeader -> 10.dp; else -> 16.dp }
+                    val floorInset = if (denseHeader) 2.dp else 6.dp
+                    val noseInset = if (shortHeader) 8.dp else 12.dp
+                    val tailInset = if (showRefresh) 4.dp else 6.dp
                     if (identity != null) {
                         Box(
-                            GlanceModifier.defaultWeight().fillMaxHeight().clickable(openApp).padding(top = roofInset),
+                            GlanceModifier.defaultWeight().fillMaxHeight().clickable(openApp)
+                                .padding(start = noseInset, end = tailInset, top = roofInset, bottom = floorInset),
                             contentAlignment = Alignment.Center,
                         ) { VehicleArtwork(cfg, selection, identity) }
                     }
