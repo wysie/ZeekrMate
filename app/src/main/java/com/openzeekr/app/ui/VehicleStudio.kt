@@ -987,7 +987,7 @@ private fun TyreDiagram(s: StudioHomeState) {
 }
 
 /** A symmetric plan view for cars whose image pack has no roof render. */
-private fun DrawScope.drawTyreSchematic(model: String?, paint: Color, trim: Color) {
+internal fun DrawScope.drawTyreSchematic(model: String?, paint: Color, trim: Color) {
     val longRoof = model == "001" || model == "7GT"
     val w = size.width
     val h = size.height

@@ -79,7 +79,9 @@ import com.openzeekr.app.ble.DkProvisioning
 import com.openzeekr.app.config.ConfigStore
 import com.openzeekr.app.config.PassiveEntryMode
 import com.openzeekr.app.ui.theme.Brand
+import com.openzeekr.app.ble.ProximityController
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -103,11 +105,14 @@ fun SetupScreen(
     dkId: String?,
     onRemoveKey: () -> Unit,
     snackbar: (String) -> Unit,
+    proximityState: StateFlow<ProximityController.State>? = null,
 ) {
     val prov by provisioning.state.collectAsState()
     val bleState by ble.state.collectAsState()
     val cfg by config.config.collectAsState()
     val calibState by calib.state.collectAsState()
+    val fallbackProx = remember { MutableStateFlow(ProximityController.State()) }
+    val proxState by (proximityState ?: fallbackProx).collectAsState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     // Owner vs shared is known from the vehicle-list (`isOwner`) captured at login — no manual pick.
@@ -278,6 +283,12 @@ fun SetupScreen(
                 mode = mode, autoUnlock = cfg.autoUnlockOnApproach, autoLock = cfg.autoLockOnWalkAway,
                 unlockDistance = cfg.proximitySensitivity, unlockDistanceHint = unlockDistanceHint, lockDistance = cfg.lockSensitivity,
                 deviceSecure = deviceSecure, shortcutOn = shortcutOn,
+                liveRssi = if (connected) (proxState.smoothedRssi ?: proxState.rawRssi) else null,
+                liveDistanceM = if (connected) proxState.distanceM else null,
+                liveZone = if (connected) proxState.zone else ProximityController.Zone.UNKNOWN,
+                unlockThresholdDbm = cfg.sensitivityUnlockRssi,
+                lockThresholdDbm = cfg.sensitivityLockRssi,
+                insideExclusion = insideExclusion,
             ),
             StudioKeyActions(
                 onShareToWatch = onShareToWatch,

@@ -53,6 +53,7 @@
     <string name="setup_studio_calib_door">At the door</string>
     <string name="setup_studio_calib_far">At 6 m</string>
     <string name="setup_studio_dbm" translatable="false">%1$d dBm</string>
+    <string name="setup_studio_distance_m" translatable="false">~%1$.1f m</string>
 
     <!-- updates / aa -->
     <!-- ===== Studio look: Updates tab (ota_studio_) ===== -->

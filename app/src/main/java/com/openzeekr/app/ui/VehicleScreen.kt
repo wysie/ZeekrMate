@@ -837,24 +837,28 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
         } else SlideToLock(locked, lockBusy) { door(!locked) }
     }
     if (showTrunk) {
-        StudioSheet(onDismiss = { showTrunk = false }, title = stringResource(R.string.vehicle_trunk), subtitle = trunkStatus) {
-            if (trunkOpen && !trunkPowered) {
-                StudioButton(stringResource(android.R.string.ok), Modifier.fillMaxWidth(), StudioButtonStyle.Tonal) {
+        StudioTrunkSheet(
+            modelKey = model.key.takeUnless { info == null },
+            paint = paint.color,
+            trunkOpen = trunkOpen,
+            trunkAttention = trunkOpen || trunk.locked == false,
+            trunkStatus = trunkStatus,
+            trunkPowered = trunkPowered,
+            actionLabel = trunkLabel,
+            onAction = {
+                if (showTrunk) {
                     showTrunk = false
+                    heroFx.onCommand(scope, trunkCmd)
+                    fireVehicle(trunkCmd)
                 }
-            } else {
-                StudioButton(trunkLabel, Modifier.fillMaxWidth()) {
-                    if (showTrunk) {
-                        showTrunk = false
-                        fireVehicle(trunkCmd)
-                    }
-                }
-            }
-        }
+            },
+            onDismiss = { showTrunk = false },
+        )
     }
     if (showWindows) WindowsSheet(
         windows = caps.windowControls, sunroof = caps.canMoveRoofGlass(cfg.countryCode, cfg.vin, info), sunshade = caps.sunshade,
         windowState = windowState, sunroofOpen = climate?.reportedSunroofOpen, shadeState = climate.roofShadeState,
+        modelKey = model.key.takeUnless { info == null }, paint = paint.color,
         onCmd = { c, _ -> showWindows = false; heroFx.onCommand(scope, c); fireVehicle(c) },
         onDismiss = { showWindows = false })
     if (showFridge && fridgeProtocol != null) FridgeSheet(
@@ -1310,9 +1314,10 @@ private fun WindowsSheet(
     windows: WindowControls, sunroof: Boolean, sunshade: Boolean,
     windowState: WindowState, sunroofOpen: Boolean?, shadeState: RoofShadeState,
     onCmd: (Command, String) -> Unit, onDismiss: () -> Unit,
+    modelKey: String? = null, paint: Color = Brand.accent,
 ) {
     if (Brand.isStudio) {
-        StudioWindowsSheet(windows, sunroof, sunshade, windowState, sunroofOpen, shadeState, onCmd, onDismiss)
+        StudioWindowsSheet(windows, sunroof, sunshade, windowState, sunroofOpen, shadeState, onCmd, onDismiss, modelKey, paint)
         return
     }
     val sheet = rememberModalBottomSheetState()
@@ -1476,6 +1481,7 @@ internal fun ClimateSheet(
                     showWheelHeat = capabilities.steeringHeat,
                     canLower = temp > CabinSetpoint.MIN, canRaise = temp < CabinSetpoint.MAX,
                     seats = orderedSeats,
+                    rightHandDrive = rightHandDrive,
                 ),
                 StudioClimateActions(
                     onPower = ::toggleOrRefresh,
@@ -1694,14 +1700,35 @@ internal fun FridgeSheet(
             StudioFridgeBody(
                 on = isOn, refreshPower = isOn == null && showCurrentTemp, constTemp = constTemp,
                 displayTemperature = displayTemperature, temperatureLabel = temperatureLabel,
-                targetLabel = targetLabel, rangeLabel = rangeLabel, modePicker = modePicker,
+                targetLabel = targetLabel, rangeLabel = rangeLabel,
+                heatingSelected = heatingSelected,
+                targetTempC = temp,
+                currentTempC = currentTemp.takeIf { showCurrentTemp },
+                rangeStartC = activeRange.start,
+                rangeEndC = activeRange.endInclusive,
+                busy = busy,
                 showThermostat = showThermostat,
                 canDecrease = canDecrease, canIncrease = canIncrease,
+                onSelectMode = ::selectMode,
+                onSetTemp = ::setTemperature,
                 onMinus = decrease, onPlus = increase,
                 onConstTemp = ::setThermostat,
                 onPower = ::togglePower,
             )
-            timerButton()
+            if (durationMinutes != null) {
+                val duration = if (durationMinutes % 60 == 0) {
+                    stringResource(R.string.vehicle_countdown_hours, durationMinutes / 60)
+                } else {
+                    stringResource(R.string.vehicle_fridge_timer_minutes, durationMinutes)
+                }
+                StudioButton(
+                    stringResource(R.string.vehicle_fridge_timer_setting, duration),
+                    Modifier.fillMaxWidth(),
+                    StudioButtonStyle.Tonal,
+                    enabled = !busy,
+                    onClick = { showTimer = true },
+                )
+            }
             if (busy) CircularProgressIndicator(Modifier.size(20.dp))
             if (checkingChange) Text(stringResource(R.string.vehicle_fridge_confirming), color = Brand.muted)
             else if (error == null && outcome != null) Text(stringResource(outcome), color = Brand.text)

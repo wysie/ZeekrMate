@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -43,7 +44,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
@@ -88,6 +92,7 @@ internal class StudioClimateState(
     val wheelHeatStatus: String,
     val showWheelHeat: Boolean,
     val seats: List<StudioSeat>,
+    val rightHandDrive: Boolean = false,
     val canLower: Boolean, val canRaise: Boolean,
 )
 
@@ -226,19 +231,71 @@ internal fun StudioClimate(s: StudioClimateState, a: StudioClimateActions) {
                 indicatorColors = listOf(Brand.energy.takeIf { heatActive }, Brand.accent.takeIf { ventActive }),
                 onSelect = { ventSelected = it == 1 },
             )
+            // Visual top-down cabin chassis: dynamically shows only the rows this model supports (2, 4, or 6 seats)
+            // with steering wheel positioned on the right (RHD) or left (LHD).
+            val cabinShape = RoundedCornerShape(22.dp)
+            val cabinFill = if (Brand.isDark) Brand.bg.copy(alpha = 0.65f) else Brand.surface2.copy(alpha = 0.55f)
+            val windscreenTint = Brand.line
+            val wheelTint = if (s.wheelHeatOn) Brand.energy else Brand.faint
             val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
-            s.seats.chunked(2).forEach { row ->
-                if (row.any { if (vent) it.showCool else it.showHeat }) {
-                    androidx.compose.runtime.CompositionLocalProvider(
-                        androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            row.forEach { seat ->
-                                if (if (vent) seat.showCool else seat.showHeat) {
-                                    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides direction) {
-                                        SeatTile(seat, vent, Modifier.weight(1f))
+            Column(
+                Modifier.fillMaxWidth()
+                    .clip(cabinShape)
+                    .background(cabinFill)
+                    .border(1.dp, Brand.line.copy(alpha = 0.65f), cabinShape)
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                // Windscreen arc + steering wheel indicator on driver's side
+                Canvas(Modifier.fillMaxWidth().height(26.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val arc = Path().apply {
+                        moveTo(w * 0.08f, h * 0.72f)
+                        quadraticTo(w * 0.50f, -h * 0.12f, w * 0.92f, h * 0.72f)
+                    }
+                    drawPath(arc, windscreenTint.copy(alpha = 0.75f), style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
+                    val wheelX = if (s.rightHandDrive) w * 0.74f else w * 0.26f
+                    val wheelY = h * 0.68f
+                    val r = 6.5.dp.toPx()
+                    val sw = 1.6.dp.toPx()
+                    drawCircle(wheelTint, radius = r, center = Offset(wheelX, wheelY), style = Stroke(sw))
+                    drawCircle(wheelTint, radius = r * 0.28f, center = Offset(wheelX, wheelY))
+                    drawLine(wheelTint, Offset(wheelX - r, wheelY), Offset(wheelX - r * 0.28f, wheelY), sw)
+                    drawLine(wheelTint, Offset(wheelX + r * 0.28f, wheelY), Offset(wheelX + r, wheelY), sw)
+                    drawLine(wheelTint, Offset(wheelX, wheelY + r * 0.28f), Offset(wheelX, wheelY + r), sw)
+                }
+
+                s.seats.chunked(2).forEachIndexed { rowIndex, row ->
+                    if (row.any { if (vent) it.showCool else it.showHeat }) {
+                        androidx.compose.runtime.CompositionLocalProvider(
+                            androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                row.forEachIndexed { side, seat ->
+                                    if (side == 1) {
+                                        if (rowIndex == 0) {
+                                            Box(
+                                                Modifier.width(8.dp).height(54.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Brand.line.copy(alpha = 0.55f)),
+                                            )
+                                        } else {
+                                            Spacer(Modifier.width(8.dp))
+                                        }
                                     }
-                                } else Spacer(Modifier.weight(1f))
+                                    if (if (vent) seat.showCool else seat.showHeat) {
+                                        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides direction) {
+                                            SeatTile(seat, vent, Modifier.weight(1f))
+                                        }
+                                    } else {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
                             }
                         }
                     }
@@ -310,41 +367,70 @@ private fun ToggleTile(
 
 @Composable
 private fun SeatTile(seat: StudioSeat, vent: Boolean, modifier: Modifier) {
-    Column(
-        modifier.clip(MaterialTheme.shapes.small).background(Brand.surface2).padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Text(seat.label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (vent) SeatLevelRow(Icons.Filled.Air, stringResource(R.string.vehicle_label_vent), seat.control.cool,
-            seat.control.coolRequested, Brand.accent, seat.control.cycleCool)
-        else SeatLevelRow(Icons.Filled.Whatshot, stringResource(R.string.vehicle_seat_heat), seat.control.heat,
-            seat.control.heatRequested, Brand.energy, seat.control.cycleHeat)
-    }
-}
-
-/** One seat function: tap steps 1, 2, 3, off. The three bars show the level. */
-@Composable
-private fun SeatLevelRow(icon: ImageVector, label: String, level: Int?, requested: Boolean, color: Color, onClick: () -> Unit) {
     val haptic = LocalHapticFeedback.current
-    val tint = if ((level ?: 0) > 0) color else Brand.muted
+    val level = if (vent) seat.control.cool else seat.control.heat
+    val requested = if (vent) seat.control.coolRequested else seat.control.heatRequested
+    val onClick = if (vent) seat.control.cycleCool else seat.control.cycleHeat
+    val color = if (vent) Brand.accent else Brand.energy
+    val icon = if (vent) Icons.Filled.Air else Icons.Filled.Whatshot
+    val active = (level ?: 0) > 0
+    val shape = RoundedCornerShape(14.dp)
+    val bg by animateColorAsState(if (active) Brand.tint(color) else Brand.surface, label = "seatTileBg")
+    val edge by animateColorAsState(
+        if (active) color.copy(alpha = 0.50f) else Brand.line.copy(alpha = 0.55f),
+        label = "seatTileEdge",
+    )
+    val headBar by animateColorAsState(if (active) color.copy(alpha = 0.85f) else Brand.line, label = "seatHeadBar")
+    val tint by animateColorAsState(if (active) color else Brand.muted, label = "seatTint")
     val levelText = climateLevelLabel(level, requested)
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(MaterialTheme.shapes.small)
+
+    Column(
+        modifier
+            .heightIn(min = 76.dp)
+            .clip(shape)
+            .background(bg)
+            .border(1.dp, edge, shape)
             .clickable(role = Role.Button) {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
-            }.semantics { stateDescription = levelText },
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+            }
+            .semantics(mergeDescendants = true) { stateDescription = levelText }
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp))
-        // Shrinks to fit: "Heat" is two or three times as long in some languages.
-        AutoSizeText(label, color = tint, maxFontSize = 12.5.sp, minFontSize = 9.sp, fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Start, modifier = Modifier.weight(1f))
-        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            if (requested) androidx.compose.material3.CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-            else if (level == null) Text(stringResource(R.string.vehicle_dash), color = Brand.muted)
-            else repeat(3) { i ->
-                Box(Modifier.size(width = 14.dp, height = 6.dp).clip(RoundedCornerShape(3.dp)).background(if (i < level) color else Brand.surface3))
+        // Sculpted headrest bar along the seat back
+        Box(
+            Modifier.align(Alignment.CenterHorizontally)
+                .width(28.dp).height(3.dp)
+                .clip(CircleShape)
+                .background(headBar),
+        )
+        Text(
+            seat.label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold,
+            color = if (active) Brand.text else Brand.text.copy(alpha = 0.90f),
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.weight(1f))
+            if (requested) {
+                androidx.compose.material3.CircularProgressIndicator(Modifier.size(15.dp), color = color, strokeWidth = 2.dp)
+            } else if (level == null) {
+                Text(stringResource(R.string.vehicle_dash), color = Brand.muted, fontSize = 12.sp)
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    repeat(3) { i ->
+                        Box(
+                            Modifier.size(width = 14.dp, height = 5.dp)
+                                .clip(RoundedCornerShape(2.5.dp))
+                                .background(if (i < level) color else Brand.surface3),
+                        )
+                    }
+                }
             }
         }
     }

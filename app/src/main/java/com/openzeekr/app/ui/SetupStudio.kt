@@ -1,5 +1,14 @@
 package com.openzeekr.app.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -9,17 +18,20 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.VpnKey
@@ -29,22 +41,32 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openzeekr.app.R
 import com.openzeekr.app.config.PassiveEntryMode
 import com.openzeekr.app.ble.CalibrationTestController
 import com.openzeekr.app.ble.DkProvisioning
+import com.openzeekr.app.ble.ProximityController
 import com.openzeekr.app.ui.theme.Brand
+import kotlin.math.cos
+import kotlin.math.sin
 
 /*
  * The Key tab in the Studio look: the key and its state first, the link to the car, then passive entry (the
@@ -87,6 +109,12 @@ internal class StudioKeyState(
     /** The phone has a PIN, pattern or password: the lock-screen shortcut may be switched on. */
     val deviceSecure: Boolean,
     val shortcutOn: Boolean,
+    val liveRssi: Int? = null,
+    val liveDistanceM: Double? = null,
+    val liveZone: ProximityController.Zone = ProximityController.Zone.UNKNOWN,
+    val unlockThresholdDbm: Int = -65,
+    val lockThresholdDbm: Int = -80,
+    val insideExclusion: Boolean = false,
 )
 
 internal class StudioKeyActions(
@@ -200,6 +228,7 @@ private fun KeyActiveAndLinkCard(s: StudioKeyState, a: StudioKeyActions) {
                 Modifier.fillMaxWidth(), StudioButtonStyle.Tonal, onClick = share)
         }
         StudioDivider()
+        KeyProximityRadar(s)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             when (s.link) {
                 StudioKeyLink.CONNECTED -> StudioIconDot(Icons.Filled.BluetoothConnected, tint = Brand.good)
@@ -225,6 +254,191 @@ private fun KeyActiveAndLinkCard(s: StudioKeyState, a: StudioKeyActions) {
             Modifier.fillMaxWidth(), if (idle) StudioButtonStyle.Primary else StudioButtonStyle.Tonal,
             icon = if (idle) Icons.Filled.Bluetooth else null, onClick = a.onToggleLink,
         )
+    }
+}
+
+/**
+ * Live BLE proximity radar: plots the phone's smoothed RSSI against the active unlock (inner green ring)
+ * and walk-away lock (outer amber ring) thresholds. Works on every Zeekr model.
+ */
+@Composable
+private fun KeyProximityRadar(s: StudioKeyState) {
+    val connected = s.link == StudioKeyLink.CONNECTED
+    val liveRssi = s.liveRssi
+    val signalColor by animateColorAsState(
+        when {
+            !connected -> Brand.muted
+            liveRssi != null && liveRssi >= s.unlockThresholdDbm -> Brand.good
+            liveRssi != null && liveRssi <= s.lockThresholdDbm -> Brand.energy
+            else -> Brand.accent
+        },
+        tween(400),
+        label = "radarSignalColor",
+    )
+    // Map RSSI into a normalized radial fraction:
+    // 0.24 = at the car, 0.48 = unlock threshold ring, 0.80 = walk-away lock ring, 0.94 = beyond far.
+    val targetRadiusFraction = when {
+        !connected || liveRssi == null -> 0.64f
+        else -> {
+            val unlock = s.unlockThresholdDbm.toFloat()
+            val lock = s.lockThresholdDbm.toFloat().coerceAtMost(unlock - 4f)
+            val span = (unlock - lock).coerceAtLeast(4f)
+            when {
+                liveRssi >= unlock -> {
+                    val closer = ((liveRssi - unlock) / 20f).coerceIn(0f, 1f)
+                    0.46f - closer * 0.22f
+                }
+                liveRssi >= lock -> {
+                    val t = ((unlock - liveRssi) / span).coerceIn(0f, 1f)
+                    0.48f + t * 0.32f
+                }
+                else -> {
+                    val further = ((lock - liveRssi) / 18f).coerceIn(0f, 1f)
+                    0.82f + further * 0.12f
+                }
+            }
+        }
+    }
+    val dotRadiusFraction by animateFloatAsState(targetRadiusFraction, tween(450), label = "radarDotRadius")
+    val pulseLoop = if (connected || s.link == StudioKeyLink.CONNECTING) rememberInfiniteTransition(label = "radarPulse") else null
+    val pulse = pulseLoop?.animateFloat(
+        initialValue = 0.22f,
+        targetValue = 0.92f,
+        animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart),
+        label = "radarWave",
+    )
+
+    val stageShape = RoundedCornerShape(16.dp)
+    val stageBg = if (Brand.isDark) Brand.bg.copy(alpha = 0.65f) else Brand.surface2.copy(alpha = 0.65f)
+    val unlockRing = Brand.good
+    val lockRing = Brand.energy
+    val trackRing = Brand.line
+    val hubBg = if (connected) Brand.tint(signalColor) else Brand.surface2
+    val hubEdge = if (connected) signalColor.copy(alpha = 0.55f) else Brand.line
+
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(stageShape)
+            .background(stageBg)
+            .border(1.dp, Brand.line.copy(alpha = 0.6f), stageShape)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(Modifier.fillMaxWidth().height(156.dp), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.fillMaxSize()) {
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val maxR = minOf(size.width, size.height) * 0.47f
+                if (maxR <= 0f) return@Canvas
+
+                // Soft ambient center glow
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0f to signalColor.copy(alpha = if (connected) 0.16f else 0.05f),
+                        0.65f to signalColor.copy(alpha = if (connected) 0.04f else 0f),
+                        1f to Color.Transparent,
+                        center = Offset(cx, cy),
+                        radius = maxR,
+                    ),
+                    radius = maxR,
+                    center = Offset(cx, cy),
+                )
+
+                // Expanding subtle radar wave while connected/connecting
+                pulse?.value?.let { p ->
+                    val waveAlpha = (1f - p).coerceIn(0f, 1f) * 0.24f
+                    drawCircle(
+                        color = signalColor.copy(alpha = waveAlpha),
+                        radius = maxR * p,
+                        center = Offset(cx, cy),
+                        style = Stroke(1.5.dp.toPx()),
+                    )
+                }
+
+                // Outer decorative boundary
+                drawCircle(
+                    color = trackRing.copy(alpha = 0.45f),
+                    radius = maxR,
+                    center = Offset(cx, cy),
+                    style = Stroke(1.dp.toPx()),
+                )
+
+                // Walk-away lock threshold ring (amber dashed)
+                val lockDash = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))
+                drawCircle(
+                    color = lockRing.copy(alpha = if (connected) 0.55f else 0.30f),
+                    radius = maxR * 0.80f,
+                    center = Offset(cx, cy),
+                    style = Stroke(1.2.dp.toPx(), pathEffect = lockDash),
+                )
+
+                // Approach unlock threshold ring (green dashed)
+                val unlockDash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))
+                drawCircle(
+                    color = unlockRing.copy(alpha = if (connected) 0.65f else 0.32f),
+                    radius = maxR * 0.48f,
+                    center = Offset(cx, cy),
+                    style = Stroke(1.3.dp.toPx(), pathEffect = unlockDash),
+                )
+
+                // Live phone position beacon (placed at -38 deg upper-right for balanced visual read)
+                if (connected && liveRssi != null) {
+                    val angleRad = Math.toRadians(-38.0)
+                    val dist = maxR * dotRadiusFraction
+                    val px = cx + (cos(angleRad) * dist).toFloat()
+                    val py = cy + (sin(angleRad) * dist).toFloat()
+                    drawLine(
+                        color = signalColor.copy(alpha = 0.35f),
+                        start = Offset(cx, cy),
+                        end = Offset(px, py),
+                        strokeWidth = 1.2.dp.toPx(),
+                    )
+                    drawCircle(color = signalColor.copy(alpha = 0.26f), radius = 10.dp.toPx(), center = Offset(px, py))
+                    drawCircle(color = signalColor, radius = 4.5.dp.toPx(), center = Offset(px, py))
+                }
+            }
+
+            Box(
+                Modifier.size(40.dp).clip(CircleShape).background(hubBg).border(1.dp, hubEdge, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.DirectionsCar, null, tint = if (connected) signalColor else Brand.muted, modifier = Modifier.size(20.dp))
+            }
+        }
+
+        val dash = stringResource(R.string.vehicle_dash)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            RadarStat(
+                label = stringResource(R.string.vehicle_unlock),
+                value = stringResource(R.string.setup_studio_dbm, s.unlockThresholdDbm),
+                color = Brand.good,
+                align = TextAlign.Start,
+                modifier = Modifier.weight(1f),
+            )
+            RadarStat(
+                label = s.liveDistanceM?.let { stringResource(R.string.setup_studio_distance_m, it) }
+                    ?: stringResource(if (connected) R.string.setup_studio_pill_connected else R.string.setup_status_not_connected),
+                value = liveRssi?.let { stringResource(R.string.setup_studio_dbm, it) } ?: dash,
+                color = if (liveRssi != null) signalColor else Brand.muted,
+                align = TextAlign.Center,
+                modifier = Modifier.weight(1f),
+            )
+            RadarStat(
+                label = stringResource(R.string.vehicle_lock),
+                value = stringResource(R.string.setup_studio_dbm, s.lockThresholdDbm),
+                color = Brand.energy,
+                align = TextAlign.End,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun RadarStat(label: String, value: String, color: Color, align: TextAlign, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        AutoSizeText(label, color = Brand.muted, maxFontSize = 11.sp, minFontSize = 9.sp, textAlign = align, modifier = Modifier.fillMaxWidth())
+        AutoSizeText(value, color = color, maxFontSize = 13.5.sp, minFontSize = 10.sp, fontWeight = FontWeight.SemiBold, textAlign = align, modifier = Modifier.fillMaxWidth())
     }
 }
 

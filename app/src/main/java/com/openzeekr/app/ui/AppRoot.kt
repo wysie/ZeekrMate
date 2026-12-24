@@ -510,6 +510,7 @@ internal fun AppRoot(
                             Tab.KEY -> androidx.compose.foundation.layout.Box(m) {
                                 SetupScreen(
                                     history = deps.proximity.history,
+                                    proximityState = deps.proximity.state,
                                     insideExclusion = deps.parkedInKeyExclusion.collectAsState().value,
                                     provisioning = deps.provisioning,
                                     ble = deps.ble,
