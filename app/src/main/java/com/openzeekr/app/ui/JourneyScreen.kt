@@ -101,6 +101,8 @@ private fun VehicleJourneyScreen(deps: Deps, onBack: () -> Unit, snackbar: (Stri
     var hasMore by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }   // initial / reload spinner
     var loadingMore by remember { mutableStateOf(false) }
+    var loadJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var loadGen by remember { mutableStateOf(0) }
     var exporting by remember { mutableStateOf(false) } // paging the chosen range for CSV export (#39)
     var showExportRange by remember { mutableStateOf(false) } // date-range picker before export (#39)
     var logging by remember { mutableStateOf<Boolean?>(null) } // trip-recording switch (null = unknown)
@@ -109,25 +111,48 @@ private fun VehicleJourneyScreen(deps: Deps, onBack: () -> Unit, snackbar: (Stri
 
     // The trail service 504s intermittently; the repo auto-retries a page ~20× before failing, and
     // the UI adds a manual Reload (fresh page 1) + Load more (next page) — mirroring the stock app,
-    // where you keep tapping reload until it returns.
-    suspend fun load(reset: Boolean) {
-        if (reset) { loading = true; error = null } else loadingMore = true
-        val next = if (reset) 1 else page + 1
-        when (val r = deps.journey.trips(page = next)) {
-            is CallResult.Ok -> {
-                if (reset) history = JourneyHistory()
-                history.append(r.value)
-                trips = history.trips
-                page = next
-                hasMore = history.hasMore
-                if (history.incomplete) snackbar(ctx.getString(R.string.journey_load_more_failed))
-                error = null
-            }
-            is CallResult.Err -> if (reset) error = r.message else snackbar(ctx.getString(R.string.journey_load_more_failed))
+    // where you keep tapping reload until it returns. Serialize reload and pagination via loadGen so
+    // an in-flight older page can never overwrite or skip pages after a pull-to-refresh.
+    fun startLoad(reset: Boolean) {
+        if (!reset && (loading || loadingMore)) return
+        if (reset) {
+            loadJob?.cancel()
+            loadGen++
+            loading = true
+            loadingMore = false
+            error = null
+        } else {
+            loadingMore = true
         }
-        loading = false; loadingMore = false
+        val gen = loadGen
+        val next = if (reset) 1 else page + 1
+        loadJob = scope.launch {
+            try {
+                val r = deps.journey.trips(page = next)
+                if (gen != loadGen) return@launch
+                when (r) {
+                    is CallResult.Ok -> {
+                        if (reset) history = JourneyHistory()
+                        history.append(r.value)
+                        trips = history.trips
+                        page = next
+                        hasMore = history.hasMore
+                        if (history.incomplete) snackbar(ctx.getString(R.string.journey_load_more_failed))
+                        error = null
+                    }
+                    is CallResult.Err -> if (reset) {
+                        error = r.message
+                        if (trips.isNotEmpty() && !Brand.isStudio) snackbar(r.message)
+                    } else snackbar(ctx.getString(R.string.journey_load_more_failed))
+                }
+            } finally {
+                if (gen == loadGen) {
+                    if (reset) loading = false else loadingMore = false
+                }
+            }
+        }
     }
-    LaunchedEffect(Unit) { load(reset = true) }
+    LaunchedEffect(Unit) { startLoad(reset = true) }
     // Read the car's trip-recording switch so the toggle reflects reality (null = couldn't determine).
     LaunchedEffect(Unit) { logging = (deps.journey.loggingEnabled(cfg.vin) as? CallResult.Ok)?.value }
 
@@ -227,8 +252,8 @@ private fun VehicleJourneyScreen(deps: Deps, onBack: () -> Unit, snackbar: (Stri
                 onBack = onBack,
                 onRecording = { on -> switchLogging(on) },
                 onExport = { showExportRange = true },
-                onReload = { scope.launch { load(reset = true) } },
-                onLoadMore = { scope.launch { load(reset = false) } },
+                onReload = { startLoad(reset = true) },
+                onLoadMore = { startLoad(reset = false) },
             ),
             modifier,
         )
@@ -283,7 +308,7 @@ private fun VehicleJourneyScreen(deps: Deps, onBack: () -> Unit, snackbar: (Stri
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
                     JourneyEmptyInner(Icons.Filled.Timeline, stringResource(R.string.journey_load_failed_title), error ?: stringResource(R.string.journey_unknown_error))
                     Spacer(Modifier.size(16.dp))
-                    PrimaryButton(stringResource(R.string.journey_reload), modifier = Modifier.fillMaxWidth()) { scope.launch { load(reset = true) } }
+                    PrimaryButton(stringResource(R.string.journey_reload), modifier = Modifier.fillMaxWidth()) { startLoad(reset = true) }
                 }
             }
             trips.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) {
@@ -291,7 +316,7 @@ private fun VehicleJourneyScreen(deps: Deps, onBack: () -> Unit, snackbar: (Stri
                     JourneyEmptyInner(Icons.Filled.Route, stringResource(R.string.journey_empty_title),
                         stringResource(R.string.journey_empty_subtitle))
                     Spacer(Modifier.size(16.dp))
-                    PrimaryButton(stringResource(R.string.journey_reload), modifier = Modifier.fillMaxWidth()) { scope.launch { load(reset = true) } }
+                    PrimaryButton(stringResource(R.string.journey_reload), modifier = Modifier.fillMaxWidth()) { startLoad(reset = true) }
                 }
             }
             else -> LazyColumn(
@@ -303,7 +328,7 @@ private fun VehicleJourneyScreen(deps: Deps, onBack: () -> Unit, snackbar: (Stri
                 if (hasMore) item("load-more") {
                     Box(Modifier.fillMaxWidth().padding(top = 6.dp), Alignment.Center) {
                         if (loadingMore) CircularProgressIndicator(color = Brand.accent, modifier = Modifier.size(26.dp))
-                        else GhostButton(stringResource(R.string.journey_load_more), Modifier.fillMaxWidth()) { scope.launch { load(reset = false) } }
+                        else GhostButton(stringResource(R.string.journey_load_more), Modifier.fillMaxWidth()) { startLoad(reset = false) }
                     }
                 }
             }

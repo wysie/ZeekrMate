@@ -12,6 +12,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
+import kotlinx.coroutines.launch
 import org.junit.Test
 import org.mockito.Mockito.*
 
@@ -151,6 +152,79 @@ class ApproachControllerTest {
         runCurrent()
     }
 
+
+    @Test fun reviewFailedRefreshAfterMovement() = exercise(initialAge = 1_000) {
+        dashboard.value = parkedReport(age = 2_000, speed = 8).copy(error = "timeout")
+        walkToDoor()
+        advanceTimeBy(12_000)
+        assertEquals(0, writes.size)
+    }
+    @Test fun reviewParked009() = exercise {
+        dashboard.value = parkedSpeedArtifact(age = 9416)
+        arriveAtDoor()
+        advanceTimeBy(10_000)
+        assertEquals(0, statusReads)
+        assertEquals(1, writes.size)
+    }
+    @Test fun reviewExplicitlyValidPositiveSpeed() = exercise(initialAge = 1_000) {
+        val snap = parkedSpeedArtifact(age = 1_000)
+        val status = requireNotNull(snap.status)
+        dashboard.value = snap.copy(status = status.copy(basicVehicleStatus = requireNotNull(status.basicVehicleStatus).copy(
+             speed = 55, speedValidity = "1", speedUnit = "km/h")))
+        walkToDoor()
+        advanceTimeBy(12_000)
+        assertEquals(0, writes.size)
+    }
+    @Test fun reviewDrivingFollowedByPartialUpdate() = exercise(initialAge = 1_000) {
+        dashboard.value = approachReport(cfg.vin, System.currentTimeMillis(), 2_000, speed = 35, engine = "engine-running")
+        advanceTimeBy(4_000)
+        val incoming = approachReport(cfg.vin, System.currentTimeMillis(), 500, speed = null, engine = null)
+        val selected = com.openzeekr.app.remote.newestVehicleReport(dashboard.value?.status, requireNotNull(incoming.status), System.currentTimeMillis())
+        dashboard.value = incoming.copy(status = selected)
+        signal = -59
+        advanceTimeBy(4_000)
+        assertEquals(0, writes.size)
+    }
+    @Test fun reviewDelayedManualDuringReset() = recoveryTest("manual")
+    @Test fun reviewDelayedNormalReset() = recoveryTest("normal")
+    @Test fun reviewReopenedThenLockedBeforeReady() = recoveryTest("relocked")
+    @Test fun reviewReopenedThenLockedAfterReady() = recoveryTest("after")
+    @Test fun reviewOnlyUnlockedAfterReady() = recoveryTest("unlock")
+    @Test fun reviewStaleWithoutCloud() = recoveryTest("nocloud")
+    @Test fun reviewStaleLockAfterReset() = recoveryTest("stale")
+    @Test fun reviewInVehicleDuringReset() = recoveryTest("riding")
+    private fun recoveryTest(which: String) = exercise(initialAge = 1_000, parked = true) { controller ->
+        var calls = 0
+        unlockReply = { if (++calls <= 2) ControlResult.NO_RESPONSE else ControlResult.CONFIRMED }
+        reconnectHandler = {
+            link.value = DkBleManager.State.CONNECTING
+            launch {
+                delay(500)
+                if (which == "manual") controller.onManualDoorCommand(cfg.vin)
+                if (which == "riding") inVehicle.value = true
+                delay(1000)
+                probe = BluetoothEntryProbe().apply { authenticated() }
+                if (which == "relocked") reading(locks = 0x55)
+                if (which == "nocloud") dashboard.value = null
+                if (which == "after" || which == "unlock") {
+                    reading(locks = 0x55)
+                    link.value = DkBleManager.State.SESSION_READY
+                    if (which == "after") {
+                        delay(75)
+                        reading()
+                    }
+                } else {
+                    reading(age = if (which == "stale" || which == "nocloud") 120_000 else 0)
+                    link.value = DkBleManager.State.SESSION_READY
+                }
+            }
+            true
+        }
+        walkToDoor(stop = false)
+        advanceTimeBy(6_000)
+        assertEquals(1,resets)
+        assertEquals(if (which == "normal") 3 else 2,writes.size)
+    }
     @Test fun replay009StopsAtDoorAndReceivesLockAfter7873ms() = exercise { controller ->
         // Start with the filtered -81 at 09:33:52.469. Replay the subsequent
         // signal readings at the controller's 200ms cadence without scheduler jitter.
@@ -1487,5 +1561,107 @@ class ApproachControllerTest {
         signal = -78
         advanceTimeBy(400)
         assertTrue(lockWrites.isEmpty())
+    }
+
+    @Test fun reviewReturnToDoorWhileCheckingDeparture() = exercise { controller ->
+        controller.onTripFromHome(cfg.vin)
+        reading(locks = 0x55)
+        readStatus = { delay(2_400); parkedUnlockedReport() }
+        signal = -78
+        repeat(60) { if (statusReads == 0) advanceTimeBy(200) }
+        assertEquals(1, statusReads)
+        signal = -48
+        advanceTimeBy(5_000)
+        assertEquals(0, lockWrites.size)
+    }
+
+    @Test fun reviewManualOverrideWhileCheckingDeparture() = exercise { controller ->
+        controller.onTripFromHome(cfg.vin)
+        reading(locks = 0x55)
+        readStatus = { delay(2_400); parkedUnlockedReport() }
+        signal = -78
+        repeat(60) { if (statusReads == 0) advanceTimeBy(200) }
+        assertEquals(1, statusReads)
+        controller.onManualDoorCommand(cfg.vin)
+        advanceTimeBy(5_000)
+        assertEquals(0, lockWrites.size)
+    }
+
+    @Test fun reviewReturnedWithPhoneUnlockDisabledWhileCheckingDeparture() = exercise { controller ->
+        controller.onTripFromHome(cfg.vin)
+        reading(locks = 0x55)
+        readStatus = { delay(2_400); parkedUnlockedReport() }
+        signal = -78
+        repeat(60) { if (statusReads == 0) advanceTimeBy(200) }
+        assertEquals(1, statusReads)
+        settings.value = cfg.copy(autoUnlockOnApproach = false)
+        signal = -48
+        advanceTimeBy(5_000)
+        assertEquals(0, lockWrites.size)
+    }
+
+    @Test fun reviewBriefBounceBeforeReturn() = exercise { controller ->
+        controller.onTripFromHome(cfg.vin)
+        reading(locks = 0x55)
+        readStatus = { delay(600); parkedUnlockedReport() }
+        signal = -78
+        repeat(60) { if (statusReads == 0) advanceTimeBy(200) }
+        assertEquals(1, statusReads)
+        signal = -73
+        advanceTimeBy(200)
+        signal = -78
+        advanceTimeBy(600)
+        assertEquals(1, lockWrites.size)
+    }
+
+    @Test fun reviewInvalidZeroDuringDeparture() = exercise { controller ->
+        controller.onTripFromHome(cfg.vin)
+        reading(locks = 0x55)
+        readStatus = {
+            val r = parkedUnlockedReport()
+            val status = requireNotNull(r.status)
+            r.copy(status = status.copy(basicVehicleStatus = requireNotNull(status.basicVehicleStatus).copy(speedValidity = "invalid")))
+        }
+        signal = -78
+        advanceTimeBy(5_000)
+        assertEquals(1, statusReads)
+        assertEquals(0, lockWrites.size)
+    }
+
+    @Test fun reviewIncompleteReceiptDoesNotMeanSuccess() {
+        val body = DkPayload.wrap(1, 1, byteArrayOf(0x10))
+        assertNotEquals(0x1000, RealDkSession.receiptStatusCode(body))
+    }
+
+    @Test fun reviewIncompleteHeaderDoesNotMeanSuccess() {
+        assertNotEquals(0x1000, RealDkSession.receiptStatusCode(ByteArray(5)))
+    }
+
+    @Test fun reviewValidZeroDuringDeparture() = exercise { controller ->
+        controller.onTripFromHome(cfg.vin)
+        reading(locks = 0x55)
+        readStatus = { parkedUnlockedReport() }
+        signal = -78
+        advanceTimeBy(5_000)
+        assertEquals(1, statusReads)
+        assertEquals(1, lockWrites.size)
+    }
+
+    @Test fun returningToDoorCancelsCheckAndLaterWalkAwayStillLocks() = exercise { controller ->
+        controller.onTripFromHome(cfg.vin)
+        reading(locks = 0x55)
+        readStatus = { delay(2_400); parkedUnlockedReport() }
+        signal = -78
+        repeat(60) { if (statusReads == 0) advanceTimeBy(200) }
+        assertEquals(1, statusReads)
+        signal = -48
+        advanceTimeBy(1_000)
+        assertEquals(0, lockWrites.size)
+        // Walk away again — must re-trigger a fresh check and lock.
+        readStatus = { parkedUnlockedReport() }
+        signal = -78
+        advanceTimeBy(5_000)
+        assertEquals(2, statusReads)
+        assertEquals(1, lockWrites.size)
     }
 }

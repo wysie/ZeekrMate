@@ -42,12 +42,38 @@ data class VehicleSnapshot(
 }
 
 /** Cloud replicas can return an earlier report after a newer one. Equal timestamps may still
- * carry corrected fields, and some vehicles omit the report time entirely. */
+ * carry corrected fields, and some vehicles omit the report time entirely. A partial update that
+ * omits speed must not erase a recent credible movement reading before a stationary report arrives. */
 internal fun newestVehicleReport(previous: VehicleStatusBean?, incoming: VehicleStatusBean, now: Long): VehicleStatusBean {
     val plausible = 1_000_000_000_000L..(now + 60_000L)
     val last = previous?.updateTime ?: return incoming
     val next = incoming.updateTime ?: return incoming
-    return if (last in plausible && next in plausible && next < last) previous else incoming
+    if (last in plausible && next in plausible && next < last) return previous
+    if (last in plausible && next in plausible && next - last in 0L..60_000L && now - last in 0L..60_000L &&
+        previous.hasCredibleMotion() && incoming.basicVehicleStatus?.speed == null) {
+        val prevBasic = previous.basicVehicleStatus ?: return incoming
+        val base = incoming.basicVehicleStatus ?: com.openzeekr.app.net.model.BasicVehicleStatusVo()
+        return incoming.copy(
+            basicVehicleStatus = base.copy(
+                speed = prevBasic.speed,
+                speedUnit = base.speedUnit ?: prevBasic.speedUnit,
+                speedValidity = base.speedValidity ?: prevBasic.speedValidity,
+                engineStatus = base.engineStatus?.takeIf { it.isNotBlank() } ?: prevBasic.engineStatus,
+            ),
+        )
+    }
+    return incoming
+}
+
+private fun VehicleStatusBean.hasCredibleMotion(): Boolean {
+    val basic = basicVehicleStatus ?: return false
+    if ((basic.speed ?: 0) <= 0) return false
+    val engineOff = basic.engineStatus?.trim().equals("engine-off", ignoreCase = true)
+    val speedExplicitlyValid = basic.speedValidity?.trim()?.lowercase() in setOf("true", "1", "valid")
+    val parkedBrake = engineOff &&
+        additionalVehicleStatus?.drivingSafetyStatus?.electricParkBrakeStatus == "1" &&
+        !speedExplicitlyValid
+    return !parkedBrake
 }
 
 internal fun VehicleSnapshot.recentProximityPosition(vin: String, now: Long): PositionVo? {

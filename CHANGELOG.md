@@ -3,6 +3,11 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## ZeekrMate 0.4.62
+
+- **Bluetooth key safety & walk-away fixes** — cancel an in-flight walk-away vehicle check on consecutive door-close readings (restoring departure tracking if you walk away again) or a manual door command while still tolerating brief RSSI jitter and missed polls; reject invalid-flagged zero speeds in walk-away checks; preserve recent credible movement across partial cloud reports; reject malformed `0x0111` Bluetooth receipts.
+- **Journey, Wear OS, Dashboard & Widget polish** — serialized Journey pull-to-refresh and pagination with visible refresh-failure banners above retained trips; added timestamp cutoff protection to immediate Wear OS remove-all messages; tied Vehicle Home pull-to-refresh directly to the active status read; restored full `48dp` clickable touch targets around the unified widget dock bar.
+
 ## ZeekrMate 0.4.61
 
 - **Walk-away auto-lock reliability** — stopped cancelling an in-flight walk-away vehicle check on brief Bluetooth RSSI bounces or a single missed RSSI poll once sustained far readings have already confirmed departure, fixing missed walk-away locks after driving from Home.

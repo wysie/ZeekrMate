@@ -457,8 +457,12 @@ class RealDkSession(
             // (e.g. 0x1040 cmdNotSupport) as REJECTED instead of falsely reporting CONFIRMED.
             val recvCode = receiptStatusCode(recvBody)
             if (recvCode != 0x1000) {
-                val name = if (recvCode == 0x1040) " (cmdNotSupport)" else ""
-                Logx.w("dk", "control 0x%02x: 0x0111 code=0x%04x$name -> REJECTED".format(ctrl, recvCode))
+                if (recvCode < 0) {
+                    Logx.w("dk", "control 0x%02x: 0x0111 malformed len=${recvBody.size} -> REJECTED".format(ctrl))
+                } else {
+                    val name = if (recvCode == 0x1040) " (cmdNotSupport)" else ""
+                    Logx.w("dk", "control 0x%02x: 0x0111 code=0x%04x$name -> REJECTED".format(ctrl, recvCode))
+                }
                 return ControlResult.REJECTED
             }
             // A 0x0112 result may follow; a non-zero errCode = the car rejected it. (Observed
@@ -838,8 +842,11 @@ class RealDkSession(
     private fun hex(v: Int) = "0x%04x".format(v)
 
     companion object {
-        internal fun receiptStatusCode(recvBody: ByteArray): Int =
-            if (recvBody.size >= 8) ((recvBody[6].toInt() and 0xFF) shl 8) or (recvBody[7].toInt() and 0xFF) else 0x1000
+        internal fun receiptStatusCode(recvBody: ByteArray): Int = when {
+            recvBody.size >= 8 -> ((recvBody[6].toInt() and 0xFF) shl 8) or (recvBody[7].toInt() and 0xFF)
+            recvBody.size == 6 -> 0x1000
+            else -> -1
+        }
     }
 }
 

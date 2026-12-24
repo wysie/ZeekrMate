@@ -15,18 +15,20 @@ object PhoneKeyPush {
     fun purgeWatches(context: Context, removedId: String?) {
         val ctx = context.applicationContext
         val path = WearKeyProtocol.purgePath(removedId)
-        // Use phone time for both the cutoff and key delivery. Delayed data items
-        // must not erase a newer key sent after signing back in.
+        // Use phone time for both the cutoff and key delivery on both the durable DataItem
+        // and the immediate MessageClient path, so delayed removals never erase a newer key.
         val all = path == WearKeyProtocol.REVOKED_ALL
-        val data = if (all) System.currentTimeMillis().toString().toByteArray() else byteArrayOf(1)
+        val cutoffBytes = if (all) System.currentTimeMillis().toString().toByteArray(Charsets.UTF_8) else null
+        val data = cutoffBytes ?: byteArrayOf(1)
         val marker = com.google.android.gms.wearable.PutDataRequest.create(path).setData(data).setUrgent()
         Wearable.getDataClient(ctx).putDataItem(marker)
             .addOnFailureListener { failure -> Log.w(TAG, "Could not queue watch key removal", failure) }
         Wearable.getNodeClient(ctx).connectedNodes
             .addOnSuccessListener { nodes ->
                 val mc = Wearable.getMessageClient(ctx)
+                val msgData = cutoffBytes ?: path.toByteArray(Charsets.UTF_8)
                 nodes.forEach { node ->
-                    mc.sendMessage(node.id, WearKeyProtocol.PATH_PURGE, if (all) byteArrayOf() else path.toByteArray(Charsets.UTF_8))
+                    mc.sendMessage(node.id, WearKeyProtocol.PATH_PURGE, msgData)
                         .addOnFailureListener { Log.w(TAG, "Watch key removal message failed") }
                 }
             }

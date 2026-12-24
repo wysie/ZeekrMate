@@ -193,6 +193,16 @@ internal class ApproachArrival {
         retryUntil = 0L
     }
 
+    /** Restore departure observation when an in-flight walk-away check is cancelled by returning
+     * to the door, so a later walk-away still locks after fresh sustained far readings. */
+    fun restoreDepartureCheck(vin: String) {
+        if (unlockedVin != null || waitingForDeparture) return
+        checkOnDepartureVin = vin
+        departureProbeAt = null
+        connectedWalkAway.reset()
+        departureSignal.reset()
+    }
+
     fun awaitingSample(now: Long) = now < retryUntil
 
     fun sample(now: Long, near: Boolean, far: Boolean, eligible: Boolean, blocked: Boolean, vin: String = ""): Boolean {

@@ -140,6 +140,7 @@ class ProximityController(
     private var discoveryWalk: DiscoveryWalk? = null
     private val arrival = ApproachArrival()
     private var departureCheck: Job? = null
+    private var departureReturnCount = 0
     // Confirmed-lock loop (walk-away). Locking matters more than unlocking — never leave the car open —
     // so this is at least as persistent as unlock and falls back to a cloud lock if BLE won't confirm.
     private var lockJob: Job? = null
@@ -232,6 +233,7 @@ class ProximityController(
     private fun resetEncounter() {
         approachUnlock.cancel()
         departureCheck?.cancel(); departureCheck = null
+        departureReturnCount = 0
         lockJob?.cancel(); lockJob = null
         reconnectJob?.cancel(); reconnectJob = null
         lockFollowUp.cancel()
@@ -288,6 +290,7 @@ class ProximityController(
     fun onManualDoorCommand(vin: String) {
         if (discoveryWalk?.key?.vin == vin) discoveryWalk = null
         val activeApproach = approachUnlock.active && approachUnlock.wanted && approachUnlock.vin == vin
+        val activeDeparture = departureCheck?.isActive == true && store.current().vin == vin
         if (store.current().vin == vin && (ble.session.establishedVin == vin || activeApproach)) {
             approachPath.reset()
         }
@@ -295,6 +298,13 @@ class ProximityController(
             history.manualOverride()
             approachUnlock.leaveRange()
             Logx.d("prox", "manual door command superseded approach")
+        }
+        if (activeDeparture) {
+            if (!activeApproach) history.manualOverride()
+            departureCheck?.cancel()
+            departureCheck = null
+            departureReturnCount = 0
+            Logx.d("prox", "manual door command superseded walk-away check")
         }
     }
 
@@ -827,11 +837,28 @@ class ProximityController(
         val blocked = handedOver || lockJob?.isActive == true || !ready
         val rawFar = rssi <= lockThresh
         val far = rawFar && smoothed <= lockThresh
-        // Once a walk-away departure check starts after sustained far readings, let it finish
-        // rather than cancelling on brief RSSI bounce; approach-unlock handles any later return.
-        if (blocked || !cfg.phoneLockEnabled) departureCheck?.cancel()
         val weaker = minOf(rssi, smoothed)
         val close = weaker >= unlockThresh
+        // Tolerate brief RSSI jitter while a walk-away vehicle check is in flight, but cancel
+        // if consecutive readings show the driver genuinely returned to the door.
+        if (blocked || !cfg.phoneLockEnabled) {
+            departureCheck?.cancel()
+            departureReturnCount = 0
+        } else if (departureCheck?.isActive == true) {
+            if (close) {
+                if (++departureReturnCount >= DEPARTURE_RETURN_SAMPLES) {
+                    departureCheck?.cancel()
+                    departureCheck = null
+                    departureReturnCount = 0
+                    ble.session.establishedVin?.let(arrival::restoreDepartureCheck)
+                    Logx.d("prox", "walk-away check cancelled (returned to door, rssi=$smoothed)")
+                }
+            } else {
+                departureReturnCount = 0
+            }
+        } else {
+            departureReturnCount = 0
+        }
         if (ready) {
             val vin = ble.session.establishedVin
             if (vin != null) observeSeparateUnlock(vin, walkAwaySession.sample(vin, far), now)
@@ -922,6 +949,7 @@ class ProximityController(
         nextIntervalMs = minOf(nextIntervalMs, MONITOR_NEAR_MID_MS)
         farAsleep = false
         _wakeLockNeeded.value = true
+        departureReturnCount = 0
         departureCheck = scope.launch {
             val response = refreshForKeyAction(vin)
             if (skipForExclusionZone("walk-away check")) {
@@ -1635,6 +1663,7 @@ class ProximityController(
 
     companion object {
         private const val ACTION_COOLDOWN_MS = 5_000L
+        private const val DEPARTURE_RETURN_SAMPLES = 2
         private const val AUTH_APPROACH_MS = 12_000L
         private const val APPROACH_REPORT_WAIT_MS = 10_000L
         private const val NEAR_DIST_M = 6.0              // NEAR/FAR boundary for the state machine

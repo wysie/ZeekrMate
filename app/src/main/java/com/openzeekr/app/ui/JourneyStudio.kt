@@ -138,6 +138,10 @@ internal fun StudioJourney(s: StudioJourneyState, a: StudioJourneyActions, modif
                     stringResource(R.string.journey_empty_subtitle), null, a.onReload)
             }
             else -> {
+                if (s.error != null) item("refresh-error") {
+                    JourneyMessage(Icons.Filled.Timeline, stringResource(R.string.journey_load_failed_title),
+                        s.error, Brand.crit, a.onReload)
+                }
                 items(s.trips, key = { it.listKey }) { t -> StudioTripCard(tripView(t, s.distanceUnit)) }
                 if (s.hasMore) item("load-more") {
                     StudioButton(stringResource(R.string.journey_load_more), Modifier.fillMaxWidth(), StudioButtonStyle.Outline,

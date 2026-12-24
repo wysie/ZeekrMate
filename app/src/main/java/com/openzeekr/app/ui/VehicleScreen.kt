@@ -597,19 +597,24 @@ internal fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, info: Vehicle
         }
     }
     var pullRefreshing by remember { mutableStateOf(false) }
-    LaunchedEffect(snapshot?.checkedAt, snapshot?.error) {
-        pullRefreshing = false
-    }
-    LaunchedEffect(pullRefreshing) {
-        if (!pullRefreshing) return@LaunchedEffect
-        delay(2_000L)
-        pullRefreshing = false
-    }
     PullToRefreshBox(
         isRefreshing = pullRefreshing,
         onRefresh = {
+            if (pullRefreshing) return@PullToRefreshBox
             pullRefreshing = true
-            deps.vehicleState.foregroundRefresh.requestAll()
+            scope.launch {
+                try {
+                    deps.vehicleState.foregroundRefresh.request(com.openzeekr.app.remote.VehicleReading.CHARGE_LIMIT)
+                    deps.vehicleState.foregroundRefresh.request(com.openzeekr.app.remote.VehicleReading.SECURITY)
+                    deps.vehicleState.foregroundRefresh.request(com.openzeekr.app.remote.VehicleReading.FRIDGE)
+                    val res = kotlinx.coroutines.withTimeoutOrNull(15_000L) {
+                        deps.vehicleState.refresh(cfg.vin)
+                    }
+                    if (res is CallResult.Err) snackbar(res.message)
+                } finally {
+                    pullRefreshing = false
+                }
+            }
         },
         modifier = modifier.fillMaxWidth(),
     ) {

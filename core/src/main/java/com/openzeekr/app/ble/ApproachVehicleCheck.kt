@@ -177,7 +177,7 @@ internal class ApproachVehicleCheck(
             if ((basic?.speed ?: 0) > 0 || (!engine.isNullOrEmpty() && !engine.equals("engine-off", true))) {
                 return State.IN_USE
             }
-            if (basic?.engineStatus.isNullOrBlank() || basic.speed != 0) return State.INCOMPLETE
+            if (basic?.engineStatus.isNullOrBlank() || !basic.hasStationaryReading) return State.INCOMPLETE
             return when (response.locked) {
                 true -> State.PARKED_LOCKED
                 false -> State.UNLOCKED

@@ -17,7 +17,13 @@ class KeySyncService : WearableListenerService() {
         when (event.path) {
             WearKeyProtocol.PATH_KEY -> importKey(event)
             WearKeyProtocol.PATH_PURGE -> {
-                if (event.data.isEmpty()) purgeKey() else purgeIfMatching(event.data.toString(Charsets.UTF_8))
+                if (event.data.isEmpty()) {
+                    // Legacy phone builds sent an empty payload for remove-all.
+                    purgeKey()
+                } else {
+                    val payload = event.data.toString(Charsets.UTF_8)
+                    payload.toLongOrNull()?.let(::applyCutoff) ?: purgeIfMatching(payload)
+                }
             }
             WearKeyProtocol.PATH_STATUS -> {
                 val m = runCatching { Json.decodeFromString<Map<String, String>>(String(event.data, Charsets.UTF_8)) }.getOrNull()
