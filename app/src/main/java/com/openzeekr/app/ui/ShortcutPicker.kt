@@ -72,8 +72,13 @@ internal fun ShortcutBar(controls: List<QuickControl>, busy: VehicleShortcut?, e
         }
         return
     }
-    val shape = RoundedCornerShape(14.dp)
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val dockShape = RoundedCornerShape(16.dp)
+    val itemShape = RoundedCornerShape(12.dp)
+    val dockEdge = if (Brand.isDark) Color.Transparent else Brand.cardBorder
+    Row(
+        Modifier.fillMaxWidth().clip(dockShape).background(Brand.surface).border(1.dp, dockEdge, dockShape).padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
         controls.forEach { item ->
             val description = if (item.state == item.actionLabel) item.state else
                 stringResource(R.string.widget_shortcut_description, item.state, item.actionLabel)
@@ -84,14 +89,14 @@ internal fun ShortcutBar(controls: List<QuickControl>, busy: VehicleShortcut?, e
                 ControlTone.IDLE -> Brand.muted
             }
             val highlighted = item.tone != ControlTone.IDLE
-            val bg by animateColorAsState(if (highlighted) Brand.tint(toneColor) else Brand.surface, label = "scBg")
+            val bg by animateColorAsState(if (highlighted) Brand.tint(toneColor) else Color.Transparent, label = "scBg")
             val edge by animateColorAsState(
-                if (highlighted) toneColor.copy(alpha = 0.42f) else if (Brand.isDark) Color.Transparent else Brand.cardBorder,
+                if (highlighted) toneColor.copy(alpha = 0.34f) else Color.Transparent,
                 label = "scEdge",
             )
             val tint by animateColorAsState(if (highlighted) toneColor else Brand.text, label = "scTint")
             Column(
-                Modifier.weight(1f).heightIn(min = 64.dp).clip(shape).background(bg).border(1.dp, edge, shape)
+                Modifier.weight(1f).heightIn(min = 58.dp).clip(itemShape).background(bg).border(1.dp, edge, itemShape)
                     .combinedClickable(
                         role = Role.Button,
                         onLongClickLabel = editLabel,
@@ -107,7 +112,7 @@ internal fun ShortcutBar(controls: List<QuickControl>, busy: VehicleShortcut?, e
                         },
                     )
                     .semantics(mergeDescendants = true) { contentDescription = description }
-                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
             ) {
