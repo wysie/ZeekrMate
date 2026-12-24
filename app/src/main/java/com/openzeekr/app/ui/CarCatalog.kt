@@ -104,7 +104,7 @@ object CarCatalog {
             PaintColor("Crystal White", c(0xEEEFF1), "Pearl"),
             PaintColor("Phantom Black", c(0x20242A), "Metallic"),
             PaintColor("Electric Blue", c(0x6F89A0), "Pearl"),
-            PaintColor("Mineral Green", c(0x566D63), "Pearl", aliases = setOf("I43", "Verde Mineral", "矿物绿", "礦物綠")),
+            PaintColor("Mineral Green", c(0x5C6E63), "Pearl", aliases = setOf("I43", "Verde Mineral", "矿物绿", "礦物綠")),
             PaintColor("Grey Purple", c(0x777784), "Pearl", aliases = setOf("C51")),
         )),
         // These families have no matching bundled artwork or verified factory palette yet.

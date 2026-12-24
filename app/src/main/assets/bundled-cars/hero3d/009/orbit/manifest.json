@@ -4,18 +4,18 @@
     832
   ],
   "car_x": [
-    213,
-    819
+    130,
+    856
   ],
   "car_y": [
-    201,
-    649
+    251,
+    605
   ],
   "steps": 1,
   "w_albedo": 0.86,
   "curve": {
-    "black": 0.055,
-    "gamma": 1.2
+    "black": 0.015,
+    "gamma": 1.18
   },
   "overhead": {
     "x": 0,
@@ -24,1334 +24,1042 @@
     "k": "roof-k.webp"
   },
   "thumbnail": {
-    "x": 156,
-    "y": 234,
-    "w": "pitch-17-00-w.webp",
-    "k": "pitch-17-00-k.webp"
+    "x": 124,
+    "y": 246,
+    "w": "pitch-8-00-w.webp",
+    "k": "pitch-8-00-k.webp"
   },
   "body": {
-    "x": 156,
-    "y": 198,
-    "w": "pitch-26-00-w.webp",
-    "k": "pitch-26-00-k.webp"
+    "x": 124,
+    "y": 246,
+    "w": "pitch-8-00-w.webp",
+    "k": "pitch-8-00-k.webp"
   },
   "parts": {},
   "part_order": [],
   "wheels": [],
   "orbit": {
-    "home": 2,
+    "home": 0,
     "angles": 24,
     "rings": [
       [
         {
-          "x": 156,
-          "y": 272,
+          "x": 124,
+          "y": 246,
           "w": "pitch-8-00-w.webp",
           "k": "pitch-8-00-k.webp"
         },
         {
-          "x": 132,
-          "y": 278,
+          "x": 96,
+          "y": 250,
           "w": "pitch-8-01-w.webp",
           "k": "pitch-8-01-k.webp"
         },
         {
-          "x": 130,
-          "y": 286,
+          "x": 92,
+          "y": 252,
           "w": "pitch-8-02-w.webp",
           "k": "pitch-8-02-k.webp"
         },
         {
-          "x": 148,
-          "y": 292,
+          "x": 92,
+          "y": 256,
           "w": "pitch-8-03-w.webp",
           "k": "pitch-8-03-k.webp"
         },
         {
-          "x": 132,
-          "y": 296,
+          "x": 102,
+          "y": 258,
           "w": "pitch-8-04-w.webp",
           "k": "pitch-8-04-k.webp"
         },
         {
-          "x": 130,
-          "y": 296,
+          "x": 134,
+          "y": 260,
           "w": "pitch-8-05-w.webp",
           "k": "pitch-8-05-k.webp"
         },
         {
-          "x": 148,
-          "y": 298,
+          "x": 176,
+          "y": 260,
           "w": "pitch-8-06-w.webp",
           "k": "pitch-8-06-k.webp"
         },
         {
-          "x": 186,
-          "y": 298,
+          "x": 232,
+          "y": 260,
           "w": "pitch-8-07-w.webp",
           "k": "pitch-8-07-k.webp"
         },
         {
-          "x": 242,
-          "y": 300,
+          "x": 300,
+          "y": 260,
           "w": "pitch-8-08-w.webp",
           "k": "pitch-8-08-k.webp"
         },
         {
-          "x": 312,
-          "y": 300,
+          "x": 326,
+          "y": 260,
           "w": "pitch-8-09-w.webp",
           "k": "pitch-8-09-k.webp"
         },
         {
-          "x": 260,
-          "y": 300,
+          "x": 238,
+          "y": 260,
           "w": "pitch-8-10-w.webp",
           "k": "pitch-8-10-k.webp"
         },
         {
-          "x": 200,
-          "y": 300,
+          "x": 160,
+          "y": 260,
           "w": "pitch-8-11-w.webp",
           "k": "pitch-8-11-k.webp"
         },
         {
-          "x": 156,
-          "y": 298,
+          "x": 112,
+          "y": 260,
           "w": "pitch-8-12-w.webp",
           "k": "pitch-8-12-k.webp"
         },
         {
-          "x": 132,
-          "y": 296,
+          "x": 92,
+          "y": 260,
           "w": "pitch-8-13-w.webp",
           "k": "pitch-8-13-k.webp"
         },
         {
-          "x": 130,
-          "y": 296,
+          "x": 90,
+          "y": 258,
           "w": "pitch-8-14-w.webp",
           "k": "pitch-8-14-k.webp"
         },
         {
-          "x": 148,
-          "y": 294,
+          "x": 90,
+          "y": 256,
           "w": "pitch-8-15-w.webp",
           "k": "pitch-8-15-k.webp"
         },
         {
-          "x": 132,
-          "y": 288,
+          "x": 96,
+          "y": 252,
           "w": "pitch-8-16-w.webp",
           "k": "pitch-8-16-k.webp"
         },
         {
-          "x": 130,
-          "y": 280,
+          "x": 122,
+          "y": 248,
           "w": "pitch-8-17-w.webp",
           "k": "pitch-8-17-k.webp"
         },
         {
-          "x": 148,
-          "y": 272,
+          "x": 170,
+          "y": 246,
           "w": "pitch-8-18-w.webp",
           "k": "pitch-8-18-k.webp"
         },
         {
-          "x": 186,
-          "y": 268,
+          "x": 232,
+          "y": 242,
           "w": "pitch-8-19-w.webp",
           "k": "pitch-8-19-k.webp"
         },
         {
-          "x": 242,
-          "y": 266,
+          "x": 306,
+          "y": 242,
           "w": "pitch-8-20-w.webp",
           "k": "pitch-8-20-k.webp"
         },
         {
-          "x": 312,
-          "y": 264,
+          "x": 310,
+          "y": 240,
           "w": "pitch-8-21-w.webp",
           "k": "pitch-8-21-k.webp"
         },
         {
-          "x": 260,
-          "y": 266,
+          "x": 236,
+          "y": 242,
           "w": "pitch-8-22-w.webp",
           "k": "pitch-8-22-k.webp"
         },
         {
-          "x": 200,
-          "y": 268,
+          "x": 168,
+          "y": 242,
           "w": "pitch-8-23-w.webp",
           "k": "pitch-8-23-k.webp"
         }
       ],
       [
         {
-          "x": 156,
-          "y": 234,
-          "w": "pitch-17-00-w.webp",
-          "k": "pitch-17-00-k.webp"
+          "x": 128,
+          "y": 200,
+          "w": "pitch-18-00-w.webp",
+          "k": "pitch-18-00-k.webp"
         },
         {
-          "x": 132,
-          "y": 246,
-          "w": "pitch-17-01-w.webp",
-          "k": "pitch-17-01-k.webp"
+          "x": 100,
+          "y": 212,
+          "w": "pitch-18-01-w.webp",
+          "k": "pitch-18-01-k.webp"
         },
         {
-          "x": 130,
-          "y": 264,
-          "w": "pitch-17-02-w.webp",
-          "k": "pitch-17-02-k.webp"
-        },
-        {
-          "x": 148,
-          "y": 282,
-          "w": "pitch-17-03-w.webp",
-          "k": "pitch-17-03-k.webp"
-        },
-        {
-          "x": 132,
-          "y": 286,
-          "w": "pitch-17-04-w.webp",
-          "k": "pitch-17-04-k.webp"
-        },
-        {
-          "x": 130,
-          "y": 286,
-          "w": "pitch-17-05-w.webp",
-          "k": "pitch-17-05-k.webp"
-        },
-        {
-          "x": 148,
-          "y": 286,
-          "w": "pitch-17-06-w.webp",
-          "k": "pitch-17-06-k.webp"
-        },
-        {
-          "x": 186,
-          "y": 288,
-          "w": "pitch-17-07-w.webp",
-          "k": "pitch-17-07-k.webp"
-        },
-        {
-          "x": 242,
-          "y": 288,
-          "w": "pitch-17-08-w.webp",
-          "k": "pitch-17-08-k.webp"
-        },
-        {
-          "x": 312,
-          "y": 288,
-          "w": "pitch-17-09-w.webp",
-          "k": "pitch-17-09-k.webp"
-        },
-        {
-          "x": 260,
-          "y": 288,
-          "w": "pitch-17-10-w.webp",
-          "k": "pitch-17-10-k.webp"
-        },
-        {
-          "x": 200,
-          "y": 288,
-          "w": "pitch-17-11-w.webp",
-          "k": "pitch-17-11-k.webp"
-        },
-        {
-          "x": 156,
-          "y": 286,
-          "w": "pitch-17-12-w.webp",
-          "k": "pitch-17-12-k.webp"
-        },
-        {
-          "x": 132,
-          "y": 286,
-          "w": "pitch-17-13-w.webp",
-          "k": "pitch-17-13-k.webp"
-        },
-        {
-          "x": 130,
-          "y": 286,
-          "w": "pitch-17-14-w.webp",
-          "k": "pitch-17-14-k.webp"
-        },
-        {
-          "x": 148,
-          "y": 284,
-          "w": "pitch-17-15-w.webp",
-          "k": "pitch-17-15-k.webp"
-        },
-        {
-          "x": 132,
-          "y": 270,
-          "w": "pitch-17-16-w.webp",
-          "k": "pitch-17-16-k.webp"
-        },
-        {
-          "x": 130,
-          "y": 252,
-          "w": "pitch-17-17-w.webp",
-          "k": "pitch-17-17-k.webp"
-        },
-        {
-          "x": 148,
-          "y": 236,
-          "w": "pitch-17-18-w.webp",
-          "k": "pitch-17-18-k.webp"
-        },
-        {
-          "x": 186,
-          "y": 226,
-          "w": "pitch-17-19-w.webp",
-          "k": "pitch-17-19-k.webp"
-        },
-        {
-          "x": 242,
-          "y": 220,
-          "w": "pitch-17-20-w.webp",
-          "k": "pitch-17-20-k.webp"
-        },
-        {
-          "x": 312,
-          "y": 218,
-          "w": "pitch-17-21-w.webp",
-          "k": "pitch-17-21-k.webp"
-        },
-        {
-          "x": 260,
-          "y": 220,
-          "w": "pitch-17-22-w.webp",
-          "k": "pitch-17-22-k.webp"
-        },
-        {
-          "x": 200,
-          "y": 224,
-          "w": "pitch-17-23-w.webp",
-          "k": "pitch-17-23-k.webp"
-        }
-      ],
-      [
-        {
-          "x": 156,
-          "y": 198,
-          "w": "pitch-26-00-w.webp",
-          "k": "pitch-26-00-k.webp"
-        },
-        {
-          "x": 132,
-          "y": 218,
-          "w": "pitch-26-01-w.webp",
-          "k": "pitch-26-01-k.webp"
-        },
-        {
-          "x": 130,
-          "y": 246,
-          "w": "pitch-26-02-w.webp",
-          "k": "pitch-26-02-k.webp"
-        },
-        {
-          "x": 148,
-          "y": 274,
-          "w": "pitch-26-03-w.webp",
-          "k": "pitch-26-03-k.webp"
-        },
-        {
-          "x": 132,
-          "y": 278,
-          "w": "pitch-26-04-w.webp",
-          "k": "pitch-26-04-k.webp"
-        },
-        {
-          "x": 130,
-          "y": 274,
-          "w": "pitch-26-05-w.webp",
-          "k": "pitch-26-05-k.webp"
-        },
-        {
-          "x": 148,
-          "y": 274,
-          "w": "pitch-26-06-w.webp",
-          "k": "pitch-26-06-k.webp"
-        },
-        {
-          "x": 186,
-          "y": 272,
-          "w": "pitch-26-07-w.webp",
-          "k": "pitch-26-07-k.webp"
-        },
-        {
-          "x": 242,
-          "y": 264,
-          "w": "pitch-26-08-w.webp",
-          "k": "pitch-26-08-k.webp"
-        },
-        {
-          "x": 312,
-          "y": 262,
-          "w": "pitch-26-09-w.webp",
-          "k": "pitch-26-09-k.webp"
-        },
-        {
-          "x": 260,
-          "y": 264,
-          "w": "pitch-26-10-w.webp",
-          "k": "pitch-26-10-k.webp"
-        },
-        {
-          "x": 200,
-          "y": 270,
-          "w": "pitch-26-11-w.webp",
-          "k": "pitch-26-11-k.webp"
-        },
-        {
-          "x": 156,
-          "y": 274,
-          "w": "pitch-26-12-w.webp",
-          "k": "pitch-26-12-k.webp"
-        },
-        {
-          "x": 132,
-          "y": 274,
-          "w": "pitch-26-13-w.webp",
-          "k": "pitch-26-13-k.webp"
-        },
-        {
-          "x": 130,
-          "y": 276,
-          "w": "pitch-26-14-w.webp",
-          "k": "pitch-26-14-k.webp"
-        },
-        {
-          "x": 148,
-          "y": 278,
-          "w": "pitch-26-15-w.webp",
-          "k": "pitch-26-15-k.webp"
-        },
-        {
-          "x": 132,
-          "y": 254,
-          "w": "pitch-26-16-w.webp",
-          "k": "pitch-26-16-k.webp"
-        },
-        {
-          "x": 130,
-          "y": 226,
-          "w": "pitch-26-17-w.webp",
-          "k": "pitch-26-17-k.webp"
-        },
-        {
-          "x": 148,
-          "y": 202,
-          "w": "pitch-26-18-w.webp",
-          "k": "pitch-26-18-k.webp"
-        },
-        {
-          "x": 186,
-          "y": 186,
-          "w": "pitch-26-19-w.webp",
-          "k": "pitch-26-19-k.webp"
-        },
-        {
-          "x": 242,
-          "y": 178,
-          "w": "pitch-26-20-w.webp",
-          "k": "pitch-26-20-k.webp"
-        },
-        {
-          "x": 312,
-          "y": 176,
-          "w": "pitch-26-21-w.webp",
-          "k": "pitch-26-21-k.webp"
-        },
-        {
-          "x": 260,
-          "y": 178,
-          "w": "pitch-26-22-w.webp",
-          "k": "pitch-26-22-k.webp"
-        },
-        {
-          "x": 200,
-          "y": 184,
-          "w": "pitch-26-23-w.webp",
-          "k": "pitch-26-23-k.webp"
-        }
-      ],
-      [
-        {
-          "x": 156,
-          "y": 166,
-          "w": "pitch-35-00-w.webp",
-          "k": "pitch-35-00-k.webp"
-        },
-        {
-          "x": 132,
-          "y": 194,
-          "w": "pitch-35-01-w.webp",
-          "k": "pitch-35-01-k.webp"
-        },
-        {
-          "x": 130,
-          "y": 230,
-          "w": "pitch-35-02-w.webp",
-          "k": "pitch-35-02-k.webp"
-        },
-        {
-          "x": 148,
-          "y": 270,
-          "w": "pitch-35-03-w.webp",
-          "k": "pitch-35-03-k.webp"
-        },
-        {
-          "x": 132,
-          "y": 272,
-          "w": "pitch-35-04-w.webp",
-          "k": "pitch-35-04-k.webp"
-        },
-        {
-          "x": 130,
-          "y": 266,
-          "w": "pitch-35-05-w.webp",
-          "k": "pitch-35-05-k.webp"
-        },
-        {
-          "x": 148,
-          "y": 246,
-          "w": "pitch-35-06-w.webp",
-          "k": "pitch-35-06-k.webp"
-        },
-        {
-          "x": 186,
-          "y": 230,
-          "w": "pitch-35-07-w.webp",
-          "k": "pitch-35-07-k.webp"
-        },
-        {
-          "x": 242,
-          "y": 220,
-          "w": "pitch-35-08-w.webp",
-          "k": "pitch-35-08-k.webp"
-        },
-        {
-          "x": 312,
-          "y": 218,
-          "w": "pitch-35-09-w.webp",
-          "k": "pitch-35-09-k.webp"
-        },
-        {
-          "x": 260,
-          "y": 218,
-          "w": "pitch-35-10-w.webp",
-          "k": "pitch-35-10-k.webp"
-        },
-        {
-          "x": 200,
+          "x": 92,
           "y": 228,
-          "w": "pitch-35-11-w.webp",
-          "k": "pitch-35-11-k.webp"
+          "w": "pitch-18-02-w.webp",
+          "k": "pitch-18-02-k.webp"
         },
         {
-          "x": 156,
-          "y": 240,
-          "w": "pitch-35-12-w.webp",
-          "k": "pitch-35-12-k.webp"
-        },
-        {
-          "x": 132,
-          "y": 262,
-          "w": "pitch-35-13-w.webp",
-          "k": "pitch-35-13-k.webp"
-        },
-        {
-          "x": 130,
-          "y": 270,
-          "w": "pitch-35-14-w.webp",
-          "k": "pitch-35-14-k.webp"
-        },
-        {
-          "x": 148,
-          "y": 274,
-          "w": "pitch-35-15-w.webp",
-          "k": "pitch-35-15-k.webp"
-        },
-        {
-          "x": 132,
+          "x": 92,
           "y": 242,
-          "w": "pitch-35-16-w.webp",
-          "k": "pitch-35-16-k.webp"
+          "w": "pitch-18-03-w.webp",
+          "k": "pitch-18-03-k.webp"
         },
         {
-          "x": 130,
-          "y": 204,
-          "w": "pitch-35-17-w.webp",
-          "k": "pitch-35-17-k.webp"
-        },
-        {
-          "x": 148,
-          "y": 174,
-          "w": "pitch-35-18-w.webp",
-          "k": "pitch-35-18-k.webp"
-        },
-        {
-          "x": 186,
-          "y": 154,
-          "w": "pitch-35-19-w.webp",
-          "k": "pitch-35-19-k.webp"
-        },
-        {
-          "x": 242,
-          "y": 144,
-          "w": "pitch-35-20-w.webp",
-          "k": "pitch-35-20-k.webp"
-        },
-        {
-          "x": 312,
-          "y": 140,
-          "w": "pitch-35-21-w.webp",
-          "k": "pitch-35-21-k.webp"
-        },
-        {
-          "x": 260,
-          "y": 142,
-          "w": "pitch-35-22-w.webp",
-          "k": "pitch-35-22-k.webp"
-        },
-        {
-          "x": 200,
-          "y": 150,
-          "w": "pitch-35-23-w.webp",
-          "k": "pitch-35-23-k.webp"
-        }
-      ],
-      [
-        {
-          "x": 156,
-          "y": 142,
-          "w": "pitch-44-00-w.webp",
-          "k": "pitch-44-00-k.webp"
-        },
-        {
-          "x": 132,
-          "y": 176,
-          "w": "pitch-44-01-w.webp",
-          "k": "pitch-44-01-k.webp"
-        },
-        {
-          "x": 130,
-          "y": 220,
-          "w": "pitch-44-02-w.webp",
-          "k": "pitch-44-02-k.webp"
-        },
-        {
-          "x": 148,
-          "y": 268,
-          "w": "pitch-44-03-w.webp",
-          "k": "pitch-44-03-k.webp"
-        },
-        {
-          "x": 132,
-          "y": 262,
-          "w": "pitch-44-04-w.webp",
-          "k": "pitch-44-04-k.webp"
-        },
-        {
-          "x": 130,
-          "y": 242,
-          "w": "pitch-44-05-w.webp",
-          "k": "pitch-44-05-k.webp"
-        },
-        {
-          "x": 148,
-          "y": 212,
-          "w": "pitch-44-06-w.webp",
-          "k": "pitch-44-06-k.webp"
-        },
-        {
-          "x": 186,
-          "y": 192,
-          "w": "pitch-44-07-w.webp",
-          "k": "pitch-44-07-k.webp"
-        },
-        {
-          "x": 242,
-          "y": 178,
-          "w": "pitch-44-08-w.webp",
-          "k": "pitch-44-08-k.webp"
-        },
-        {
-          "x": 312,
-          "y": 176,
-          "w": "pitch-44-09-w.webp",
-          "k": "pitch-44-09-k.webp"
-        },
-        {
-          "x": 260,
-          "y": 176,
-          "w": "pitch-44-10-w.webp",
-          "k": "pitch-44-10-k.webp"
-        },
-        {
-          "x": 200,
-          "y": 188,
-          "w": "pitch-44-11-w.webp",
-          "k": "pitch-44-11-k.webp"
-        },
-        {
-          "x": 156,
-          "y": 204,
-          "w": "pitch-44-12-w.webp",
-          "k": "pitch-44-12-k.webp"
-        },
-        {
-          "x": 132,
-          "y": 234,
-          "w": "pitch-44-13-w.webp",
-          "k": "pitch-44-13-k.webp"
-        },
-        {
-          "x": 130,
-          "y": 260,
-          "w": "pitch-44-14-w.webp",
-          "k": "pitch-44-14-k.webp"
-        },
-        {
-          "x": 148,
-          "y": 272,
-          "w": "pitch-44-15-w.webp",
-          "k": "pitch-44-15-k.webp"
-        },
-        {
-          "x": 132,
-          "y": 232,
-          "w": "pitch-44-16-w.webp",
-          "k": "pitch-44-16-k.webp"
-        },
-        {
-          "x": 130,
-          "y": 186,
-          "w": "pitch-44-17-w.webp",
-          "k": "pitch-44-17-k.webp"
-        },
-        {
-          "x": 148,
-          "y": 150,
-          "w": "pitch-44-18-w.webp",
-          "k": "pitch-44-18-k.webp"
-        },
-        {
-          "x": 186,
-          "y": 126,
-          "w": "pitch-44-19-w.webp",
-          "k": "pitch-44-19-k.webp"
-        },
-        {
-          "x": 242,
-          "y": 114,
-          "w": "pitch-44-20-w.webp",
-          "k": "pitch-44-20-k.webp"
-        },
-        {
-          "x": 312,
-          "y": 112,
-          "w": "pitch-44-21-w.webp",
-          "k": "pitch-44-21-k.webp"
-        },
-        {
-          "x": 260,
-          "y": 114,
-          "w": "pitch-44-22-w.webp",
-          "k": "pitch-44-22-k.webp"
-        },
-        {
-          "x": 200,
-          "y": 122,
-          "w": "pitch-44-23-w.webp",
-          "k": "pitch-44-23-k.webp"
-        }
-      ],
-      [
-        {
-          "x": 156,
-          "y": 124,
-          "w": "pitch-53-00-w.webp",
-          "k": "pitch-53-00-k.webp"
-        },
-        {
-          "x": 132,
-          "y": 162,
-          "w": "pitch-53-01-w.webp",
-          "k": "pitch-53-01-k.webp"
-        },
-        {
-          "x": 130,
-          "y": 212,
-          "w": "pitch-53-02-w.webp",
-          "k": "pitch-53-02-k.webp"
-        },
-        {
-          "x": 148,
-          "y": 270,
-          "w": "pitch-53-03-w.webp",
-          "k": "pitch-53-03-k.webp"
-        },
-        {
-          "x": 132,
-          "y": 250,
-          "w": "pitch-53-04-w.webp",
-          "k": "pitch-53-04-k.webp"
-        },
-        {
-          "x": 130,
-          "y": 218,
-          "w": "pitch-53-05-w.webp",
-          "k": "pitch-53-05-k.webp"
-        },
-        {
-          "x": 148,
-          "y": 180,
-          "w": "pitch-53-06-w.webp",
-          "k": "pitch-53-06-k.webp"
-        },
-        {
-          "x": 186,
-          "y": 158,
-          "w": "pitch-53-07-w.webp",
-          "k": "pitch-53-07-k.webp"
-        },
-        {
-          "x": 242,
-          "y": 142,
-          "w": "pitch-53-08-w.webp",
-          "k": "pitch-53-08-k.webp"
-        },
-        {
-          "x": 312,
-          "y": 138,
-          "w": "pitch-53-09-w.webp",
-          "k": "pitch-53-09-k.webp"
-        },
-        {
-          "x": 260,
-          "y": 140,
-          "w": "pitch-53-10-w.webp",
-          "k": "pitch-53-10-k.webp"
-        },
-        {
-          "x": 200,
-          "y": 152,
-          "w": "pitch-53-11-w.webp",
-          "k": "pitch-53-11-k.webp"
-        },
-        {
-          "x": 156,
-          "y": 174,
-          "w": "pitch-53-12-w.webp",
-          "k": "pitch-53-12-k.webp"
-        },
-        {
-          "x": 132,
-          "y": 208,
-          "w": "pitch-53-13-w.webp",
-          "k": "pitch-53-13-k.webp"
-        },
-        {
-          "x": 130,
+          "x": 106,
           "y": 244,
-          "w": "pitch-53-14-w.webp",
-          "k": "pitch-53-14-k.webp"
+          "w": "pitch-18-04-w.webp",
+          "k": "pitch-18-04-k.webp"
         },
         {
-          "x": 148,
-          "y": 264,
-          "w": "pitch-53-15-w.webp",
-          "k": "pitch-53-15-k.webp"
+          "x": 134,
+          "y": 244,
+          "w": "pitch-18-05-w.webp",
+          "k": "pitch-18-05-k.webp"
         },
         {
-          "x": 132,
-          "y": 228,
-          "w": "pitch-53-16-w.webp",
-          "k": "pitch-53-16-k.webp"
+          "x": 176,
+          "y": 246,
+          "w": "pitch-18-06-w.webp",
+          "k": "pitch-18-06-k.webp"
         },
         {
-          "x": 130,
-          "y": 174,
-          "w": "pitch-53-17-w.webp",
-          "k": "pitch-53-17-k.webp"
+          "x": 232,
+          "y": 248,
+          "w": "pitch-18-07-w.webp",
+          "k": "pitch-18-07-k.webp"
         },
         {
-          "x": 148,
-          "y": 132,
-          "w": "pitch-53-18-w.webp",
-          "k": "pitch-53-18-k.webp"
+          "x": 300,
+          "y": 248,
+          "w": "pitch-18-08-w.webp",
+          "k": "pitch-18-08-k.webp"
         },
         {
-          "x": 186,
-          "y": 104,
-          "w": "pitch-53-19-w.webp",
-          "k": "pitch-53-19-k.webp"
+          "x": 328,
+          "y": 248,
+          "w": "pitch-18-09-w.webp",
+          "k": "pitch-18-09-k.webp"
         },
         {
-          "x": 242,
-          "y": 92,
-          "w": "pitch-53-20-w.webp",
-          "k": "pitch-53-20-k.webp"
+          "x": 238,
+          "y": 248,
+          "w": "pitch-18-10-w.webp",
+          "k": "pitch-18-10-k.webp"
         },
         {
-          "x": 312,
-          "y": 88,
-          "w": "pitch-53-21-w.webp",
-          "k": "pitch-53-21-k.webp"
+          "x": 162,
+          "y": 248,
+          "w": "pitch-18-11-w.webp",
+          "k": "pitch-18-11-k.webp"
         },
         {
-          "x": 260,
-          "y": 90,
-          "w": "pitch-53-22-w.webp",
-          "k": "pitch-53-22-k.webp"
+          "x": 112,
+          "y": 246,
+          "w": "pitch-18-12-w.webp",
+          "k": "pitch-18-12-k.webp"
         },
         {
-          "x": 200,
-          "y": 100,
-          "w": "pitch-53-23-w.webp",
-          "k": "pitch-53-23-k.webp"
-        }
-      ],
-      [
-        {
-          "x": 156,
-          "y": 112,
-          "w": "pitch-62-00-w.webp",
-          "k": "pitch-62-00-k.webp"
+          "x": 92,
+          "y": 244,
+          "w": "pitch-18-13-w.webp",
+          "k": "pitch-18-13-k.webp"
         },
         {
-          "x": 132,
-          "y": 154,
-          "w": "pitch-62-01-w.webp",
-          "k": "pitch-62-01-k.webp"
+          "x": 92,
+          "y": 244,
+          "w": "pitch-18-14-w.webp",
+          "k": "pitch-18-14-k.webp"
         },
         {
-          "x": 130,
-          "y": 210,
-          "w": "pitch-62-02-w.webp",
-          "k": "pitch-62-02-k.webp"
+          "x": 92,
+          "y": 242,
+          "w": "pitch-18-15-w.webp",
+          "k": "pitch-18-15-k.webp"
         },
         {
-          "x": 148,
-          "y": 262,
-          "w": "pitch-62-03-w.webp",
-          "k": "pitch-62-03-k.webp"
-        },
-        {
-          "x": 132,
-          "y": 238,
-          "w": "pitch-62-04-w.webp",
-          "k": "pitch-62-04-k.webp"
-        },
-        {
-          "x": 130,
-          "y": 198,
-          "w": "pitch-62-05-w.webp",
-          "k": "pitch-62-05-k.webp"
-        },
-        {
-          "x": 148,
-          "y": 156,
-          "w": "pitch-62-06-w.webp",
-          "k": "pitch-62-06-k.webp"
-        },
-        {
-          "x": 186,
-          "y": 130,
-          "w": "pitch-62-07-w.webp",
-          "k": "pitch-62-07-k.webp"
-        },
-        {
-          "x": 242,
-          "y": 112,
-          "w": "pitch-62-08-w.webp",
-          "k": "pitch-62-08-k.webp"
-        },
-        {
-          "x": 312,
-          "y": 108,
-          "w": "pitch-62-09-w.webp",
-          "k": "pitch-62-09-k.webp"
-        },
-        {
-          "x": 260,
-          "y": 110,
-          "w": "pitch-62-10-w.webp",
-          "k": "pitch-62-10-k.webp"
-        },
-        {
-          "x": 200,
-          "y": 124,
-          "w": "pitch-62-11-w.webp",
-          "k": "pitch-62-11-k.webp"
-        },
-        {
-          "x": 156,
-          "y": 148,
-          "w": "pitch-62-12-w.webp",
-          "k": "pitch-62-12-k.webp"
-        },
-        {
-          "x": 132,
-          "y": 184,
-          "w": "pitch-62-13-w.webp",
-          "k": "pitch-62-13-k.webp"
-        },
-        {
-          "x": 130,
-          "y": 234,
-          "w": "pitch-62-14-w.webp",
-          "k": "pitch-62-14-k.webp"
-        },
-        {
-          "x": 148,
-          "y": 256,
-          "w": "pitch-62-15-w.webp",
-          "k": "pitch-62-15-k.webp"
-        },
-        {
-          "x": 132,
+          "x": 96,
           "y": 226,
-          "w": "pitch-62-16-w.webp",
-          "k": "pitch-62-16-k.webp"
+          "w": "pitch-18-16-w.webp",
+          "k": "pitch-18-16-k.webp"
         },
         {
+          "x": 122,
+          "y": 210,
+          "w": "pitch-18-17-w.webp",
+          "k": "pitch-18-17-k.webp"
+        },
+        {
+          "x": 168,
+          "y": 198,
+          "w": "pitch-18-18-w.webp",
+          "k": "pitch-18-18-k.webp"
+        },
+        {
+          "x": 232,
+          "y": 190,
+          "w": "pitch-18-19-w.webp",
+          "k": "pitch-18-19-k.webp"
+        },
+        {
+          "x": 306,
+          "y": 186,
+          "w": "pitch-18-20-w.webp",
+          "k": "pitch-18-20-k.webp"
+        },
+        {
+          "x": 310,
+          "y": 186,
+          "w": "pitch-18-21-w.webp",
+          "k": "pitch-18-21-k.webp"
+        },
+        {
+          "x": 240,
+          "y": 186,
+          "w": "pitch-18-22-w.webp",
+          "k": "pitch-18-22-k.webp"
+        },
+        {
+          "x": 172,
+          "y": 192,
+          "w": "pitch-18-23-w.webp",
+          "k": "pitch-18-23-k.webp"
+        }
+      ],
+      [
+        {
           "x": 130,
+          "y": 150,
+          "w": "pitch-30-00-w.webp",
+          "k": "pitch-30-00-k.webp"
+        },
+        {
+          "x": 102,
+          "y": 174,
+          "w": "pitch-30-01-w.webp",
+          "k": "pitch-30-01-k.webp"
+        },
+        {
+          "x": 94,
+          "y": 204,
+          "w": "pitch-30-02-w.webp",
+          "k": "pitch-30-02-k.webp"
+        },
+        {
+          "x": 94,
+          "y": 234,
+          "w": "pitch-30-03-w.webp",
+          "k": "pitch-30-03-k.webp"
+        },
+        {
+          "x": 106,
+          "y": 232,
+          "w": "pitch-30-04-w.webp",
+          "k": "pitch-30-04-k.webp"
+        },
+        {
+          "x": 134,
+          "y": 230,
+          "w": "pitch-30-05-w.webp",
+          "k": "pitch-30-05-k.webp"
+        },
+        {
+          "x": 174,
+          "y": 230,
+          "w": "pitch-30-06-w.webp",
+          "k": "pitch-30-06-k.webp"
+        },
+        {
+          "x": 232,
+          "y": 226,
+          "w": "pitch-30-07-w.webp",
+          "k": "pitch-30-07-k.webp"
+        },
+        {
+          "x": 298,
+          "y": 218,
+          "w": "pitch-30-08-w.webp",
+          "k": "pitch-30-08-k.webp"
+        },
+        {
+          "x": 332,
+          "y": 218,
+          "w": "pitch-30-09-w.webp",
+          "k": "pitch-30-09-k.webp"
+        },
+        {
+          "x": 242,
+          "y": 220,
+          "w": "pitch-30-10-w.webp",
+          "k": "pitch-30-10-k.webp"
+        },
+        {
+          "x": 164,
+          "y": 226,
+          "w": "pitch-30-11-w.webp",
+          "k": "pitch-30-11-k.webp"
+        },
+        {
+          "x": 114,
+          "y": 228,
+          "w": "pitch-30-12-w.webp",
+          "k": "pitch-30-12-k.webp"
+        },
+        {
+          "x": 94,
+          "y": 230,
+          "w": "pitch-30-13-w.webp",
+          "k": "pitch-30-13-k.webp"
+        },
+        {
+          "x": 92,
+          "y": 232,
+          "w": "pitch-30-14-w.webp",
+          "k": "pitch-30-14-k.webp"
+        },
+        {
+          "x": 92,
+          "y": 232,
+          "w": "pitch-30-15-w.webp",
+          "k": "pitch-30-15-k.webp"
+        },
+        {
+          "x": 96,
+          "y": 200,
+          "w": "pitch-30-16-w.webp",
+          "k": "pitch-30-16-k.webp"
+        },
+        {
+          "x": 120,
+          "y": 170,
+          "w": "pitch-30-17-w.webp",
+          "k": "pitch-30-17-k.webp"
+        },
+        {
+          "x": 164,
+          "y": 148,
+          "w": "pitch-30-18-w.webp",
+          "k": "pitch-30-18-k.webp"
+        },
+        {
+          "x": 228,
+          "y": 134,
+          "w": "pitch-30-19-w.webp",
+          "k": "pitch-30-19-k.webp"
+        },
+        {
+          "x": 304,
+          "y": 126,
+          "w": "pitch-30-20-w.webp",
+          "k": "pitch-30-20-k.webp"
+        },
+        {
+          "x": 310,
+          "y": 126,
+          "w": "pitch-30-21-w.webp",
+          "k": "pitch-30-21-k.webp"
+        },
+        {
+          "x": 244,
+          "y": 128,
+          "w": "pitch-30-22-w.webp",
+          "k": "pitch-30-22-k.webp"
+        },
+        {
+          "x": 174,
+          "y": 134,
+          "w": "pitch-30-23-w.webp",
+          "k": "pitch-30-23-k.webp"
+        }
+      ],
+      [
+        {
+          "x": 134,
+          "y": 108,
+          "w": "pitch-42-00-w.webp",
+          "k": "pitch-42-00-k.webp"
+        },
+        {
+          "x": 106,
+          "y": 142,
+          "w": "pitch-42-01-w.webp",
+          "k": "pitch-42-01-k.webp"
+        },
+        {
+          "x": 96,
+          "y": 186,
+          "w": "pitch-42-02-w.webp",
+          "k": "pitch-42-02-k.webp"
+        },
+        {
+          "x": 96,
+          "y": 230,
+          "w": "pitch-42-03-w.webp",
+          "k": "pitch-42-03-k.webp"
+        },
+        {
+          "x": 106,
+          "y": 226,
+          "w": "pitch-42-04-w.webp",
+          "k": "pitch-42-04-k.webp"
+        },
+        {
+          "x": 132,
+          "y": 210,
+          "w": "pitch-42-05-w.webp",
+          "k": "pitch-42-05-k.webp"
+        },
+        {
+          "x": 172,
+          "y": 184,
+          "w": "pitch-42-06-w.webp",
+          "k": "pitch-42-06-k.webp"
+        },
+        {
+          "x": 230,
           "y": 168,
-          "w": "pitch-62-17-w.webp",
-          "k": "pitch-62-17-k.webp"
+          "w": "pitch-42-07-w.webp",
+          "k": "pitch-42-07-k.webp"
         },
         {
-          "x": 148,
-          "y": 122,
-          "w": "pitch-62-18-w.webp",
-          "k": "pitch-62-18-k.webp"
+          "x": 296,
+          "y": 158,
+          "w": "pitch-42-08-w.webp",
+          "k": "pitch-42-08-k.webp"
         },
         {
-          "x": 186,
-          "y": 92,
-          "w": "pitch-62-19-w.webp",
-          "k": "pitch-62-19-k.webp"
+          "x": 330,
+          "y": 156,
+          "w": "pitch-42-09-w.webp",
+          "k": "pitch-42-09-k.webp"
         },
         {
-          "x": 242,
-          "y": 76,
-          "w": "pitch-62-20-w.webp",
-          "k": "pitch-62-20-k.webp"
+          "x": 246,
+          "y": 158,
+          "w": "pitch-42-10-w.webp",
+          "k": "pitch-42-10-k.webp"
         },
         {
-          "x": 312,
-          "y": 74,
-          "w": "pitch-62-21-w.webp",
-          "k": "pitch-62-21-k.webp"
+          "x": 168,
+          "y": 170,
+          "w": "pitch-42-11-w.webp",
+          "k": "pitch-42-11-k.webp"
         },
         {
-          "x": 260,
-          "y": 76,
-          "w": "pitch-62-22-w.webp",
-          "k": "pitch-62-22-k.webp"
+          "x": 116,
+          "y": 186,
+          "w": "pitch-42-12-w.webp",
+          "k": "pitch-42-12-k.webp"
         },
         {
-          "x": 200,
-          "y": 86,
-          "w": "pitch-62-23-w.webp",
-          "k": "pitch-62-23-k.webp"
-        }
-      ],
-      [
-        {
-          "x": 156,
-          "y": 106,
-          "w": "pitch-71-00-w.webp",
-          "k": "pitch-71-00-k.webp"
+          "x": 94,
+          "y": 214,
+          "w": "pitch-42-13-w.webp",
+          "k": "pitch-42-13-k.webp"
         },
         {
-          "x": 132,
-          "y": 150,
-          "w": "pitch-71-01-w.webp",
-          "k": "pitch-71-01-k.webp"
+          "x": 92,
+          "y": 226,
+          "w": "pitch-42-14-w.webp",
+          "k": "pitch-42-14-k.webp"
         },
         {
-          "x": 130,
-          "y": 204,
-          "w": "pitch-71-02-w.webp",
-          "k": "pitch-71-02-k.webp"
+          "x": 92,
+          "y": 228,
+          "w": "pitch-42-15-w.webp",
+          "k": "pitch-42-15-k.webp"
         },
         {
-          "x": 148,
-          "y": 258,
-          "w": "pitch-71-03-w.webp",
-          "k": "pitch-71-03-k.webp"
+          "x": 94,
+          "y": 180,
+          "w": "pitch-42-16-w.webp",
+          "k": "pitch-42-16-k.webp"
         },
         {
-          "x": 132,
-          "y": 220,
-          "w": "pitch-71-04-w.webp",
-          "k": "pitch-71-04-k.webp"
+          "x": 116,
+          "y": 136,
+          "w": "pitch-42-17-w.webp",
+          "k": "pitch-42-17-k.webp"
         },
         {
-          "x": 130,
-          "y": 164,
-          "w": "pitch-71-05-w.webp",
-          "k": "pitch-71-05-k.webp"
+          "x": 162,
+          "y": 104,
+          "w": "pitch-42-18-w.webp",
+          "k": "pitch-42-18-k.webp"
         },
         {
-          "x": 148,
-          "y": 122,
-          "w": "pitch-71-06-w.webp",
-          "k": "pitch-71-06-k.webp"
-        },
-        {
-          "x": 186,
-          "y": 100,
-          "w": "pitch-71-07-w.webp",
-          "k": "pitch-71-07-k.webp"
-        },
-        {
-          "x": 242,
-          "y": 90,
-          "w": "pitch-71-08-w.webp",
-          "k": "pitch-71-08-k.webp"
-        },
-        {
-          "x": 312,
-          "y": 86,
-          "w": "pitch-71-09-w.webp",
-          "k": "pitch-71-09-k.webp"
-        },
-        {
-          "x": 260,
-          "y": 88,
-          "w": "pitch-71-10-w.webp",
-          "k": "pitch-71-10-k.webp"
-        },
-        {
-          "x": 200,
-          "y": 98,
-          "w": "pitch-71-11-w.webp",
-          "k": "pitch-71-11-k.webp"
-        },
-        {
-          "x": 156,
-          "y": 114,
-          "w": "pitch-71-12-w.webp",
-          "k": "pitch-71-12-k.webp"
-        },
-        {
-          "x": 132,
-          "y": 150,
-          "w": "pitch-71-13-w.webp",
-          "k": "pitch-71-13-k.webp"
-        },
-        {
-          "x": 130,
-          "y": 204,
-          "w": "pitch-71-14-w.webp",
-          "k": "pitch-71-14-k.webp"
-        },
-        {
-          "x": 148,
-          "y": 250,
-          "w": "pitch-71-15-w.webp",
-          "k": "pitch-71-15-k.webp"
-        },
-        {
-          "x": 132,
-          "y": 220,
-          "w": "pitch-71-16-w.webp",
-          "k": "pitch-71-16-k.webp"
-        },
-        {
-          "x": 130,
-          "y": 164,
-          "w": "pitch-71-17-w.webp",
-          "k": "pitch-71-17-k.webp"
-        },
-        {
-          "x": 148,
-          "y": 116,
-          "w": "pitch-71-18-w.webp",
-          "k": "pitch-71-18-k.webp"
-        },
-        {
-          "x": 186,
+          "x": 224,
           "y": 84,
-          "w": "pitch-71-19-w.webp",
-          "k": "pitch-71-19-k.webp"
+          "w": "pitch-42-19-w.webp",
+          "k": "pitch-42-19-k.webp"
         },
         {
-          "x": 242,
-          "y": 70,
-          "w": "pitch-71-20-w.webp",
-          "k": "pitch-71-20-k.webp"
+          "x": 300,
+          "y": 76,
+          "w": "pitch-42-20-w.webp",
+          "k": "pitch-42-20-k.webp"
         },
         {
-          "x": 312,
-          "y": 68,
-          "w": "pitch-71-21-w.webp",
-          "k": "pitch-71-21-k.webp"
+          "x": 310,
+          "y": 74,
+          "w": "pitch-42-21-w.webp",
+          "k": "pitch-42-21-k.webp"
         },
         {
-          "x": 260,
-          "y": 70,
-          "w": "pitch-71-22-w.webp",
-          "k": "pitch-71-22-k.webp"
+          "x": 248,
+          "y": 76,
+          "w": "pitch-42-22-w.webp",
+          "k": "pitch-42-22-k.webp"
         },
         {
-          "x": 200,
-          "y": 80,
-          "w": "pitch-71-23-w.webp",
-          "k": "pitch-71-23-k.webp"
+          "x": 180,
+          "y": 86,
+          "w": "pitch-42-23-w.webp",
+          "k": "pitch-42-23-k.webp"
         }
       ],
       [
         {
-          "x": 156,
-          "y": 80,
+          "x": 138,
+          "y": 78,
+          "w": "pitch-54-00-w.webp",
+          "k": "pitch-54-00-k.webp"
+        },
+        {
+          "x": 108,
+          "y": 120,
+          "w": "pitch-54-01-w.webp",
+          "k": "pitch-54-01-k.webp"
+        },
+        {
+          "x": 96,
+          "y": 176,
+          "w": "pitch-54-02-w.webp",
+          "k": "pitch-54-02-k.webp"
+        },
+        {
+          "x": 96,
+          "y": 228,
+          "w": "pitch-54-03-w.webp",
+          "k": "pitch-54-03-k.webp"
+        },
+        {
+          "x": 104,
+          "y": 206,
+          "w": "pitch-54-04-w.webp",
+          "k": "pitch-54-04-k.webp"
+        },
+        {
+          "x": 132,
+          "y": 172,
+          "w": "pitch-54-05-w.webp",
+          "k": "pitch-54-05-k.webp"
+        },
+        {
+          "x": 170,
+          "y": 136,
+          "w": "pitch-54-06-w.webp",
+          "k": "pitch-54-06-k.webp"
+        },
+        {
+          "x": 226,
+          "y": 116,
+          "w": "pitch-54-07-w.webp",
+          "k": "pitch-54-07-k.webp"
+        },
+        {
+          "x": 294,
+          "y": 102,
+          "w": "pitch-54-08-w.webp",
+          "k": "pitch-54-08-k.webp"
+        },
+        {
+          "x": 328,
+          "y": 102,
+          "w": "pitch-54-09-w.webp",
+          "k": "pitch-54-09-k.webp"
+        },
+        {
+          "x": 250,
+          "y": 102,
+          "w": "pitch-54-10-w.webp",
+          "k": "pitch-54-10-k.webp"
+        },
+        {
+          "x": 172,
+          "y": 118,
+          "w": "pitch-54-11-w.webp",
+          "k": "pitch-54-11-k.webp"
+        },
+        {
+          "x": 120,
+          "y": 140,
+          "w": "pitch-54-12-w.webp",
+          "k": "pitch-54-12-k.webp"
+        },
+        {
+          "x": 96,
+          "y": 178,
+          "w": "pitch-54-13-w.webp",
+          "k": "pitch-54-13-k.webp"
+        },
+        {
+          "x": 92,
+          "y": 210,
+          "w": "pitch-54-14-w.webp",
+          "k": "pitch-54-14-k.webp"
+        },
+        {
+          "x": 92,
+          "y": 232,
+          "w": "pitch-54-15-w.webp",
+          "k": "pitch-54-15-k.webp"
+        },
+        {
+          "x": 94,
+          "y": 168,
+          "w": "pitch-54-16-w.webp",
+          "k": "pitch-54-16-k.webp"
+        },
+        {
+          "x": 114,
+          "y": 114,
+          "w": "pitch-54-17-w.webp",
+          "k": "pitch-54-17-k.webp"
+        },
+        {
+          "x": 158,
+          "y": 72,
+          "w": "pitch-54-18-w.webp",
+          "k": "pitch-54-18-k.webp"
+        },
+        {
+          "x": 220,
+          "y": 48,
+          "w": "pitch-54-19-w.webp",
+          "k": "pitch-54-19-k.webp"
+        },
+        {
+          "x": 296,
+          "y": 36,
+          "w": "pitch-54-20-w.webp",
+          "k": "pitch-54-20-k.webp"
+        },
+        {
+          "x": 312,
+          "y": 34,
+          "w": "pitch-54-21-w.webp",
+          "k": "pitch-54-21-k.webp"
+        },
+        {
+          "x": 254,
+          "y": 38,
+          "w": "pitch-54-22-w.webp",
+          "k": "pitch-54-22-k.webp"
+        },
+        {
+          "x": 186,
+          "y": 50,
+          "w": "pitch-54-23-w.webp",
+          "k": "pitch-54-23-k.webp"
+        }
+      ],
+      [
+        {
+          "x": 144,
+          "y": 56,
+          "w": "pitch-67-00-w.webp",
+          "k": "pitch-67-00-k.webp"
+        },
+        {
+          "x": 112,
+          "y": 108,
+          "w": "pitch-67-01-w.webp",
+          "k": "pitch-67-01-k.webp"
+        },
+        {
+          "x": 98,
+          "y": 178,
+          "w": "pitch-67-02-w.webp",
+          "k": "pitch-67-02-k.webp"
+        },
+        {
+          "x": 98,
+          "y": 218,
+          "w": "pitch-67-03-w.webp",
+          "k": "pitch-67-03-k.webp"
+        },
+        {
+          "x": 104,
+          "y": 192,
+          "w": "pitch-67-04-w.webp",
+          "k": "pitch-67-04-k.webp"
+        },
+        {
+          "x": 130,
+          "y": 138,
+          "w": "pitch-67-05-w.webp",
+          "k": "pitch-67-05-k.webp"
+        },
+        {
+          "x": 166,
+          "y": 96,
+          "w": "pitch-67-06-w.webp",
+          "k": "pitch-67-06-k.webp"
+        },
+        {
+          "x": 222,
+          "y": 70,
+          "w": "pitch-67-07-w.webp",
+          "k": "pitch-67-07-k.webp"
+        },
+        {
+          "x": 290,
+          "y": 54,
+          "w": "pitch-67-08-w.webp",
+          "k": "pitch-67-08-k.webp"
+        },
+        {
+          "x": 326,
+          "y": 52,
+          "w": "pitch-67-09-w.webp",
+          "k": "pitch-67-09-k.webp"
+        },
+        {
+          "x": 256,
+          "y": 54,
+          "w": "pitch-67-10-w.webp",
+          "k": "pitch-67-10-k.webp"
+        },
+        {
+          "x": 180,
+          "y": 72,
+          "w": "pitch-67-11-w.webp",
+          "k": "pitch-67-11-k.webp"
+        },
+        {
+          "x": 126,
+          "y": 100,
+          "w": "pitch-67-12-w.webp",
+          "k": "pitch-67-12-k.webp"
+        },
+        {
+          "x": 96,
+          "y": 146,
+          "w": "pitch-67-13-w.webp",
+          "k": "pitch-67-13-k.webp"
+        },
+        {
+          "x": 92,
+          "y": 194,
+          "w": "pitch-67-14-w.webp",
+          "k": "pitch-67-14-k.webp"
+        },
+        {
+          "x": 92,
+          "y": 222,
+          "w": "pitch-67-15-w.webp",
+          "k": "pitch-67-15-k.webp"
+        },
+        {
+          "x": 92,
+          "y": 168,
+          "w": "pitch-67-16-w.webp",
+          "k": "pitch-67-16-k.webp"
+        },
+        {
+          "x": 110,
+          "y": 100,
+          "w": "pitch-67-17-w.webp",
+          "k": "pitch-67-17-k.webp"
+        },
+        {
+          "x": 152,
+          "y": 50,
+          "w": "pitch-67-18-w.webp",
+          "k": "pitch-67-18-k.webp"
+        },
+        {
+          "x": 214,
+          "y": 20,
+          "w": "pitch-67-19-w.webp",
+          "k": "pitch-67-19-k.webp"
+        },
+        {
+          "x": 292,
+          "y": 8,
+          "w": "pitch-67-20-w.webp",
+          "k": "pitch-67-20-k.webp"
+        },
+        {
+          "x": 314,
+          "y": 6,
+          "w": "pitch-67-21-w.webp",
+          "k": "pitch-67-21-k.webp"
+        },
+        {
+          "x": 260,
+          "y": 8,
+          "w": "pitch-67-22-w.webp",
+          "k": "pitch-67-22-k.webp"
+        },
+        {
+          "x": 192,
+          "y": 22,
+          "w": "pitch-67-23-w.webp",
+          "k": "pitch-67-23-k.webp"
+        }
+      ],
+      [
+        {
+          "x": 148,
+          "y": 50,
           "w": "pitch-80-00-w.webp",
           "k": "pitch-80-00-k.webp"
         },
         {
-          "x": 132,
-          "y": 118,
+          "x": 116,
+          "y": 106,
           "w": "pitch-80-01-w.webp",
           "k": "pitch-80-01-k.webp"
         },
         {
-          "x": 130,
-          "y": 174,
+          "x": 98,
+          "y": 182,
           "w": "pitch-80-02-w.webp",
           "k": "pitch-80-02-k.webp"
         },
         {
-          "x": 148,
-          "y": 242,
+          "x": 98,
+          "y": 216,
           "w": "pitch-80-03-w.webp",
           "k": "pitch-80-03-k.webp"
         },
         {
-          "x": 132,
-          "y": 190,
+          "x": 102,
+          "y": 182,
           "w": "pitch-80-04-w.webp",
           "k": "pitch-80-04-k.webp"
         },
         {
-          "x": 130,
-          "y": 132,
+          "x": 128,
+          "y": 116,
           "w": "pitch-80-05-w.webp",
           "k": "pitch-80-05-k.webp"
         },
         {
-          "x": 148,
-          "y": 88,
+          "x": 162,
+          "y": 68,
           "w": "pitch-80-06-w.webp",
           "k": "pitch-80-06-k.webp"
         },
         {
-          "x": 186,
-          "y": 64,
+          "x": 216,
+          "y": 38,
           "w": "pitch-80-07-w.webp",
           "k": "pitch-80-07-k.webp"
         },
         {
-          "x": 242,
-          "y": 62,
+          "x": 284,
+          "y": 20,
           "w": "pitch-80-08-w.webp",
           "k": "pitch-80-08-k.webp"
         },
         {
-          "x": 312,
-          "y": 72,
+          "x": 324,
+          "y": 18,
           "w": "pitch-80-09-w.webp",
           "k": "pitch-80-09-k.webp"
         },
         {
-          "x": 260,
-          "y": 64,
+          "x": 264,
+          "y": 20,
           "w": "pitch-80-10-w.webp",
           "k": "pitch-80-10-k.webp"
         },
         {
-          "x": 200,
-          "y": 62,
+          "x": 186,
+          "y": 42,
           "w": "pitch-80-11-w.webp",
           "k": "pitch-80-11-k.webp"
         },
         {
-          "x": 156,
-          "y": 80,
+          "x": 130,
+          "y": 74,
           "w": "pitch-80-12-w.webp",
           "k": "pitch-80-12-k.webp"
         },
         {
-          "x": 132,
-          "y": 118,
+          "x": 100,
+          "y": 124,
           "w": "pitch-80-13-w.webp",
           "k": "pitch-80-13-k.webp"
         },
         {
-          "x": 130,
-          "y": 174,
+          "x": 92,
+          "y": 190,
           "w": "pitch-80-14-w.webp",
           "k": "pitch-80-14-k.webp"
         },
         {
-          "x": 148,
-          "y": 242,
+          "x": 92,
+          "y": 222,
           "w": "pitch-80-15-w.webp",
           "k": "pitch-80-15-k.webp"
         },
         {
-          "x": 132,
-          "y": 190,
+          "x": 92,
+          "y": 170,
           "w": "pitch-80-16-w.webp",
           "k": "pitch-80-16-k.webp"
         },
         {
-          "x": 130,
-          "y": 132,
+          "x": 106,
+          "y": 98,
           "w": "pitch-80-17-w.webp",
           "k": "pitch-80-17-k.webp"
         },
         {
-          "x": 148,
-          "y": 88,
+          "x": 146,
+          "y": 44,
           "w": "pitch-80-18-w.webp",
           "k": "pitch-80-18-k.webp"
         },
         {
-          "x": 186,
-          "y": 64,
+          "x": 206,
+          "y": 10,
           "w": "pitch-80-19-w.webp",
           "k": "pitch-80-19-k.webp"
         },
         {
-          "x": 242,
-          "y": 62,
+          "x": 286,
+          "y": 0,
           "w": "pitch-80-20-w.webp",
           "k": "pitch-80-20-k.webp"
         },
         {
-          "x": 312,
-          "y": 66,
+          "x": 316,
+          "y": 0,
           "w": "pitch-80-21-w.webp",
           "k": "pitch-80-21-k.webp"
         },
         {
-          "x": 260,
-          "y": 64,
+          "x": 266,
+          "y": 0,
           "w": "pitch-80-22-w.webp",
           "k": "pitch-80-22-k.webp"
         },
         {
-          "x": 200,
-          "y": 62,
+          "x": 198,
+          "y": 14,
           "w": "pitch-80-23-w.webp",
           "k": "pitch-80-23-k.webp"
         }
