@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
@@ -57,6 +58,13 @@ import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
+import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.geojson.Feature
+import org.maplibre.geojson.FeatureCollection
+import org.maplibre.geojson.Point
 
 /**
  * Free, key-less map (MapLibre GL + OpenFreeMap vector tiles). Two uses:
@@ -66,6 +74,49 @@ import org.maplibre.android.maps.MapView
  */
 private const val OPENFREEMAP_STYLE = "https://tiles.openfreemap.org/styles/liberty"
 private const val OPENFREEMAP_DARK_STYLE = "https://tiles.openfreemap.org/styles/dark"
+private const val CAR_MARKER_SOURCE = "zeekr-car-marker-source"
+private const val CAR_MARKER_HALO_LAYER = "zeekr-car-marker-halo"
+private const val CAR_MARKER_DOT_LAYER = "zeekr-car-marker-dot"
+
+private fun syncCarMarker(style: Style, point: LatLng?, visible: Boolean, accentArgb: Int) {
+    if (!style.isFullyLoaded) return
+    val geoJson = if (visible && point != null) {
+        FeatureCollection.fromFeature(Feature.fromGeometry(Point.fromLngLat(point.longitude, point.latitude)))
+    } else {
+        FeatureCollection.fromFeatures(emptyArray())
+    }
+    val existing = style.getSourceAs<GeoJsonSource>(CAR_MARKER_SOURCE)
+    if (existing != null) {
+        existing.setGeoJson(geoJson)
+    } else {
+        style.addSource(GeoJsonSource(CAR_MARKER_SOURCE, geoJson))
+    }
+    if (style.getLayer(CAR_MARKER_HALO_LAYER) == null) {
+        style.addLayer(
+            CircleLayer(CAR_MARKER_HALO_LAYER, CAR_MARKER_SOURCE).withProperties(
+                PropertyFactory.circleRadius(18f),
+                PropertyFactory.circleColor(accentArgb),
+                PropertyFactory.circleOpacity(0.26f),
+            ),
+        )
+    } else {
+        style.getLayerAs<CircleLayer>(CAR_MARKER_HALO_LAYER)
+            ?.setProperties(PropertyFactory.circleColor(accentArgb))
+    }
+    if (style.getLayer(CAR_MARKER_DOT_LAYER) == null) {
+        style.addLayer(
+            CircleLayer(CAR_MARKER_DOT_LAYER, CAR_MARKER_SOURCE).withProperties(
+                PropertyFactory.circleRadius(8.5f),
+                PropertyFactory.circleColor(accentArgb),
+                PropertyFactory.circleStrokeWidth(2.8f),
+                PropertyFactory.circleStrokeColor(android.graphics.Color.WHITE),
+            ),
+        )
+    } else {
+        style.getLayerAs<CircleLayer>(CAR_MARKER_DOT_LAYER)
+            ?.setProperties(PropertyFactory.circleColor(accentArgb))
+    }
+}
 
 /** Keep the enclosing page from stealing a map gesture. MapLibre still dispatches its
  * own clicks, multi-touch and accessibility events, including touches on child views. */
@@ -127,37 +178,37 @@ fun CarMap(
         onDispose { mapView.parent?.requestDisallowInterceptTouchEvent(false) }
     }
     val lastPosition = remember(mapView) { arrayOfNulls<LatLng>(1) }
-    val marker = remember(mapView) { arrayOfNulls<org.maplibre.android.annotations.Marker>(1) }
+    val latestPoint = remember(mapView) { arrayOfNulls<LatLng>(1) }
+    val latestInteractive = remember(mapView) { booleanArrayOf(interactive) }
+    val accentArgb = Brand.accent.toArgb()
+    val latestAccent = remember(mapView) { intArrayOf(accentArgb) }
     val preview = if (previewHeight == null) Modifier else {
         Modifier.height(previewHeight)
     }
     Box(modifier.then(preview)) {
         AndroidView(factory = { mapView }, modifier = Modifier.matchParentSize()) { mv ->
+            val currentPoint = if (lat != null && lng != null) LatLng(lat, lng) else null
+            latestPoint[0] = currentPoint
+            latestInteractive[0] = interactive
+            latestAccent[0] = accentArgb
             mv.getMapAsync { map ->
                 // The full location page allows panning; small previews stay fixed on the vehicle.
                 map.uiSettings.setAllGesturesEnabled(interactive)
-                if (styled[0] != "$style/$reload") {
-                    marker[0]?.let { map.removeMarker(it) }
-                    marker[0] = null
-                    map.setStyle(style)
-                    styled[0] = "$style/$reload"
-                }
-                if ((!interactive || lat == null || lng == null) && marker[0] != null) {
-                    marker[0]?.let { map.removeMarker(it) }
-                    marker[0] = null
+                val targetStyleKey = "$style/$reload"
+                if (styled[0] != targetStyleKey) {
+                    styled[0] = targetStyleKey
+                    map.setStyle(style) { loadedStyle ->
+                        syncCarMarker(loadedStyle, latestPoint[0], latestInteractive[0], latestAccent[0])
+                    }
+                } else {
+                    map.getStyle { loadedStyle ->
+                        syncCarMarker(loadedStyle, latestPoint[0], latestInteractive[0], latestAccent[0])
+                    }
                 }
                 // Recomposition alone should never undo a pan.
-                if (lat != null && lng != null) {
-                    val point = LatLng(lat, lng)
-                    if (lastPosition[0] != point) {
-                        lastPosition[0] = point
-                        map.moveCamera(CameraUpdateFactory.newLatLngZoom(point, 15.5))
-                    }
-                    if (interactive && mapReady) {
-                        val currentMarker = marker[0]
-                        if (currentMarker == null) marker[0] = map.addMarker(org.maplibre.android.annotations.MarkerOptions().position(point))
-                        else if (currentMarker.position != point) currentMarker.position = point
-                    }
+                if (currentPoint != null && lastPosition[0] != currentPoint) {
+                    lastPosition[0] = currentPoint
+                    map.moveCamera(CameraUpdateFactory.newLatLngZoom(currentPoint, 15.5))
                 }
             }
         }
