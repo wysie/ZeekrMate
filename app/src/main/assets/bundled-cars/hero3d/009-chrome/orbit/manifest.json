@@ -37,7 +37,106 @@
   },
   "parts": {},
   "part_order": [],
-  "wheels": [],
+  "wheels": [
+    {
+      "frames": [
+        {
+          "x": 348,
+          "y": 472,
+          "f": "wheel-front-00.webp"
+        },
+        {
+          "x": 348,
+          "y": 472,
+          "f": "wheel-front-01.webp"
+        },
+        {
+          "x": 348,
+          "y": 472,
+          "f": "wheel-front-02.webp"
+        },
+        {
+          "x": 348,
+          "y": 472,
+          "f": "wheel-front-03.webp"
+        },
+        {
+          "x": 348,
+          "y": 472,
+          "f": "wheel-front-04.webp"
+        },
+        {
+          "x": 348,
+          "y": 472,
+          "f": "wheel-front-05.webp"
+        },
+        {
+          "x": 348,
+          "y": 472,
+          "f": "wheel-front-06.webp"
+        },
+        {
+          "x": 348,
+          "y": 472,
+          "f": "wheel-front-07.webp"
+        }
+      ],
+      "smear": {
+        "x": 348,
+        "y": 472,
+        "f": "wheel-front-smear.webp"
+      }
+    },
+    {
+      "frames": [
+        {
+          "x": 728,
+          "y": 420,
+          "f": "wheel-rear-00.webp"
+        },
+        {
+          "x": 728,
+          "y": 420,
+          "f": "wheel-rear-01.webp"
+        },
+        {
+          "x": 728,
+          "y": 420,
+          "f": "wheel-rear-02.webp"
+        },
+        {
+          "x": 728,
+          "y": 420,
+          "f": "wheel-rear-03.webp"
+        },
+        {
+          "x": 728,
+          "y": 420,
+          "f": "wheel-rear-04.webp"
+        },
+        {
+          "x": 728,
+          "y": 420,
+          "f": "wheel-rear-05.webp"
+        },
+        {
+          "x": 728,
+          "y": 420,
+          "f": "wheel-rear-06.webp"
+        },
+        {
+          "x": 728,
+          "y": 420,
+          "f": "wheel-rear-07.webp"
+        }
+      ],
+      "smear": {
+        "x": 728,
+        "y": 420,
+        "f": "wheel-rear-smear.webp"
+      }
+    }
+  ],
   "orbit": {
     "home": 0,
     "angles": 24,
@@ -1143,5 +1242,8 @@
       ]
     ],
     "shared_pack": "009/orbit"
-  }
+  },
+  "facing": "left",
+  "wheel_radius": 0.37,
+  "wheel_step_deg": 36.0
 }

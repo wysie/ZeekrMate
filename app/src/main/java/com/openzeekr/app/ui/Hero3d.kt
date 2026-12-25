@@ -183,6 +183,8 @@ internal class OrbitFrames(
 
 internal class H3Pack(
     val w: Int, val h: Int, val steps: Int,
+    /** True when the resting camera faces the car's nose to the left (streaks flow left->right). */
+    val noseLeft: Boolean,
     /** Rolling radius in metres, so the wheels turn at the right rate for the road speed. */
     val wheelRadius: Float,
     /** The wheel frames cover this many degrees; after that the wheel looks the same again (72 = five-fold rim). */
@@ -369,6 +371,7 @@ object Hero3dAssets {
             val wheelSmear = List(wheelsJ.length()) { wi -> plain(ctx, dir, wheelsJ.getJSONObject(wi).getJSONObject("smear")) }.filterNotNull()
             H3Pack(
                 w = canvas.getInt(0), h = canvas.getInt(1), steps = steps,
+                noseLeft = m.optString("facing", "right").equals("left", ignoreCase = true),
                 wheelRadius = m.optDouble("wheel_radius", 0.36).toFloat(),
                 wheelStepDeg = m.optDouble("wheel_step_deg", 72.0).toFloat().coerceIn(10f, 360f),
                 carLeft = carX.getInt(0).toFloat(), carRight = carX.getInt(1).toFloat(),
@@ -497,7 +500,8 @@ private fun Hero3dCanvas(
             last = now
         }
     }
-    val smear by animateFloatAsState(((status.speedKmh - 12f) / 28f).coerceIn(0f, 1f), tween(500), label = "smear")
+    // Cap radial smear below 1.0 so live spinning spokes stay visible shimmering through at highway speed.
+    val smear by animateFloatAsState(((status.speedKmh - 12f) / 38f).coerceIn(0f, 0.72f), tween(500), label = "smear")
 
     // Headlight flash: three quick pulses each time a flash command goes out.
     val flash = remember { Animatable(0f) }
@@ -605,11 +609,13 @@ private fun Hero3dCanvas(
             layer(p.shadow)
             layer(p.body)
 
-            p.wheelFrames.forEachIndexed { i, frames ->
-                if (frames.isEmpty()) return@forEachIndexed
-                val idx = ((wheelDeg / p.wheelStepDeg) * frames.size).toInt().coerceIn(0, frames.size - 1)
-                layer(frames[idx], alpha = 1f)
-                layer(p.wheelSmear.getOrNull(i), alpha = smear)
+            if (moving) {
+                p.wheelFrames.forEachIndexed { i, frames ->
+                    if (frames.isEmpty()) return@forEachIndexed
+                    val idx = ((wheelDeg / p.wheelStepDeg) * frames.size).toInt().coerceIn(0, frames.size - 1)
+                    layer(frames[idx], alpha = 1f)
+                    layer(p.wheelSmear.getOrNull(i), alpha = smear)
+                }
             }
 
             var doorsShut = true
@@ -739,14 +745,29 @@ private fun rememberOrbitView(orbit: OrbitFrames, home: H3Layer, onRotate: () ->
     return OrbitView(frame, gesture)
 }
 
-/** Faint ground streaks sliding towards the rear (the nose points right on this camera angle). */
+/** Faint airflow and ground streaks sliding from nose toward the rear along the car's ground plane. */
 private fun DrawScope.streaks(p: H3Pack, roadPx: Float, color: Color) {
-    val rows = floatArrayOf(0.30f, 0.42f, 0.83f, 0.88f, 0.93f)
-    val lens = floatArrayOf(120f, 70f, 170f, 110f, 150f)
+    val ch = (p.carBottom - p.carTop).coerceAtLeast(p.h * 0.4f)
+    // Two upper airflow lines behind the roof/shoulder + three ground-plane streaks hugging the tyres.
+    val yFracs = floatArrayOf(0.18f, 0.38f, 0.96f, 1.04f, 1.12f)
+    val lens = floatArrayOf(115f, 75f, 175f, 115f, 150f)
+    val alphas = floatArrayOf(0.65f, 0.55f, 1.0f, 0.85f, 0.70f)
     val span = p.w + 260f
-    for (i in rows.indices) {
-        val x = span - ((roadPx * (1f + (i % 3) * 0.35f) + i * 331f) % span) - 200f
-        val y = p.h * rows[i]
-        drawLine(color, Offset(x, y), Offset(x + lens[i], y), strokeWidth = 3.5f, cap = StrokeCap.Round)
+    // Match the 3/4 camera's subtle road-plane perspective (front tyre sits slightly lower than rear tyre).
+    val slope = if (p.noseLeft) -0.11f else 0.11f
+    for (i in yFracs.indices) {
+        val travel = (roadPx * (1f + (i % 3) * 0.35f) + i * 331f) % span
+        val x = if (p.noseLeft) travel - 200f else span - travel - 200f
+        val yBase = (p.carTop + ch * yFracs[i]).coerceIn(12f, p.h - 12f)
+        val dy = lens[i] * slope
+        val xMidOffset = (x + lens[i] * 0.5f - p.w * 0.5f) * slope
+        val y = (yBase + xMidOffset).coerceIn(8f, p.h - 8f)
+        drawLine(
+            color.copy(alpha = color.alpha * alphas[i]),
+            Offset(x, y - dy * 0.5f),
+            Offset(x + lens[i], y + dy * 0.5f),
+            strokeWidth = 3.5f,
+            cap = StrokeCap.Round,
+        )
     }
 }
