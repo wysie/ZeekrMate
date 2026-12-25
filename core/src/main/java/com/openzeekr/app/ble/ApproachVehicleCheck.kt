@@ -72,8 +72,12 @@ internal class ApproachPath {
             startedAt = tick
         }
         // Do not carry distance across a wake already inside the cabin or across a long pause,
-        // even when the filter still contains weak samples from before sleep.
-        if (paused && (near || rawNear || (pausedAt > 0L && tick - pausedAt > MAX_PAUSE_MS))) evidence = null
+        // even when the filter still contains weak samples from before sleep. A brief stride
+        // hesitation right before the door (<= BRIEF_PAUSE_MS) preserves an established walk.
+        val pauseMs = if (paused && pausedAt > 0L) tick - pausedAt else Long.MAX_VALUE
+        if (paused && (pauseMs > MAX_PAUSE_MS || ((near || rawNear) && pauseMs > BRIEF_PAUSE_MS))) {
+            evidence = null
+        }
         paused = false
         pausedAt = 0L
         if (distant.sample(tick, far)) evidence = Evidence(first, tick)
@@ -83,6 +87,7 @@ internal class ApproachPath {
     fun take(): Evidence? = evidence.also { reset() }
 
     private companion object {
+        const val BRIEF_PAUSE_MS = 3_000L
         const val MAX_PAUSE_MS = 15_000L
     }
 }
@@ -103,7 +108,7 @@ internal class ApproachVehicleCheck(
 
     fun state(stage: Stage, entry: BluetoothEntryReport?, snapshot: VehicleSnapshot?,
               moving: Boolean, now: Long, tick: Long, waitingSince: Long? = null,
-              recentMotionAt: Long? = null): State {
+              recentMotionAt: Long? = null, bleLockedThroughout: Boolean = false): State {
         val lock = entry?.lock
         // Keep recent cached telemetry for contradictions even if a later refresh failed.
         val report = snapshot?.takeIf { it.vin == vin }
@@ -141,6 +146,22 @@ internal class ApproachVehicleCheck(
             now - recentMotionAt in -BluetoothLockReading.MAX_FUTURE_SKEW_MS..BluetoothLockReading.MAX_AGE_MS &&
             !(stationary && (at == null || at >= recentMotionAt))
         val reportsMotion = (recent && (basic?.speed ?: 0) > 0 && !parkedBrake) || priorMotion
+        // A sleeping parked 009 stops pushing both BLE 0x0121 and cloud telemetry while locked.
+        // If this BLE session received a fresh locked reading on connect and stayed continuously
+        // locked throughout the walk, accept a live cloud check confirming the car is parked,
+        // powered off, brake-engaged, stationary, and fully closed and locked.
+        val checkedAt = report?.takeIf { it.error == null }?.checkedAt
+        val freshCloudCheck = checkedAt != null &&
+            now - checkedAt in -BluetoothLockReading.MAX_FUTURE_SKEW_MS..SLEEPING_CHECK_MAX_AGE_MS &&
+            (waitingSince == null || checkedAt >= waitingSince)
+        val sleepingParkedLocked = bleLockedThroughout && freshCloudCheck &&
+            entry != null && lock != null && lock.locked &&
+            lock.freshAt(entry.receivedAtMs) &&
+            now >= entry.receivedAtMs - BluetoothLockReading.MAX_FUTURE_SKEW_MS &&
+            at != null && at > 0L && now - at >= -BluetoothLockReading.MAX_FUTURE_SKEW_MS &&
+            engineOff && basic?.hasStationaryReading == true &&
+            safety?.electricParkBrakeStatus == "1" &&
+            report?.locked == true && safety.doorsLocked() == true && safety.anyDoorOpen() == false
         val result = when {
             entry == null -> State.UNAVAILABLE
             lock == null -> State.INCOMPLETE
@@ -160,6 +181,7 @@ internal class ApproachVehicleCheck(
             // vehicle report. Never combine partial readings or use the phone's check time.
             report?.error == null && stationary && at > lock.reportedAtMs && open == false &&
                 locked == true && report.locked == true -> State.CLOUD_LOCKED
+            sleepingParkedLocked -> State.CLOUD_LOCKED
             stage == Stage.BEFORE_SEND -> State.STALE
             else -> State.WAITING_FOR_STATUS
         }
@@ -168,6 +190,7 @@ internal class ApproachVehicleCheck(
     }
 
     companion object {
+        private const val SLEEPING_CHECK_MAX_AGE_MS = 15_000L
         /** Leaving after a drive still needs a new, confirmed parked report. */
         fun departureState(vin: String, response: VehicleSnapshot?, latest: VehicleSnapshot?, now: Long,
                            lastLockAt: Long? = null): State {

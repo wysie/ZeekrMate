@@ -4,10 +4,11 @@ package com.openzeekr.app.ble
  * sample can start an unlock. A timer or a Bluetooth connection alone cannot do so. */
 internal class ApproachArrival {
     private val nearbySignal = SignalDwell(durationMs = NEARBY_DWELL_MS, maxGapMs = NEARBY_GAP_MS)
-    private val departureSignal = SignalDwell(durationMs = 5_000, maxGapMs = 4_500)
+    private val departureSignal = SignalDwell(durationMs = DEPARTURE_DWELL_MS, maxGapMs = 4_500)
     private val connectedWalkAway = SignalDwell(durationMs = PROBE_READ_MS, maxGapMs = 1_500)
     private var departureProbeAt: Long? = null
     private var lastDistantAt: Long? = null
+    private var idleDepartureReady = false
     var unlockedVin: String? = null
         private set
     private var unlockSentAt = 0L
@@ -27,6 +28,13 @@ internal class ApproachArrival {
     private var retryUntil = 0L
 
     val canApproach get() = !waitingForDeparture && ridingVin == null && actedVin == null && !unlockedByApproach
+    val awaitingDepartureRearm get() = !unlockedByApproach && (waitingForDeparture || ridingVin != null || actedVin != null)
+
+    /** Waking from a sustained STILL period directly into sustained far readings confirms the
+     * phone was away while polling was paused, without allowing a single RSSI spike to rearm. */
+    fun onResumedAfterIdle(idleMs: Long) {
+        if (awaitingDepartureRearm && idleMs >= DEPARTURE_DWELL_MS) idleDepartureReady = true
+    }
 
     fun reset() {
         onDeparture()
@@ -123,6 +131,7 @@ internal class ApproachArrival {
         connectedWalkAway.reset()
         lastDistantAt = null
         departureProbeAt = null
+        idleDepartureReady = false
     }
 
     fun probingDeparture(now: Long) = departureProbeAt?.let { now - it in 0L until PROBE_WINDOW_MS } == true
@@ -180,12 +189,14 @@ internal class ApproachArrival {
             val start = departureProbeAt
             if (start == null || now - start >= PROBE_WINDOW_MS + QUIET_READ_MS) departureProbeAt = now
         }
-        val departed = departureSignal.sample(now, far)
+        if (!far) idleDepartureReady = false
+        val departed = departureSignal.sample(now, far) ||
+            (idleDepartureReady && far && departureSignal.heldFor(now) >= NEARBY_DWELL_MS)
         val walkedAway = connectedWalkAway.sample(now, walkAwayEnabled && far)
         if (near) lastDistantAt = null
         if (far && departureSignal.heldFor(now) >= NEARBY_DWELL_MS) lastDistantAt = now
         if (actionCoolingDown) return false
-        if (departed && !unlockedByApproach && (waitingForDeparture || ridingVin != null || actedVin != null)) onDeparture()
+        if (departed && awaitingDepartureRearm) onDeparture()
         return walkedAway || departed
     }
 
@@ -227,6 +238,7 @@ internal class ApproachArrival {
 
     private companion object {
         const val FIRST_TRIP_LINK_MS = 90_000L
+        const val DEPARTURE_DWELL_MS = 5_000L
         const val QUIET_READ_MS = 3_000L
         const val PROBE_READ_MS = 500L
         const val PROBE_WINDOW_MS = 7_000L

@@ -129,6 +129,7 @@ class ProximityController(
     private var lastCadence = ""
     private var rssiNullStreak = 0
     private var stillIdling = false
+    private var stillIdleSinceTick = 0L
     private val walkAwaySession = WalkAwaySession()
 
     // Hysteresis latch: true once the car has CONFIRMED our auto-unlock (next auto action is a lock).
@@ -252,7 +253,7 @@ class ProximityController(
         gattEma = null; rssiNullStreak = 0
         steadyRef = null; steadySinceMs = 0L
         farAsleep = false; nearRefDist = null; nearStillSinceMs = 0L
-        stillIdling = false; lastCadence = ""; nextIntervalMs = MONITOR_MID_MS
+        stillIdling = false; stillIdleSinceTick = 0L; lastCadence = ""; nextIntervalMs = MONITOR_MID_MS
     }
 
     fun start() {
@@ -441,6 +442,9 @@ class ProximityController(
             val resuming = stillIdling
             if (resuming) {
                 stillIdling = false
+                val idleMs = if (stillIdleSinceTick > 0L) tick - stillIdleSinceTick else 0L
+                stillIdleSinceTick = 0L
+                if (linkState == DkBleManager.State.SESSION_READY) arrival.onResumedAfterIdle(idleMs)
                 _wakeLockNeeded.value = true   // walking again: bring-up needs the CPU; onSample re-decides
                 if (!observingArrival) Logx.d("prox", "walking - tracking resumed")
             }
@@ -535,7 +539,9 @@ class ProximityController(
     private suspend fun idleUntilWalking(linkState: DkBleManager.State) {
         val linkUp = linkState == DkBleManager.State.SESSION_READY || linkState == DkBleManager.State.CONNECTED
         if (!stillIdling) {
-            approachPath.pause(android.os.SystemClock.elapsedRealtime())
+            val idleTick = android.os.SystemClock.elapsedRealtime()
+            approachPath.pause(idleTick)
+            stillIdleSinceTick = idleTick
             stillIdling = true
             Logx.d("prox", "still - idle (no polling, pings or wakelock) until you walk" +
                 if (linkUp) " or the link drops" else "")
@@ -559,11 +565,18 @@ class ProximityController(
                 gattEma = null
                 ble.pollRemoteRssi()
                 delay(MONITOR_FAST_MS)
-                if (ble.state.value == DkBleManager.State.SESSION_READY) sampleLink()
+                if (ble.state.value == DkBleManager.State.SESSION_READY) {
+                    if (stillIdleSinceTick > 0L) {
+                        arrival.onResumedAfterIdle(android.os.SystemClock.elapsedRealtime() - stillIdleSinceTick)
+                        stillIdleSinceTick = 0L
+                    }
+                    sampleLink()
+                }
                 // This is a freshly primed reading. Continue a possible departure at probe
                 // cadence, without priming again or counting the same reading twice.
                 if (arrival.probingDeparture(android.os.SystemClock.elapsedRealtime())) {
                     stillIdling = false
+                    stillIdleSinceTick = 0L
                     delay(MONITOR_NEAR_MID_MS)
                 }
             }
@@ -932,8 +945,12 @@ class ProximityController(
             far = far, rawFar = rawFar, cooling = cooling, lockEnabled = cfg.phoneLockEnabled,
         )
         if (departure == null) {
-            val next = arrival.quietReadDelayMs(tick, nextIntervalMs)
-            if (next < nextIntervalMs) Logx.d("prox", "possible walk-away, next=${next}ms")
+            val next = if (arrival.awaitingDepartureRearm && (far || rawFar)) {
+                minOf(nextIntervalMs, MONITOR_NEAR_MID_MS)
+            } else {
+                arrival.quietReadDelayMs(tick, nextIntervalMs)
+            }
+            if (next < nextIntervalMs && arrival.probingDeparture(tick)) Logx.d("prox", "possible walk-away, next=${next}ms")
             nextIntervalMs = next
             if (motion.requiresMotionFallback && (armedUnlocked || arrival.probingDeparture(tick))) {
                 farAsleep = false
@@ -978,8 +995,13 @@ class ProximityController(
                 history.begin(vin, Trigger.WALK_AWAY)?.finish(state.skipReason())
                 val age = response?.status?.updateTime?.let { now - it }
                 Logx.d("prox", "walk-away skipped ($state, report age ms=$age)")
-                if (state != ApproachVehicleCheck.State.PARKED_LOCKED && state != ApproachVehicleCheck.State.IN_USE)
+                if (state == ApproachVehicleCheck.State.PARKED_LOCKED) {
+                    // Confirmed parked and locked while away from the door: release any prior
+                    // departure hold so the next walk back can approach-unlock normally.
+                    if (_state.value.zone != Zone.NEAR) arrival.onDeparture()
+                } else if (state != ApproachVehicleCheck.State.IN_USE) {
                     showUnconfirmedLock(vin, now)
+                }
                 return@launch
             }
             arrival.onDeparture()
@@ -1028,7 +1050,8 @@ class ProximityController(
                 recentMotion.observe(snap, now)
                 return vehicle.state(stage, reports.value, snap, approachMotion(evidence?.reachedDoor == true),
                     now, android.os.SystemClock.elapsedRealtime(), waitingSince.takeUnless { initialLockFresh },
-                    recentMotionAt = recentMotion.recentMotionAt(targetVin, now))
+                    recentMotionAt = recentMotion.recentMotionAt(targetVin, now),
+                    bleLockedThroughout = session.walkAwayReadingsFor(key)?.lockedThroughout == true)
             }
 
             fun canUnlock(status: UnlockState): Boolean {

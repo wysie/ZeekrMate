@@ -463,4 +463,94 @@ class ApproachVehicleCheckTest {
             assertEquals(0, writes)
         }
     }
+
+    @Test fun sleepingParkedCarCanConfirmContinuousFreshBleSession() {
+        // Connect at t=-121s with fresh BLE lock (age 2.1s on receipt), stay silently connected
+        // until now (bleReportAgeMs = 123_050), then live cloud GET returns sleeping parked 009.
+        val receivedAt = now - 120_919L
+        val entry = BluetoothEntryReport(
+            receivedAtMs = receivedAt,
+            approachSwitch = false, automaticUnlock = true,
+            walkAwaySwitch = false, automaticLock = true,
+            lock = BluetoothLockReading(true, receivedAt - 2_131L),
+        )
+        val check = approach(entry, atDoor = true)
+        fun sleeping(
+            age: Long = 208_742L,
+            checkedAge: Long = 100L,
+            engine: String? = "engine-off",
+            speed: Int? = 0,
+            doors: DrivingSafetyStatusVo.() -> DrivingSafetyStatusVo = { copy(electricParkBrakeStatus = "1") },
+        ) = approachReport(vin, now, age, speed = speed, engine = engine, doors = doors)
+            .copy(checkedAt = now - checkedAge)
+
+        assertEquals(
+            State.CLOUD_LOCKED,
+            check.state(Stage.RECHECK, entry, sleeping(), true, now, 2000, waitingSince = now - 200, bleLockedThroughout = true),
+        )
+        assertEquals(
+            State.CLOUD_LOCKED,
+            check.state(Stage.BEFORE_SEND, entry, sleeping(), true, now, 2000, waitingSince = now - 200, bleLockedThroughout = true),
+        )
+        // Must NOT confirm if BLE wasn't continuously locked, wasn't fresh on receipt, check is stale/pre-wait,
+        // park brake/engine/doors aren't fully parked & locked, or recent motion occurred.
+        assertEquals(
+            State.STALE,
+            check.state(Stage.BEFORE_SEND, entry, sleeping(), true, now, 2000, bleLockedThroughout = false),
+        )
+        val staleOnReceipt = bluetooth(age = 123_050)
+        assertEquals(
+            State.STALE,
+            approach(staleOnReceipt, atDoor = true)
+                .state(Stage.BEFORE_SEND, staleOnReceipt, sleeping(), true, now, 2000, bleLockedThroughout = true),
+        )
+        assertEquals(
+            State.WAITING_FOR_STATUS,
+            check.state(Stage.CHECK, entry, sleeping(checkedAge = 16_000), true, now, 2000, bleLockedThroughout = true),
+        )
+        assertEquals(
+            State.WAITING_FOR_STATUS,
+            check.state(Stage.RECHECK, entry, sleeping(checkedAge = 500), true, now, 2000, waitingSince = now - 200, bleLockedThroughout = true),
+        )
+        for (invalid in listOf(
+            sleeping().copy(error = "timeout"),
+            sleeping(doors = { copy(electricParkBrakeStatus = "0") }),
+            sleeping(doors = { copy(electricParkBrakeStatus = null) }),
+            sleeping(engine = "engine-on"),
+            sleeping(speed = 1),
+            sleeping(doors = { copy(electricParkBrakeStatus = "1", centralLockingStatus = "0") }),
+            sleeping(doors = { copy(electricParkBrakeStatus = "1", doorLockStatusPassenger = "0") }),
+            sleeping(doors = { copy(electricParkBrakeStatus = "1", doorOpenStatusDriver = "1") }),
+        )) {
+            assertFalse(
+                check.state(Stage.BEFORE_SEND, entry, invalid, true, now, 2000, bleLockedThroughout = true).confirmsApproach,
+            )
+        }
+        assertEquals(
+            State.IN_USE,
+            check.state(Stage.BEFORE_SEND, entry, sleeping(), true, now, 2000, recentMotionAt = now - 5_000, bleLockedThroughout = true),
+        )
+    }
+
+    @Test fun briefStridePauseAtDoorPreservesApproachEvidenceWhileLongPauseClearsIt() {
+        val entry = bluetooth(age = 2_000)
+        // Brief 806 ms pause right before reaching the door preserves established walk evidence.
+        val brief = ApproachPath()
+        brief.observe(0, now - 4_000, entry, far = true, moving = true)
+        brief.observe(2_000, now - 2_000, entry, far = true, moving = true)
+        brief.observe(3_000, now - 1_000, entry, far = false, moving = true)
+        brief.pause(3_200)
+        brief.observe(4_150, now, entry, far = false, moving = true, near = true)
+        val preserved = brief.take()
+        assertNotNull(preserved)
+        assertTrue(preserved!!.reachedDoor)
+
+        // Longer 3.5 s pause before waking at/inside the door clears evidence.
+        val longPause = ApproachPath()
+        longPause.observe(0, now - 7_000, entry, far = true, moving = true)
+        longPause.observe(2_000, now - 5_000, entry, far = true, moving = true)
+        longPause.pause(3_000)
+        longPause.observe(6_500, now, entry, far = false, moving = true, near = true)
+        assertNull(longPause.take())
+    }
 }

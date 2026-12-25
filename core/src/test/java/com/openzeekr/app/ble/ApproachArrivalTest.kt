@@ -461,4 +461,34 @@ class ApproachArrivalTest {
         assertTrue(arrival.onVehicleLocked("car", 12_000, 12_100, manual = false))
         assertTrue(arrival.waitingForDeparture)
     }
+
+    @Test fun resumingFarAfterLongStillIdleClearsDepartureHoldWithoutFiveSecondsOfWalking() {
+        val arrival = ApproachArrival()
+        assertFalse(arrival.permitsUnlock("009", ApproachVehicleCheck.State.NO_APPROACH))
+        assertFalse(arrival.canApproach)
+        // Phone goes STILL for 38 s while far away, then wakes at -83 -> -82 dBm.
+        arrival.onResumedAfterIdle(38_000L)
+        arrival.observeRange(40_000L, near = false, far = true)
+        assertFalse(arrival.canApproach) // Single far sample is not enough
+        arrival.observeRange(41_000L, near = false, far = true)
+        assertTrue(arrival.canApproach)
+        assertTrue(arrival.sample(44_000L, near = true, far = false, eligible = true, blocked = false))
+    }
+
+    @Test fun shortStillIdleOrWakingNearDoesNotShortenDepartureHold() {
+        val shortIdle = ApproachArrival()
+        assertFalse(shortIdle.permitsUnlock("009", ApproachVehicleCheck.State.NO_APPROACH))
+        shortIdle.onResumedAfterIdle(4_999L)
+        shortIdle.observeRange(10_000L, near = false, far = true)
+        shortIdle.observeRange(12_000L, near = false, far = true)
+        assertFalse(shortIdle.canApproach)
+
+        val wokeInside = ApproachArrival()
+        assertFalse(wokeInside.permitsUnlock("009", ApproachVehicleCheck.State.NO_APPROACH))
+        wokeInside.onResumedAfterIdle(38_000L)
+        wokeInside.observeRange(40_000L, near = true, far = false)
+        wokeInside.observeRange(41_000L, near = false, far = true)
+        wokeInside.observeRange(42_500L, near = false, far = true)
+        assertFalse(wokeInside.canApproach)
+    }
 }

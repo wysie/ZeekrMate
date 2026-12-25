@@ -1728,4 +1728,91 @@ class ApproachControllerTest {
         advanceTimeBy(4_000)
         assertEquals(1, writes.size)
     }
+
+    @Test fun replay20261225At150953SleepingParked009UnlocksAfterLiveCloudCheck() = exercise(initialAge = 2_131) {
+        // Connect at -81 dBm with a fresh BLE locked reading, then simulate sitting connected
+        // for ~2 minutes while the 009 sleeps silently so bleReportAgeMs becomes 123 s.
+        val staleReceivedAt = System.currentTimeMillis() - 120_919L
+        probe = BluetoothEntryProbe().apply { authenticated() }
+        probe.receive(DkPayload.wrap(1, ((staleReceivedAt - 2_131L) / 1000).toInt(), ByteArray(16).apply {
+            this[0] = 0xaa.toByte()
+            this[1] = 0xaa.toByte()
+            this[11] = 3
+        }), staleReceivedAt)
+        readStatus = {
+            delay(123)
+            approachReport(cfg.vin, System.currentTimeMillis(), age = 208_742, speed = 0, engine = "engine-off") {
+                copy(electricParkBrakeStatus = "1")
+            }
+        }
+        walkToDoor(stop = false)
+        advanceTimeBy(1_500)
+        assertEquals(1, statusReads)
+        assertEquals(1, writes.size)
+    }
+
+    @Test fun replay20261225At151335BriefStridePauseAtDoorStillUnlocks() = exercise(initialAge = 2_000, parked = true) {
+        // Replay 15:13:29..15:13:35: walk from FAR (-81) toward door (-67), brief 0.8 s STILL
+        // hesitation right before the handle, then resume at -62 dBm.
+        signal = -81
+        advanceTimeBy(3_000)
+        for (level in listOf(-71, -68, -66, -67)) {
+            signal = level
+            advanceTimeBy(200)
+        }
+        motion.value = Motion.STILL
+        advanceTimeBy(800)
+        signal = -62
+        resumeWalking()
+        advanceTimeBy(1_000)
+        assertEquals(1, writes.size)
+    }
+
+    @Test fun replay20261225At151435WalkAwayParkedLockedAndLongStillIdleRearmApproach() = exercise(initialAge = 2_000, parked = true) {
+        // 1) Force a NO_APPROACH hold by starting inside/near without prior far readings.
+        signal = -60
+        advanceTimeBy(1_000)
+        assertTrue(writes.isEmpty())
+        // 2) Walk away to -77 dBm (~2 s outside, matching 15:13:46..15:13:48); cloud check returns
+        // PARKED_LOCKED -> clears hold while FAR.
+        readStatus = {
+            delay(66)
+            approachReport(cfg.vin, System.currentTimeMillis(), age = 17_885, speed = 0, engine = "engine-off") {
+                copy(electricParkBrakeStatus = "1")
+            }
+        }
+        signal = -77
+        advanceTimeBy(2_200)
+        assertEquals(1, statusReads)
+        // Walk back to the door -> approach unlock succeeds.
+        signal = -62
+        advanceTimeBy(1_200)
+        assertEquals(1, writes.size)
+    }
+
+    @Test fun replay20261225At151435LongStillIdleFarFromCarClearsDepartureHoldOnWalkBack() = exercise(initialAge = 2_000, parked = true) {
+        // Keep readStatus offline (null) so checkConnectedDeparture cannot clear the hold — verify
+        // the long-STILL-at-FAR recovery path itself (15:13:51..15:14:35).
+        readStatus = { null }
+        signal = -60
+        advanceTimeBy(1_000)
+        assertTrue(writes.isEmpty())
+        // Stop STILL for 38 seconds while away at -86 dBm.
+        motion.value = Motion.STILL
+        signal = -86
+        advanceTimeBy(38_000)
+        // Resume walking back from -83 -> -82 -> -73 -> -58 -> -53 dBm.
+        signal = -83
+        resumeWalking()
+        advanceTimeBy(1_500)
+        signal = -82
+        advanceTimeBy(1_500)
+        signal = -73
+        advanceTimeBy(400)
+        signal = -58
+        advanceTimeBy(600)
+        signal = -53
+        advanceTimeBy(1_000)
+        assertEquals(1, writes.size)
+    }
 }
