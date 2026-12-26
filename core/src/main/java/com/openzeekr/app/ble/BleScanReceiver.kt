@@ -65,8 +65,15 @@ class BleScanReceiver : BroadcastReceiver() {
                 if (deps.parkedInKeyExclusion.value) return
                 when (ble.state.value) {
                     DkBleManager.State.CONNECTING, DkBleManager.State.CONNECTED, DkBleManager.State.SESSION_READY -> {
-                        // The scan now stays armed during a session, so it can report the car while we're
-                        // already linked to it. Nothing to engage - don't wake the CPU or the service.
+                        // The scan stays armed during a session, so it can report the car while we're
+                        // already linked. On SIGMOTION / passive phones, a fresh FIRST_MATCH after
+                        // MATCH_LOST may be our only screen-off wake signal: let ProximityController
+                        // decide whether to run a single probe or open a short approach window.
+                        if (ble.state.value == DkBleManager.State.SESSION_READY && newEncounter &&
+                            deps.motion.requiresIdleRecheck &&
+                            deps.proximity.onPresenceReenteredWhileConnected(rssi)) {
+                            holdCpuForEngage(context)
+                        }
                         Logx.d("ble", "presence FIRST_MATCH rssi=$rssi — link already ${ble.state.value}")
                         return
                     }

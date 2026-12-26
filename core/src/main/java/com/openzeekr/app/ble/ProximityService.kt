@@ -82,6 +82,8 @@ class ProximityService : Service() {
     @Volatile private var sigActiveJob: Job? = null
     // Runtime receiver for the car hands-free (HFP) disconnect = "got out of the car" (SIGMOTION phones).
     private var btExitReceiver: BroadcastReceiver? = null
+    // Runtime receiver for ACTION_SCREEN_ON: wakes a STILL-idling connected approach session (zero battery cost).
+    private var screenOnReceiver: BroadcastReceiver? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -119,6 +121,7 @@ class ProximityService : Service() {
         }
 
         ensureBtExitReceiver(deps)   // SIGMOTION: car-BT disconnect = exited the car
+        ensureScreenOnReceiver(deps) // wake STILL-idle approach on screen-on (zero battery cost)
 
         if (loops?.isActive != true) {
             // The manager may have been created before the user granted Bluetooth permission.
@@ -209,6 +212,7 @@ class ProximityService : Service() {
         }
         sigActiveJob?.cancel(); sigActiveJob = null; sigMotionActive.value = false
         btExitReceiver?.let { runCatching { unregisterReceiver(it) } }; btExitReceiver = null
+        screenOnReceiver?.let { runCatching { unregisterReceiver(it) } }; screenOnReceiver = null
         releaseWakeLock()
         scope.cancel()
         super.onDestroy()
@@ -565,6 +569,24 @@ class ProximityService : Service() {
             else @Suppress("UnspecifiedRegisterReceiverFlag") registerReceiver(r, filter)
             btExitReceiver = r
         }.onFailure { Logx.w("svc", "bt-exit receiver register failed: ${it.message}") }
+    }
+
+    /** Wake a STILL-idling locked BLE session when the user turns the screen on (zero battery cost). */
+    private fun ensureScreenOnReceiver(deps: Deps) {
+        if (screenOnReceiver != null) return
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(c: Context?, i: Intent?) {
+                if (i?.action != Intent.ACTION_SCREEN_ON) return
+                deps.proximity.onScreenOn()
+            }
+        }
+        val filter = IntentFilter(Intent.ACTION_SCREEN_ON)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+                registerReceiver(r, filter, Context.RECEIVER_NOT_EXPORTED)
+            else @Suppress("UnspecifiedRegisterReceiverFlag") registerReceiver(r, filter)
+            screenOnReceiver = r
+        }.onFailure { Logx.w("svc", "screen-on receiver register failed: ${it.message}") }
     }
 
     /** Inbox fallback. Seed the first successful page of each feed without replaying history. */

@@ -227,6 +227,11 @@ class ProximityController(
     // Set while FAR + still: the loop drops the wakelock and blocks until the motion sensor wakes us.
     @Volatile private var farAsleep = false
     @Volatile private var motionWake: CompletableDeferred<Unit>? = null
+    // External approach-wake hints while STILL-idling (screen turned on, or a fresh FIRST_MATCH
+    // re-entering range while SESSION_READY): extend monitorOutsideHome's observation window or
+    // run a single zero-hold RSSI probe.
+    @Volatile private var externalObserveUntil = 0L
+    @Volatile private var pendingIdleProbe = false
     // NEAR easing: hold-still reference (NEAR_STILL_BAND_M) + since-when, to step 200 → 500 → 1000 ms.
     private var nearRefDist: Double? = null
     private var nearStillSinceMs = 0L
@@ -248,6 +253,8 @@ class ProximityController(
         arrival.reset()
         approachPath.reset()
         discoveryWalk = null
+        externalObserveUntil = 0L
+        pendingIdleProbe = false
         pendingDepartureVin = null; linkLostAtMs = 0L
         sentryArmedThisLock = false
         gattEma = null; rssiNullStreak = 0
@@ -409,6 +416,9 @@ class ProximityController(
             }
             val tick = android.os.SystemClock.elapsedRealtime()
             if (justAuthenticated) observeUntil = tick + AUTH_APPROACH_MS
+            val externalUntil = externalObserveUntil
+            if (externalUntil > observeUntil) observeUntil = externalUntil
+            externalObserveUntil = 0L
             if (observeUntil > tick && (!store.current().phoneUnlockEnabled || readings == null ||
                     !arrival.canApproach || motion.inVehicle.value || lockJob?.isActive == true)) {
                 observeUntil = 0L
@@ -555,12 +565,21 @@ class ProximityController(
             ble.state.first { it != linkState && (linkUp || it == DkBleManager.State.SESSION_READY) }
             wake.complete(Unit)
         }
-        // Passive sensors cannot wake a sleeping phone. Recheck on the next
-        // CPU opportunity, without keeping a perpetual wake lock.
-        val timeout = if (motion.requiresMotionFallback && linkUp) 15_000L else STILL_IDLE_SAFETY_MS
-        try { withTimeoutOrNull(timeout) { wake.await() } ?: run {
-            if (motion.requiresMotionFallback && linkUp && !handedOver && !parkedInside.value &&
+        // Passive / SIGMOTION sensors can miss screen-off walks. Recheck on the next
+        // CPU opportunity without keeping a perpetual wake lock, or run a single probe
+        // when presence re-enters while already connected.
+        val idleRecheck = motion.requiresMotionFallback || motion.requiresIdleRecheck
+        val timeout = if (idleRecheck && linkUp) 15_000L else STILL_IDLE_SAFETY_MS
+        try {
+            val timedOut = if (pendingIdleProbe) false else withTimeoutOrNull(timeout) { wake.await() } == null
+            val singleProbe = pendingIdleProbe
+            pendingIdleProbe = false
+            if (((timedOut && idleRecheck) || singleProbe) && linkUp && !handedOver && !parkedInside.value &&
                 !rpaBusy() && ble.state.value == DkBleManager.State.SESSION_READY) {
+                val cfg = store.current()
+                val lockedForApproach = !armedUnlocked && cfg.phoneUnlockEnabled &&
+                    arrival.canApproach && !motion.inVehicle.value &&
+                    ble.passiveKeyTarget(cfg)?.let { ble.entryReportsFor(it, cfg)?.value?.lock?.locked == true } == true
                 _wakeLockNeeded.value = true
                 gattEma = null
                 ble.pollRemoteRssi()
@@ -570,18 +589,62 @@ class ProximityController(
                         arrival.onResumedAfterIdle(android.os.SystemClock.elapsedRealtime() - stillIdleSinceTick)
                         stillIdleSinceTick = 0L
                     }
-                    sampleLink()
+                    sampleLink(idleApproach = lockedForApproach)
                 }
-                // This is a freshly primed reading. Continue a possible departure at probe
-                // cadence, without priming again or counting the same reading twice.
-                if (arrival.probingDeparture(android.os.SystemClock.elapsedRealtime())) {
+                val probeTick = android.os.SystemClock.elapsedRealtime()
+                val sampled = _state.value.smoothedRssi
+                if (lockedForApproach && sampled != null &&
+                    sampled >= cfg.sensitivityUnlockRssi - PRESENCE_APPROACH_BAND_DB) {
+                    val until = probeTick + AUTH_APPROACH_MS
+                    if (until > externalObserveUntil) externalObserveUntil = until
+                    stillIdling = false
+                    stillIdleSinceTick = 0L
+                    Logx.d("prox", "idle probe approaching (rssi=$sampled) - tracking approach for ${AUTH_APPROACH_MS}ms")
+                } else if (arrival.probingDeparture(probeTick)) {
+                    // This is a freshly primed reading. Continue a possible departure at probe
+                    // cadence, without priming again or counting the same reading twice.
                     stillIdling = false
                     stillIdleSinceTick = 0L
                     delay(MONITOR_NEAR_MID_MS)
                 }
             }
-        } }
+        }
         finally { motionWake = null; linkWatch.cancel() }
+    }
+
+    /** Screen turned on while idling on a live locked link: observe proximity briefly so
+     *  pulling out the phone on approach catches steps and rising RSSI immediately. */
+    fun onScreenOn(): Boolean {
+        if (!stillIdling || armedUnlocked || handedOver || parkedInside.value || rpaBusy()) return false
+        if (ble.state.value != DkBleManager.State.SESSION_READY) return false
+        val cfg = store.current()
+        if (!cfg.phoneUnlockEnabled || !arrival.canApproach || motion.inVehicle.value) return false
+        val until = android.os.SystemClock.elapsedRealtime() + SCREEN_ON_APPROACH_MS
+        if (until > externalObserveUntil) externalObserveUntil = until
+        Logx.d("prox", "screen-on while idle - tracking approach for ${SCREEN_ON_APPROACH_MS}ms")
+        motionWake?.complete(Unit)
+        return true
+    }
+
+    /** Hardware presence FIRST_MATCH after MATCH_LOST while SESSION_READY is already up:
+     *  when advert RSSI is already in the approach band, open an active observation window;
+     *  when still weak, run a single 200 ms probe so indoor edge flapping stays near-zero cost. */
+    fun onPresenceReenteredWhileConnected(rssi: Int): Boolean {
+        if (!stillIdling || armedUnlocked || handedOver || parkedInside.value || rpaBusy()) return false
+        if (ble.state.value != DkBleManager.State.SESSION_READY) return false
+        val cfg = store.current()
+        if (!cfg.phoneUnlockEnabled || !arrival.canApproach || motion.inVehicle.value) return false
+        val approachHint = cfg.sensitivityUnlockRssi - PRESENCE_APPROACH_BAND_DB
+        if (rssi >= approachHint) {
+            val until = android.os.SystemClock.elapsedRealtime() + AUTH_APPROACH_MS
+            if (until > externalObserveUntil) externalObserveUntil = until
+            Logx.d("prox", "presence re-entered approaching (rssi=$rssi) while idle - tracking approach for ${AUTH_APPROACH_MS}ms")
+        } else {
+            pendingIdleProbe = true
+            Logx.d("prox", "presence re-entered far (rssi=$rssi) while idle - single proximity probe")
+        }
+        motionWake?.complete(Unit)
+        return true
     }
 
     /**
@@ -1723,6 +1786,8 @@ class ProximityController(
         private const val MONITOR_STILL_NOSENSOR_MS = 30_000L // clamp ceiling / no-sensor idle
         private const val FAR_SLEEP_SAFETY_MS = 60_000L  // loose re-check if the sensor never fires
         private const val STILL_IDLE_SAFETY_MS = 10 * 60_000L // STILL idle: re-check this rarely (no wakelock)
+        private const val SCREEN_ON_APPROACH_MS = 10_000L // screen-on while idle: brief approach check
+        private const val PRESENCE_APPROACH_BAND_DB = 15  // unlockThresh - 15 dB (~7 m): wake active tracking early enough to observe FAR->NEAR
         // RSSI-steadiness fallback — only used on devices with NO motion sensor at all (can't sleep, so we
         // poll; steady RSSI just dials the no-sensor cadence back to the 30 s ceiling).
         private const val STEADY_BAND_DB = 4

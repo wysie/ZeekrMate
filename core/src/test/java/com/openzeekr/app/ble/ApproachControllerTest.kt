@@ -33,6 +33,7 @@ class ApproachControllerTest {
     private var bufferedRadio = false
     private var resets = 0
     private var passive = false
+    private var idleRecheck = false
     private val fallbackLocks = mutableListOf<String>()
     private var samples = 0
     private var idleChecks = 0
@@ -118,6 +119,7 @@ class ApproachControllerTest {
         val sensor = mock(MotionMonitor::class.java)
         doReturn(true).`when`(sensor).hasSource
         doAnswer { passive }.`when`(sensor).requiresMotionFallback
+        doAnswer { passive || idleRecheck }.`when`(sensor).requiresIdleRecheck
         doReturn(motion).`when`(sensor).state
         doReturn(inVehicle).`when`(sensor).inVehicle
         doAnswer { onStep = it.getArgument(0); Unit }.`when`(sensor).onMovingEdge = any()
@@ -1812,6 +1814,68 @@ class ApproachControllerTest {
         signal = -58
         advanceTimeBy(600)
         signal = -53
+        advanceTimeBy(1_000)
+        assertEquals(1, writes.size)
+    }
+
+    @Test fun replay20261226At110909SigMotionIdleRecheckUnlocksWhenSilentMotionNeverFires() = exercise(initialAge = 2_160, parked = true) { controller ->
+        // Exact replay of 11:08:57..11:10:33 on Samsung SIGMOTION where SIGNIFICANT_MOTION stayed silent:
+        // authenticate far while STILL, let the 12 s post-auth window expire into still-idle, sit far
+        // indoors (-92 dBm) without holding a wakelock or unlocking, then walk in (-78 -> -60 dBm)
+        // with motion still stuck STILL.
+        idleRecheck = true
+        signal = -92
+        authenticateWhileStill()
+        advanceTimeBy(13_000)
+        assertFalse(controller.wakeLockNeeded.value)
+        // Sitting indoors at -92 dBm across a 15 s recheck must not unlock or leave wakelock held.
+        advanceTimeBy(16_000)
+        assertTrue(writes.isEmpty())
+        assertFalse(controller.wakeLockNeeded.value)
+        // Now walk closer while SIGNIFICANT_MOTION still never fires: 15 s idle probe sees -78 dBm
+        // (approaching band), switches into active tracking, observes FAR -> NEAR, and unlocks.
+        signal = -78
+        advanceTimeBy(16_500)
+        assertTrue(controller.wakeLockNeeded.value)
+        signal = -76
+        advanceTimeBy(1_500)
+        signal = -60
+        advanceTimeBy(1_000)
+        assertEquals(1, writes.size)
+    }
+
+    @Test fun screenOnWhileStillIdlingWakesApproachAndUnlocks() = exercise(initialAge = 2_000, parked = true) { controller ->
+        signal = -90
+        authenticateWhileStill()
+        advanceTimeBy(13_000)
+        assertFalse(controller.wakeLockNeeded.value)
+        // User pulls phone out while approaching (-78 dBm) -> screen-on wakes active tracking.
+        signal = -78
+        assertTrue(controller.onScreenOn())
+        advanceTimeBy(2_000)
+        assertTrue(controller.wakeLockNeeded.value)
+        signal = -60
+        advanceTimeBy(1_000)
+        assertEquals(1, writes.size)
+    }
+
+    @Test fun presenceReentryWhileConnectedRunsBriefProbeWhenFarAndTracksWhenApproaching() = exercise(initialAge = 2_000, parked = true) { controller ->
+        idleRecheck = true
+        signal = -96
+        authenticateWhileStill()
+        advanceTimeBy(13_000)
+        assertFalse(controller.wakeLockNeeded.value)
+        // Indoor MATCH_LOST -> FIRST_MATCH flap at -96 dBm runs a single brief probe and goes back to sleep.
+        assertTrue(controller.onPresenceReenteredWhileConnected(-96))
+        advanceTimeBy(1_000)
+        assertFalse(controller.wakeLockNeeded.value)
+        assertTrue(writes.isEmpty())
+        // Re-entry already in approach band (-76 dBm) opens active tracking and unlocks on arrival.
+        signal = -76
+        assertTrue(controller.onPresenceReenteredWhileConnected(-76))
+        advanceTimeBy(2_000)
+        assertTrue(controller.wakeLockNeeded.value)
+        signal = -60
         advanceTimeBy(1_000)
         assertEquals(1, writes.size)
     }

@@ -96,6 +96,14 @@ class MotionMonitor(context: Context) {
     internal val sources = _source.asStateFlow()
     val source get() = sources.value
     internal val requiresMotionFallback get() = hasSource && !source.wakesPhone
+
+    /**
+     * True when screen-off movement can go unreported: passive-only sensors (no wake-up trigger at all)
+     * OR [Source.SIGMOTION] (whose one-shot hardware trigger can remain silent on Samsung devices while
+     * [plainStep] is non-wake-up). Callers use this for zero-wakelock idle re-checks while a BLE link is
+     * already up, without holding a perpetual wakelock while parked.
+     */
+    internal val requiresIdleRecheck get() = requiresMotionFallback || source == Source.SIGMOTION
     val hasSource: Boolean get() = source != Source.NONE
 
     /** Invoked once on each STILL→MOVING edge (any source). Lets the caller cancel a long idle sleep. */
@@ -177,11 +185,13 @@ class MotionMonitor(context: Context) {
         Logx.w("motion", "Could not re-arm $source, switching motion source")
         failedSources.add(source)
         stopSensors()
+        stopActivityRecognition()
         _state.value = Motion.UNKNOWN
         startSource()
     }
 
     private fun startSource() {
+        var arBackup = false
         val selected = selectMotionSource(
             motionDetect?.isWakeUpSensor, stationaryDetect?.isWakeUpSensor,
             stepDetectorWake != null, sigMotionSensor?.isWakeUpSensor == true, plainStep != null,
@@ -198,6 +208,9 @@ class MotionMonitor(context: Context) {
                     if (!armSignificantMotion()) return@selectMotionSource false
                     // The wake trigger works even without step permission. Its timeout still expires.
                     registerSteps(plainStep)
+                    // Co-run Play Services Activity Recognition (zero wakelock, sensor-hub/CHRE wake)
+                    // because Samsung's one-shot SIGNIFICANT_MOTION trigger can stay silent on walks.
+                    arBackup = startActivityRecognition()
                     true
                 }
                 Source.PASSIVE_STEP -> registerSteps(plainStep)
@@ -208,7 +221,8 @@ class MotionMonitor(context: Context) {
         _source.value = selected
         // An exit/scan-miss can open a window even before the first movement event.
         if (selected.usesTimeout) scheduleStillness()
-        Logx.d("motion", "started via $selected wakeUp=${selected.wakesPhone}")
+        val extra = if (selected == Source.SIGMOTION) " arBackup=$arBackup" else ""
+        Logx.d("motion", "started via $selected wakeUp=${selected.wakesPhone}$extra")
     }
 
     private fun registerSteps(sensor: Sensor?): Boolean = sensor != null && runCatching {
@@ -296,9 +310,12 @@ class MotionMonitor(context: Context) {
                 .requestActivityTransitionUpdates(ActivityTransitionRequest(transitions), pi)
                 .addOnFailureListener {
                     Logx.w("motion", "AR request failed: ${it.message}")
-                    if (running && source == Source.ACTIVITY && arPendingIntent === pi) {
-                        _source.value = Source.NONE
-                        _state.value = Motion.UNKNOWN
+                    if (arPendingIntent === pi) {
+                        arPendingIntent = null
+                        if (running && source == Source.ACTIVITY) {
+                            _source.value = Source.NONE
+                            _state.value = Motion.UNKNOWN
+                        }
                     }
                 }
             true
@@ -337,12 +354,31 @@ class MotionMonitor(context: Context) {
 
     /** Called (via [ActivityRecognitionReceiver] → [deliver]) for each detected transition. */
     private fun onActivity(activityType: Int) {
-        if (!running || source != Source.ACTIVITY) return
-        when (activityType) {
-            DetectedActivity.STILL -> setStill()
-            DetectedActivity.IN_VEHICLE -> { _inVehicle.value = true; setMoving() }
-            DetectedActivity.WALKING, DetectedActivity.ON_FOOT,
-            DetectedActivity.RUNNING, DetectedActivity.ON_BICYCLE -> { _inVehicle.value = false; setMoving() }
+        if (!running) return
+        when (source) {
+            Source.ACTIVITY -> when (activityType) {
+                DetectedActivity.STILL -> setStill()
+                DetectedActivity.IN_VEHICLE -> { _inVehicle.value = true; setMoving() }
+                DetectedActivity.WALKING, DetectedActivity.ON_FOOT,
+                DetectedActivity.RUNNING, DetectedActivity.ON_BICYCLE -> { _inVehicle.value = false; setMoving() }
+            }
+            Source.SIGMOTION -> when (activityType) {
+                // Keep step-detector stillness authoritative; only wake on movement/vehicle transitions.
+                DetectedActivity.IN_VEHICLE -> {
+                    _inVehicle.value = true
+                    setMoving()
+                    scheduleStillness()
+                }
+                DetectedActivity.WALKING, DetectedActivity.ON_FOOT,
+                DetectedActivity.RUNNING, DetectedActivity.ON_BICYCLE -> {
+                    _inVehicle.value = false
+                    Logx.d("motion", "AR wake backup ($activityType) -> MOVING + escalate")
+                    setMoving()
+                    _significantMotion.tryEmit(Unit)
+                    scheduleStillness()
+                }
+            }
+            else -> return
         }
     }
 
