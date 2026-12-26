@@ -146,7 +146,7 @@ class WalkAwayControllerTest {
         rssi = -56
         runCurrent()
         rssi = -81
-        advanceTimeBy(4_000)
+        advanceTimeBy(5_000)
         assertEquals("Car not locked", alert)
         return requireNotNull(stopId)
     }
@@ -193,7 +193,7 @@ class WalkAwayControllerTest {
         rssi = -56
         runCurrent()
         rssi = -81
-        advanceTimeBy(4_000)
+        advanceTimeBy(5_000)
         assertEquals(1, checks)
         assertEquals(1, bluetoothLocks)
         assertEquals(0, cloudLocks)
@@ -268,8 +268,8 @@ class WalkAwayControllerTest {
         checkDelayMs = 3_000
         rssi = -56
         runCurrent()
-        rssi = -81
-        advanceTimeBy(2_000)
+        rssi = -88
+        advanceTimeBy(3_000)
         assertEquals(1, checks)
         link.value = DkBleManager.State.IDLE
         advanceTimeBy(4_999)

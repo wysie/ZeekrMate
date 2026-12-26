@@ -1306,6 +1306,7 @@ data class VehicleCapabilities(
     val findCarModes: Set<FindCarMode> = FindCarMode.legacy,
     val acCurrentRange: IntRange? = null,
     val batteryConditioning: Boolean = false,
+    val rpaConfirmed: Boolean = false,
 ) {
     private fun has(vararg keys: String): Boolean =
         !known || keys.any { k -> codes.any { it.contains(k, ignoreCase = true) } }
@@ -1317,7 +1318,7 @@ data class VehicleCapabilities(
     val windows get() = has("remote_control_window")
     val sunshade get() = sunshadeConfirmed
     val engineRes get() = has("C_RES")
-    val rpa get() = has("RPA")
+    val rpa get() = rpaConfirmed
     val sentry get() = SecurityControl.SENTRY in securityControls
     val fridge get() = fridgeProtocol != null
     fun fridgeProtocolFor(vehicle: VehicleInfo?): FridgeProtocol? {
@@ -1385,6 +1386,17 @@ object VehicleCapabilityParse {
         }
         val sunroof = beans.any { functionEnabled(it, "C_RWS_4", "remote_control_skylight_2") }
         val sunshade = beans.any { functionEnabled(it, "remote_control_curtain_2") }
+        val rpa = beans.any { row ->
+            fun field(key: String) = (row[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotEmpty)
+            if (field("paramValueUse")?.equals("Y", ignoreCase = true) == false) return@any false
+            val flag = field("valueEnable")?.lowercase()
+            if (flag != null && flag !in setOf("true", "1", "y")) return@any false
+            listOf("functionId", "functionCode", "paramCode", "paramValueCode").mapNotNull(::field).any { raw ->
+                val lower = raw.lowercase()
+                val tokens = lower.split('_', '-', ' ')
+                "rpa" in tokens || "rspa" in tokens || lower.contains("remote_park")
+            }
+        }
         val windows = WindowControls.from(beans)
         val security = SecurityControl.from(beans)
         val findCar = FindCarMode.from(beans)
@@ -1405,7 +1417,7 @@ object VehicleCapabilityParse {
             }
         }
         val currentRange = currentRanges.distinct().singleOrNull()
-        if (currentRange == null && !conditioning && codes.isEmpty() && !sunroof && !sunshade && windows == null && security == null && findCar == null) return VehicleCapabilities.UNKNOWN
+        if (currentRange == null && !conditioning && !rpa && codes.isEmpty() && !sunroof && !sunshade && windows == null && security == null && findCar == null) return VehicleCapabilities.UNKNOWN
         // Cooled seats: functionCode "seat_ventilation" with paramValueUse (trimmed) == "Y".
         val seatCool = beans.any { o ->
             (o["functionCode"] as? JsonPrimitive)?.contentOrNull == "seat_ventilation" &&
@@ -1434,7 +1446,8 @@ object VehicleCapabilityParse {
             else -> null
         }
         return VehicleCapabilities(
-            codes, acCurrentRange = currentRange, batteryConditioning = conditioning, sunroofConfirmed = sunroof, sunshadeConfirmed = sunshade, seatCoolConfirmed = seatCool,
+            codes, acCurrentRange = currentRange, batteryConditioning = conditioning, rpaConfirmed = rpa,
+            sunroofConfirmed = sunroof, sunshadeConfirmed = sunshade, seatCoolConfirmed = seatCool,
             climateControls = ClimateCapabilities.parse(beans),
             rearSeatCoolConfirmed = rearSeatCool, fridgeProtocol = fridgeProtocol,
             fridgeThermostat = "thermostatic_switch" in fridgeParameters,

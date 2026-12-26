@@ -8,35 +8,37 @@ import com.openzeekr.app.remote.VehicleSnapshot
 import com.openzeekr.app.util.Logx
 
 /** A walk can begin outside Bluetooth range or while the key is connected.
- * Both paths must finish on the same uninterrupted locked session. */
+ * Both paths must finish on the same uninterrupted locked session. Once qualified
+ * on a locked encounter, approach eligibility survives brief or extended pauses
+ * (STILL, screen-off, screen-on) until the locked period ends or the car unlocks. */
 internal class ApproachPath {
     private var period: BluetoothLockReading? = null
     private val distant = SignalDwell(durationMs = 1_000L, maxGapMs = 4_500L)
     private var evidence: Evidence? = null
     private var startedAt = 0L
-    private var paused = false
-    private var pausedAt = 0L
+    private val doorWindow = ArrayDeque<Pair<Long, Boolean>>(DOOR_CONFIRM_WINDOW)
 
     class Evidence(private val period: BluetoothLockReading, val lastFar: Long) {
         var reachedDoor = false
             internal set
 
-        fun matches(report: BluetoothEntryReport, tick: Long) =
-            report.firstLockedReading === period && tick - lastFar in 0L..20_000L
+        fun matches(report: BluetoothEntryReport, @Suppress("UNUSED_PARAMETER") tick: Long) =
+            report.firstLockedReading === period
     }
+
+    val isArmed: Boolean get() = evidence != null
 
     fun reset() {
         period = null
         distant.reset()
         evidence = null
-        paused = false
-        pausedAt = 0L
+        startedAt = 0L
+        doorWindow.clear()
     }
 
-    fun pause(tick: Long = 0L) {
+    fun pause(@Suppress("UNUSED_PARAMETER") tick: Long = 0L) {
         distant.reset()
-        paused = true
-        pausedAt = tick
+        doorWindow.clear()
     }
 
     /** The car was out of range during the walk. Authentication may finish
@@ -51,18 +53,29 @@ internal class ApproachPath {
 
     fun samplingStart(tick: Long) = period != null && tick - startedAt in 0L until 3_000L
 
+    /** Reject a single cold post-EMA-reset reading alone (require at least one confirming sample
+     *  after EMA warms up). Once EMA is warmed up (`!coldPostReset`), crossing the door threshold
+     *  already reflects multiple readings. */
+    fun observeDoorSignal(atDoor: Boolean, far: Boolean, coldPostReset: Boolean = false): Boolean {
+        if (far) {
+            doorWindow.clear()
+            return false
+        }
+        if (coldPostReset) {
+            doorWindow.clear()
+            if (atDoor) doorWindow.addLast(0L to true)
+            return false
+        }
+        return atDoor
+    }
+
     fun observe(tick: Long, now: Long, report: BluetoothEntryReport?, far: Boolean, moving: Boolean,
-                near: Boolean = false, rawNear: Boolean = near, keepAtDoor: Boolean = false) {
+                near: Boolean = false, @Suppress("UNUSED_PARAMETER") rawNear: Boolean = near,
+                keepAtDoor: Boolean = false) {
         val first = report?.firstLockedReading
         val maxTime = now + BluetoothLockReading.MAX_FUTURE_SKEW_MS
         // A silent key can anchor an approach, but its old lock cannot authorize entry.
         if (first == null || report.lock?.locked != true || report.lock.reportedAtMs !in 1L..maxTime) {
-            reset()
-            return
-        }
-        if (!moving) {
-            // Preserve an established door arrival while waiting on a brief cooldown/action retry.
-            if (keepAtDoor && near && period === first && evidence?.reachedDoor == true) return
             reset()
             return
         }
@@ -71,24 +84,29 @@ internal class ApproachPath {
             period = first
             startedAt = tick
         }
-        // Do not carry distance across a wake already inside the cabin or across a long pause,
-        // even when the filter still contains weak samples from before sleep. A brief stride
-        // hesitation right before the door (<= BRIEF_PAUSE_MS) preserves an established walk.
-        val pauseMs = if (paused && pausedAt > 0L) tick - pausedAt else Long.MAX_VALUE
-        if (paused && (pauseMs > MAX_PAUSE_MS || ((near || rawNear) && pauseMs > BRIEF_PAUSE_MS))) {
-            evidence = null
+        if (!moving) {
+            // Preserve an established encounter across STILL pauses, without allowing
+            // an unqualified stationary phone to build new distant evidence.
+            distant.reset()
+            if (evidence == null) {
+                if (!(keepAtDoor && near)) doorWindow.clear()
+                return
+            }
+            if (near) evidence?.reachedDoor = true
+            return
         }
-        paused = false
-        pausedAt = 0L
         if (distant.sample(tick, far)) evidence = Evidence(first, tick)
-        evidence?.reachedDoor = near
+        if (evidence != null) evidence?.reachedDoor = near
     }
+
+    fun current(): Evidence? = evidence
 
     fun take(): Evidence? = evidence.also { reset() }
 
     private companion object {
-        const val BRIEF_PAUSE_MS = 3_000L
-        const val MAX_PAUSE_MS = 15_000L
+        const val DOOR_CONFIRM_WINDOW = 3
+        const val DOOR_CONFIRM_MIN_HITS = 2
+        const val DOOR_CONFIRM_MAX_SPAN_MS = 2_500L
     }
 }
 
@@ -161,7 +179,7 @@ internal class ApproachVehicleCheck(
             at != null && at > 0L && now - at >= -BluetoothLockReading.MAX_FUTURE_SKEW_MS &&
             engineOff && basic?.hasStationaryReading == true &&
             safety?.electricParkBrakeStatus == "1" &&
-            report?.locked == true && safety.doorsLocked() == true && safety.anyDoorOpen() == false
+            report.locked == true && safety.doorsLocked() == true && safety.anyDoorOpen() == false
         val result = when {
             entry == null -> State.UNAVAILABLE
             lock == null -> State.INCOMPLETE
@@ -217,6 +235,12 @@ internal class ApproachVehicleCheck(
 internal fun DrivingSafetyStatusVo.anyDoorOpen() = anyReportedOpen(listOf(
     reportedPanelOpen(doorOpenStatusDriver), reportedPanelOpen(doorOpenStatusPassenger),
     reportedPanelOpen(doorOpenStatusDriverRear), reportedPanelOpen(doorOpenStatusPassengerRear),
+))
+
+internal fun DrivingSafetyStatusVo.anyClosureOpen() = anyReportedOpen(listOf(
+    reportedPanelOpen(doorOpenStatusDriver), reportedPanelOpen(doorOpenStatusPassenger),
+    reportedPanelOpen(doorOpenStatusDriverRear), reportedPanelOpen(doorOpenStatusPassengerRear),
+    reportedPanelOpen(trunkOpenStatus), reportedPanelOpen(engineHoodOpenStatus),
 ))
 
 internal fun DrivingSafetyStatusVo.doorsLocked(): Boolean? {

@@ -54,8 +54,11 @@ class CapabilityHolder(
                         listOf("curtain", "shade", "skylight", "sunroof", "roof", "window", "windshield")
                             .any { k -> it.contains(k, true) }
                     }.sorted()
+                    val rpaCodes = r.value.codes.filter {
+                        listOf("rpa", "rspa", "park").any { k -> it.contains(k, true) }
+                    }.sorted()
                     com.openzeekr.app.util.Logx.d("caps",
-                        "loaded ${r.value.codes.size} codes; fridge=${r.value.fridge} matched=$fridgeCodes")
+                        "loaded ${r.value.codes.size} codes; fridge=${r.value.fridge} matched=$fridgeCodes rpa=${r.value.rpa} rpaMatched=$rpaCodes")
                     com.openzeekr.app.util.Logx.d("caps",
                         "roof: sunroof=${r.value.sunroof} sunshade=${r.value.sunshade} codes=$roofCodes")
                 }

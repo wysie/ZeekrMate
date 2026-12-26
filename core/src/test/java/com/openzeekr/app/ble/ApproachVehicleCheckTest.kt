@@ -68,7 +68,8 @@ class ApproachVehicleCheckTest {
         assertFalse(result(bluetooth(false)).confirmsApproach)
         assertFalse(result(bluetooth(age = 220_598)).confirmsApproach) // new session
         assertFalse(result(entry, moving = false).confirmsApproach)
-        assertFalse(result(entry, tick = 21_001).confirmsApproach)
+        // On the same uninterrupted locked session, a long pause does not expire approach evidence.
+        assertEquals(State.CLOUD_LOCKED, result(entry, tick = 21_001))
         assertFalse(approach(entry).state(Stage.CHECK, entry, cached, true, now, 2000).confirmsApproach)
         val trip = ApproachArrival().apply { onTripFromHome(vin, 1_000) }
         assertFalse(trip.permitsUnlock(vin, result(entry)))
@@ -208,7 +209,8 @@ class ApproachVehicleCheckTest {
                   tick: Long = 2100) = result.state(Stage.BEFORE_SEND, latest, cached, moving, now, tick)
         assertEquals(State.MOTION_BLOCKED, final(entry, moving = false))
         assertEquals(State.NO_APPROACH, final(bluetooth()))
-        assertEquals(State.NO_APPROACH, final(entry, tick = 21_001))
+        // Same uninterrupted locked session retains approach evidence even after > 20 s pause.
+        assertEquals(State.BLE_LOCKED, final(entry, tick = 21_001))
         assertEquals(State.UNAVAILABLE, final(null))
         assertEquals(State.UNLOCKED, final(bluetooth(false)))
         assertEquals(State.INCOMPLETE, final(bluetooth(null)))
@@ -233,7 +235,11 @@ class ApproachVehicleCheckTest {
             .state(Stage.CHECK, entry, report(), true, now, 4000))
         path.observe(5000, now, entry, far = true, moving = true)
         path.observe(6200, now, entry, far = true, moving = true)
+        // Going STILL preserves already-established evidence on the same locked session,
+        // while a new session or unlock immediately clears it.
         path.observe(6300, now, entry, far = false, moving = false)
+        assertNotNull(path.current())
+        path.observe(6400, now, bluetooth(false), far = false, moving = false)
         assertNull(path.take())
     }
 
@@ -532,25 +538,23 @@ class ApproachVehicleCheckTest {
         )
     }
 
-    @Test fun briefStridePauseAtDoorPreservesApproachEvidenceWhileLongPauseClearsIt() {
+    @Test fun encounterEvidenceSurvivesDoorPauseAndRequiresPostResetConfirmation() {
         val entry = bluetooth(age = 2_000)
-        // Brief 806 ms pause right before reaching the door preserves established walk evidence.
-        val brief = ApproachPath()
-        brief.observe(0, now - 4_000, entry, far = true, moving = true)
-        brief.observe(2_000, now - 2_000, entry, far = true, moving = true)
-        brief.observe(3_000, now - 1_000, entry, far = false, moving = true)
-        brief.pause(3_200)
-        brief.observe(4_150, now, entry, far = false, moving = true, near = true)
-        val preserved = brief.take()
-        assertNotNull(preserved)
-        assertTrue(preserved!!.reachedDoor)
-
-        // Longer 3.5 s pause before waking at/inside the door clears evidence.
-        val longPause = ApproachPath()
-        longPause.observe(0, now - 7_000, entry, far = true, moving = true)
-        longPause.observe(2_000, now - 5_000, entry, far = true, moving = true)
-        longPause.pause(3_000)
-        longPause.observe(6_500, now, entry, far = false, moving = true, near = true)
-        assertNull(longPause.take())
+        val path = ApproachPath()
+        path.observe(0, now - 7_000, entry, far = true, moving = true)
+        path.observe(2_000, now - 5_000, entry, far = true, moving = true)
+        path.pause(3_000)
+        // Pausing 3.5 s (or 10 s) at the door preserves established encounter evidence on the same
+        // uninterrupted locked period.
+        path.observe(6_500, now, entry, far = false, moving = true, near = true)
+        assertNotNull(path.current())
+        assertTrue(path.current()!!.reachedDoor)
+        // Cold post-reset reading initiates confirmation without authorizing entry alone;
+        // the warmed-up follow-up reading confirms door proximity.
+        assertFalse(path.observeDoorSignal(atDoor = true, far = false, coldPostReset = true))
+        assertTrue(path.observeDoorSignal(atDoor = true, far = false, coldPostReset = false))
+        // A different locked session resets the encounter.
+        path.observe(7_000, now, bluetooth(age = 2_000), far = false, moving = true, near = true)
+        assertNull(path.take())
     }
 }

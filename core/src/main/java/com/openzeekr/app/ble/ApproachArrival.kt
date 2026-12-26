@@ -5,7 +5,16 @@ package com.openzeekr.app.ble
 internal class ApproachArrival {
     private val nearbySignal = SignalDwell(durationMs = NEARBY_DWELL_MS, maxGapMs = NEARBY_GAP_MS)
     private val departureSignal = SignalDwell(durationMs = DEPARTURE_DWELL_MS, maxGapMs = 4_500)
-    private val connectedWalkAway = SignalDwell(durationMs = PROBE_READ_MS, maxGapMs = 1_500)
+    // Two-tier walk-away confirmation: edge-far (<= lockThresh) requires 4 s sustained weakness
+    // to reject body-shadowing around a large car; deep-far (<= lockThresh - 8 dB) locks in 1.5 s
+    // once at least 4 rapid samples confirm a clear departure. Independent counters ensure a single
+    // deep blip followed by marginal readings cannot inherit the fast path.
+    private val edgeWalkAway = SignalDwell(durationMs = EDGE_WALK_AWAY_MS, maxGapMs = WALK_AWAY_GAP_MS)
+    private val deepWalkAway = SignalDwell(
+        durationMs = DEEP_WALK_AWAY_MS,
+        maxGapMs = WALK_AWAY_GAP_MS,
+        minSamples = DEEP_WALK_AWAY_MIN_SAMPLES,
+    )
     private var departureProbeAt: Long? = null
     private var lastDistantAt: Long? = null
     private var idleDepartureReady = false
@@ -59,11 +68,47 @@ internal class ApproachArrival {
         clearRange()
     }
 
-    /** Recheck after any asynchronous work. Even a later locked report while still inside
-     * (e.g. the doors lock when driving off) must not turn this into a new approach. */
-    fun permitsUnlock(vin: String, state: ApproachVehicleCheck.State): Boolean {
+    /** A BLE relock after our approach unlock (e.g. drive-away auto-lock) or credible in-vehicle
+     * motion retires the privileged fast-path unlock latch while keeping departure monitoring active
+     * so the post-drive exit still runs a fresh parked-car check. */
+    fun observeBluetoothLockAfterUnlock(vin: String, lockedAtMs: Long): Boolean {
+        if (unlockedVin != vin || lockedAtMs <= unlockSentAt || lockedAtMs <= lastLockAt) return false
+        unlockedVin = null
+        lastLockAt = lockedAtMs
+        holdUntilDeparture(vin)
+        return true
+    }
+
+    /** Persist a driving guard when Activity Recognition detects IN_VEHICLE even if STILL later
+     * clears MotionMonitor.inVehicle. */
+    fun onInVehicle(vin: String): Boolean {
+        if (vin.isBlank() || (unlockedVin == null && ridingVin == vin)) return false
+        if (unlockedVin == vin) unlockedVin = null
+        if (waitingForDepartureVin == vin) waitingForDepartureVin = null
+        holdUntilDeparture(vin)
+        return true
+    }
+
+    /** Consume this arrival only when an unlock command is actually attempted (sent or recovered). */
+    fun onUnlockAttempted(vin: String) {
+        if (vin.isNotBlank()) actedVin = vin
+    }
+
+    /** Recheck after any asynchronous work. Real vehicle contradictions inhibit until departure;
+     * transient states (STALE, INCOMPLETE, UNAVAILABLE, MOTION_BLOCKED) defer without consuming
+     * a qualified approach so a later fresh reading can retry cleanly. */
+    fun permitsUnlock(
+        vin: String,
+        state: ApproachVehicleCheck.State,
+        hasApproachEvidence: Boolean = false,
+    ): Boolean {
         if (ridingVin != null || waitingForDeparture || unlockedByApproach) return false
         if (state.confirmsApproach) return true
+        if (hasApproachEvidence && state in TRANSIENT_APPROACH_STATES) {
+            if (actedVin == vin || actedVin == "") actedVin = null
+            cancelRetry()
+            return false
+        }
         holdUntilDeparture(vin)
         return false
     }
@@ -97,6 +142,7 @@ internal class ApproachArrival {
 
     fun onUnlockConfirmed(vin: String, sentAt: Long) {
         unlockedVin = vin
+        actedVin = vin
         reconnectUntil = null
         unlockSentAt = sentAt
         clearRange()
@@ -128,7 +174,8 @@ internal class ApproachArrival {
     fun clearRange() {
         nearbySignal.reset()
         departureSignal.reset()
-        connectedWalkAway.reset()
+        edgeWalkAway.reset()
+        deepWalkAway.reset()
         lastDistantAt = null
         departureProbeAt = null
         idleDepartureReady = false
@@ -146,7 +193,7 @@ internal class ApproachArrival {
      * Only our own confirmed unlock can skip the vehicle check. */
     fun connectedDeparture(
         now: Long, vin: String?, near: Boolean, far: Boolean, rawFar: Boolean,
-        cooling: Boolean, lockEnabled: Boolean,
+        cooling: Boolean, lockEnabled: Boolean, deepFar: Boolean = false,
     ): Departure? {
         if (rangeVin != vin) {
             rangeVin = vin
@@ -161,7 +208,7 @@ internal class ApproachArrival {
         val candidate = confirmed ?: checkOnDepartureVin
         val eligible = canObserve && candidate == vin
         val departed = observeRange(now, near, far, probeOnWeakSignal = rawFar,
-            actionCoolingDown = cooling, walkAwayEnabled = eligible)
+            actionCoolingDown = cooling, walkAwayEnabled = eligible, deepFar = deepFar)
         if (!departed || candidate == null) return null
         if (ridingVin == null) {
             onDeparture()
@@ -170,17 +217,19 @@ internal class ApproachArrival {
             // Keep the longer departure evidence if the check is cancelled or inconclusive.
             checkOnDepartureVin = null
             departureProbeAt = null
-            connectedWalkAway.reset()
+            edgeWalkAway.reset()
+            deepWalkAway.reset()
         }
         if (!eligible) return null
         return Departure(candidate, needsReport = confirmed == null)
     }
 
-    /** An unlocked car can lock on closely spaced far readings. After a lock at the door,
-     * rearming approach still requires a sustained departure. A cooldown gates actions while
-     * allowing the phone to collect fresh readings. */
+    /** An unlocked car locks after sustained weak readings (two-tier: 1.5 s deep-far or 4 s
+     * edge-far). After a lock at the door, rearming approach still requires a sustained departure.
+     * A cooldown gates actions while allowing the phone to collect fresh readings. */
     fun observeRange(now: Long, near: Boolean, far: Boolean, probeOnWeakSignal: Boolean = false,
-                     actionCoolingDown: Boolean = false, walkAwayEnabled: Boolean = unlockedByApproach): Boolean {
+                     actionCoolingDown: Boolean = false, walkAwayEnabled: Boolean = unlockedByApproach,
+                     deepFar: Boolean = false): Boolean {
         // The first weak raw sample can precede the filtered crossing by a whole quiet read.
         // It can speed up observation, but only consecutive confirmed far samples count below.
         if (near || !walkAwayEnabled) {
@@ -192,7 +241,9 @@ internal class ApproachArrival {
         if (!far) idleDepartureReady = false
         val departed = departureSignal.sample(now, far) ||
             (idleDepartureReady && far && departureSignal.heldFor(now) >= NEARBY_DWELL_MS)
-        val walkedAway = connectedWalkAway.sample(now, walkAwayEnabled && far)
+        val edgeConfirmed = edgeWalkAway.sample(now, walkAwayEnabled && far)
+        val deepConfirmed = deepWalkAway.sample(now, walkAwayEnabled && far && deepFar)
+        val walkedAway = edgeConfirmed || deepConfirmed
         if (near) lastDistantAt = null
         if (far && departureSignal.heldFor(now) >= NEARBY_DWELL_MS) lastDistantAt = now
         if (actionCoolingDown) return false
@@ -205,18 +256,21 @@ internal class ApproachArrival {
     }
 
     /** Restore departure observation when an in-flight walk-away check is cancelled by returning
-     * to the door, so a later walk-away still locks after fresh sustained far readings. */
+     * to the door or deferred by an open door, so a later walk-away still locks after fresh
+     * sustained far readings. */
     fun restoreDepartureCheck(vin: String) {
         if (unlockedVin != null || waitingForDeparture) return
         checkOnDepartureVin = vin
         departureProbeAt = null
-        connectedWalkAway.reset()
+        edgeWalkAway.reset()
+        deepWalkAway.reset()
         departureSignal.reset()
     }
 
     fun awaitingSample(now: Long) = now < retryUntil
 
-    fun sample(now: Long, near: Boolean, far: Boolean, eligible: Boolean, blocked: Boolean, vin: String = ""): Boolean {
+    fun sample(now: Long, near: Boolean, far: Boolean, eligible: Boolean, blocked: Boolean,
+               vin: String = ""): Boolean {
         if (far) cancelRetry()
         if (!canApproach || !eligible) {
             cancelRetry()
@@ -242,18 +296,35 @@ internal class ApproachArrival {
         const val QUIET_READ_MS = 3_000L
         const val PROBE_READ_MS = 500L
         const val PROBE_WINDOW_MS = 7_000L
+        const val EDGE_WALK_AWAY_MS = 4_000L
+        const val DEEP_WALK_AWAY_MS = 1_500L
+        const val DEEP_WALK_AWAY_MIN_SAMPLES = 4
+        const val WALK_AWAY_GAP_MS = 900L
         const val NEARBY_DWELL_MS = 1_000L
         const val NEARBY_GAP_MS = 1_500L
+        val TRANSIENT_APPROACH_STATES = setOf(
+            ApproachVehicleCheck.State.STALE,
+            ApproachVehicleCheck.State.INCOMPLETE,
+            ApproachVehicleCheck.State.UNAVAILABLE,
+            ApproachVehicleCheck.State.MOTION_BLOCKED,
+            ApproachVehicleCheck.State.WAITING_FOR_STATUS,
+        )
     }
 }
 
 /** Elapsed time counts only between consecutive matching observations. */
-internal class SignalDwell(private val durationMs: Long, private val maxGapMs: Long) {
+internal class SignalDwell(
+    private val durationMs: Long,
+    private val maxGapMs: Long,
+    private val minSamples: Int = 2,
+) {
     private var first = 0L
     private var previous: Long? = null
+    private var samples = 0
 
     fun reset() {
         previous = null
+        samples = 0
     }
 
     fun heldFor(now: Long): Long = if (previous == now) now - first else 0L
@@ -263,8 +334,13 @@ internal class SignalDwell(private val durationMs: Long, private val maxGapMs: L
             reset()
             return false
         }
-        if (previous?.let { now - it in 0L..maxGapMs } != true) first = now
+        if (previous?.let { now - it in 0L..maxGapMs } != true) {
+            first = now
+            samples = 1
+        } else {
+            samples++
+        }
         previous = now
-        return now - first >= durationMs
+        return now - first >= durationMs && samples >= minSamples
     }
 }

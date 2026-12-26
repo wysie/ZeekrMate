@@ -126,6 +126,12 @@ internal fun ParkingScreen(
 ) {
     val state by deps.rpa.state.collectAsState()
     val cfg by deps.config.config.collectAsState()
+    val capabilitySnapshot by deps.capabilities.state.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(cfg.vin) {
+        if (cfg.vin.isNotBlank()) deps.capabilities.ensureLoaded()
+    }
+    val caps = capabilitySnapshot.forVehicle(cfg.vin)
+    val showRemoteParking = cfg.devMode && (caps.rpa || state.active)
     val rpa = remember(deps.rpa) { RpaActions(deps.rpa) }
     if (Brand.isStudio) {
         // The Studio look: the same position, the same navigation hand-off and the same remote-parking calls;
@@ -147,7 +153,7 @@ internal fun ParkingScreen(
                 parked = parked,
                 approximate = loc.position?.approximate == true,
                 locationIssue = loc.issue?.label,
-                devMode = cfg.devMode,
+                devMode = showRemoteParking,
                 rpa = state,
             ),
             onNavigate = { if (pos != null) navigateToCar(ctx, pos.first, pos.second) },
@@ -170,10 +176,9 @@ internal fun ParkingScreen(
             enabled = findEnabled && !finding, onClick = onFind,
         )
 
-        // Remote Parking is an IN-DEVELOPMENT tool, gated behind developer mode (Settings -> tap the
-        // version 10x). Normal users only see "where's my car" above. (Proximity calibration + car-side
-        // passive-entry toggles now live in the Key tab's Passive-entry section, not here.)
-        if (cfg.devMode) {
+        // Remote Parking is an IN-DEVELOPMENT tool, gated behind developer mode AND vehicle
+        // RPA capability so cars without head-unit RPA don't show dead controls.
+        if (showRemoteParking) {
             // Remote parking — the car engages RPA over the ordinary BLE DK session (REQ_MODE ACKed
             // 0x1000, streams 0x117 SYNC, issues 0x115 challenges); NOT DK-3.0/SE tier-walled. To
             // actually maneuver, Remote Parking must be ARMED on the car's centre screen first.

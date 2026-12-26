@@ -854,14 +854,16 @@ class ApproachControllerTest {
         assertEquals(0, statusReads)
     }
 
-    @Test fun wakingAlreadyInsideAfterStrongFarReadingsIsNotAWalk() = exercise(initialAge = 1200, parked = true) {
+    @Test fun pausedApproachOnSameLockedSessionStillUnlocksAfterTwoDoorSamples() = exercise(initialAge = 1200, parked = true) {
+        // Walking far (-81 dBm) on a locked session, pausing 10.7 s STILL, then stepping up to
+        // -55 dBm preserves encounter-based approach evidence (unlike the old 3 s pause cutoff).
         advanceTimeBy(3_001)
         motion.value = Motion.STILL
         advanceTimeBy(10_773)
         signal = -55
         resumeWalking()
-        advanceTimeBy(4_000)
-        assertTrue(writes.isEmpty())
+        advanceTimeBy(1_000)
+        assertEquals(1, writes.size)
     }
 
     @Test fun silentArmedLinkRecyclesOnceWithoutLeavingTheCar() = exercise(initialAge = 1200, parked = true) {
@@ -960,7 +962,7 @@ class ApproachControllerTest {
         assertTrue(writes.isEmpty())
     }
 
-    @Test fun idleBreaksTheWalkBeforeResumingInside() = exercise(initialAge = 2_000, parked = true) {
+    @Test fun idleStillPreservesQualifiedApproachOnSameLockedSession() = exercise(initialAge = 2_000, parked = true) {
         signal = -72
         advanceTimeBy(3_000)
         motion.value = Motion.STILL
@@ -970,8 +972,8 @@ class ApproachControllerTest {
         assertEquals(idleSamples, samples)
         signal = -57
         resumeWalking()
-        advanceTimeBy(3_000)
-        assertTrue(writes.isEmpty())
+        advanceTimeBy(1_000)
+        assertEquals(1, writes.size)
     }
 
     @Test fun collectFreshDistantReadingsQuicklyThenEaseOff() = exercise(initialAge = 2_000, parked = true) {
@@ -1515,10 +1517,14 @@ class ApproachControllerTest {
             delay(265)
             parkedUnlockedReport(age = 5_623)
         }
-        val walk = listOf(-70, -74, -76, -75, -74, -75, -78, -73, -71, -68, -72, -71, -71, -73, -76, -78, -79, -77, -75)
+        val walk = listOf(-70, -74, -76, -75, -74, -75, -78, -73, -71, -68, -72, -71, -71, -73)
         for (level in walk) {
             signal = level
             advanceTimeBy(200)
+        }
+        signal = -85
+        repeat(15) {
+            if (statusReads == 0) advanceTimeBy(200)
         }
         assertEquals(1, statusReads)
         assertTrue(lockWrites.isEmpty())
@@ -1784,7 +1790,7 @@ class ApproachControllerTest {
             }
         }
         signal = -77
-        advanceTimeBy(2_200)
+        advanceTimeBy(4_800)
         assertEquals(1, statusReads)
         // Walk back to the door -> approach unlock succeeds.
         signal = -62
@@ -1877,6 +1883,94 @@ class ApproachControllerTest {
         assertTrue(controller.wakeLockNeeded.value)
         signal = -60
         advanceTimeBy(1_000)
+        assertEquals(1, writes.size)
+    }
+
+    @Test fun replay20261226At122314BriefWalkAroundDipDoesNotLockAndBleRelockRetiresFastPath() = exercise(initialAge = 1_000, parked = true) {
+        // Approach-unlock cleanly, then receive BLE auto-lock (12:07:35) while driving, then
+        // unlock on parking (12:23:01) and experience a brief 0.8 s shadow dip (-80..-82 dBm)
+        // walking around the 009 before returning to -58 dBm.
+        walkToDoor(stop = false)
+        assertEquals(1, writes.size)
+        advanceTimeBy(6_000)
+        reading(age = 0, locks = 0xaa, doors = 0xaa) // drive-away BLE relock retires armed fast path
+        advanceTimeBy(1_000)
+        reading(age = 0, locks = 0x55, doors = 0x55) // unlocked on parking
+        advanceTimeBy(1_000)
+        readStatus = { parkedUnlockedReport(age = 1_000) }
+        for (level in listOf(-80, -79, -80, -82)) {
+            signal = level
+            advanceTimeBy(200)
+        }
+        assertTrue(lockWrites.isEmpty())
+        assertEquals(0, statusReads)
+        // User walks back to the other side of the car (-58 dBm) — stays unlocked.
+        signal = -58
+        advanceTimeBy(1_500)
+        assertTrue(lockWrites.isEmpty())
+    }
+
+    @Test fun replay20261226At123253RealWalkAwayLocksViaTwoTierSignalConfirmation() = exercise(initialAge = 1_000, parked = true) {
+        // Approach-unlock, drive relock, park unlock, then genuine walk-away:
+        // starts at -81..-82 (edge-far), drops past -83 (-85..-95 deep-far) -> locks after 1.5 s deep-far.
+        walkToDoor(stop = false)
+        assertEquals(1, writes.size)
+        advanceTimeBy(6_000)
+        val relockAt = System.currentTimeMillis() + 5_000L
+        probe.receive(DkPayload.wrap(1, (relockAt / 1000).toInt(), ByteArray(16).apply {
+            this[0] = 0xaa.toByte(); this[1] = 0xaa.toByte(); this[11] = 3
+        }), relockAt)
+        advanceTimeBy(1_000)
+        val unlockAt = relockAt + 5_000L
+        probe.receive(DkPayload.wrap(1, (unlockAt / 1000).toInt(), ByteArray(16).apply {
+            this[0] = 0x55.toByte(); this[1] = 0x55.toByte(); this[11] = 1
+        }), unlockAt)
+        advanceTimeBy(1_000)
+        readStatus = { parkedUnlockedReport(age = 1_000) }
+        for (level in listOf(-81, -80, -81, -82)) {
+            signal = level
+            advanceTimeBy(200)
+        }
+        assertTrue(lockWrites.isEmpty())
+        for (level in listOf(-85, -86, -88, -90, -92)) {
+            signal = level
+            advanceTimeBy(500)
+        }
+        assertEquals(1, statusReads)
+        assertEquals(1, lockWrites.size)
+    }
+
+    @Test fun replay20261226At132444DoorPauseOverThreeSecondsThenScreenOnUnlocksSleeping009() = exercise(initialAge = 2_000) { controller ->
+        // Exact replay of 13:23:33..13:24:44: sleeping 009 (BLE lock report ages past 60 s),
+        // user walks from -92 -> -72 -> hovers -69..-76 -> goes STILL for 3.33 s -> turns screen on
+        // at -58 dBm -> 2nd confirming reading -> live cloud check -> unlocks.
+        val connectedAt = System.currentTimeMillis() - 72_000L
+        probe = BluetoothEntryProbe().apply { authenticated() }
+        probe.receive(DkPayload.wrap(1, ((connectedAt - 1_800L) / 1000).toInt(), ByteArray(16).apply {
+            this[0] = 0xaa.toByte()
+            this[1] = 0xaa.toByte()
+            this[11] = 3
+        }), connectedAt)
+        readStatus = {
+            delay(50)
+            approachReport(cfg.vin, System.currentTimeMillis(), age = 301_896, speed = 0, engine = "engine-off") {
+                copy(electricParkBrakeStatus = "1")
+            }
+        }
+        signal = -92
+        advanceTimeBy(3_000)
+        for (level in listOf(-72, -69, -73, -75, -76)) {
+            signal = level
+            advanceTimeBy(200)
+        }
+        // Pause STILL for 3.33 s (exceeded old BRIEF_PAUSE_MS = 3.0 s).
+        motion.value = Motion.STILL
+        advanceTimeBy(3_333)
+        // Pull phone out of pocket -> screen-on wakes proximity at -58 dBm.
+        signal = -58
+        assertTrue(controller.onScreenOn())
+        advanceTimeBy(1_500)
+        assertEquals(1, statusReads)
         assertEquals(1, writes.size)
     }
 }

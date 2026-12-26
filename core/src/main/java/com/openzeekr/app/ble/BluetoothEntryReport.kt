@@ -90,6 +90,9 @@ internal class WalkAwayReadings {
         private set
     @Volatile var firstLockedAtMs: Long? = null
         private set
+    /** Most recent fresh BLE locked timestamp observed on this session (even after an unlock). */
+    @Volatile var lastLockedAtMs: Long = 0L
+        private set
 
     @Synchronized
     fun record(reading: BluetoothLockReading?, receivedAtMs: Long = System.currentTimeMillis()) {
@@ -100,6 +103,9 @@ internal class WalkAwayReadings {
             lockedThroughout = false
         } else if (lockedThroughout && firstLockedAtMs == null) {
             firstLockedAtMs = reading.reportedAtMs
+        }
+        if (reading?.locked == true && reading.freshAt(receivedAtMs) && reading.reportedAtMs > lastLockedAtMs) {
+            lastLockedAtMs = reading.reportedAtMs
         }
         last = reading
     }

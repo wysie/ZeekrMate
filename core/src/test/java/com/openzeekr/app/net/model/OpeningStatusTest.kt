@@ -43,4 +43,15 @@ class OpeningStatusTest {
         assertEquals(false, ClimateStatusVo(sunroofOpenStatus = "1").reportedSunroofOpen)
         assertEquals(true, ClimateStatusVo(sunroofPos = "15", sunroofOpenStatus = "1").reportedSunroofOpen)
     }
+
+    @Test fun rpaAvailabilityFailsClosedAndRespectsEnableFlags() {
+        fun caps(row: String) = VehicleCapabilityParse.parse(kotlinx.serialization.json.Json.parseToJsonElement("[$row]"))
+        assertFalse(VehicleCapabilities.UNKNOWN.rpa)
+        assertFalse(caps("""{"functionCode":"remote_climate_control"}""").rpa)
+        assertTrue(caps("""{"functionCode":"RPA","paramValueUse":"Y"}""").rpa)
+        assertTrue(caps("""{"functionCode":"C_RSPA_1","valueEnable":true}""").rpa)
+        assertTrue(caps("""{"functionCode":"ZK_remote_parking","paramValueUse":"Y"}""").rpa)
+        assertFalse(caps("""{"functionCode":"RPA","paramValueUse":"N"}""").rpa)
+        assertFalse(caps("""{"functionCode":"RPA","valueEnable":false}""").rpa)
+    }
 }
