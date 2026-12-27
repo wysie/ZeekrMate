@@ -307,6 +307,12 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
     private var cached: Candidate? = null
     private var connectingFromCache = false
     private var presenceAddress: String? = null
+    /** True iff the CURRENT hardware presence registration has delivered FIRST_MATCH for our car.
+     *  Cleared on every scan re-registration so a mode switch while walking out of range cannot leave
+     *  [carInRange] permanently latched after the old registration stops (making MATCH_LOST impossible). */
+    private var presenceConfirmed = false
+    /** Monotonic counter incremented on every verified presence match; guards scan timeouts against races. */
+    private var presenceGeneration = 0L
 
     private fun candidate(result: ScanResult, stats: DiscoveryStats): Candidate? {
         val vin = credential?.vin ?: return null
@@ -469,6 +475,8 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
             val address = match.device.address ?: continue
             val freshEncounter = !carInRange
             presenceAddress = address
+            presenceConfirmed = true
+            presenceGeneration++
             // Keep the active link's cache intact. A later callback can report a new address.
             when (_state.value) {
                 State.IDLE, State.ERROR, State.SCANNING -> cached = match
@@ -562,6 +570,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
             diagnostic -> "diagnostic"
             else -> "connect"
         }, walkAllowed)
+        val presenceGenAtStart = presenceGeneration
         lateinit var cb: ScanCallback
         fun handleAdvert(result: ScanResult): Boolean = synchronized(this) {
             if (scanCb !== cb || _state.value != State.SCANNING) return true
@@ -605,15 +614,25 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
             delay(if (walking) WALK_DISCOVERY_MS else SCAN_TIMEOUT_MS)
             synchronized(this@DkBleManager) {
                 if (scanCb !== cb || _state.value != State.SCANNING) return@launch
+                val matchedAny = search?.stats?.matched ?: 0
                 stopScanInternal(scanner, "timeout")
                 if (walking) {
                     // Ordinary footsteps away from the vehicle must not trigger another scan or an alert.
                     _state.value = State.IDLE
-                } else if (passiveListening) {
-                    _demandScanMiss.tryEmit(Unit)
-                    fail("Couldn’t detect your car. We’ll keep listening. Touch a door handle to wake the car.")
                 } else {
-                    fail("Couldn’t detect your car. Touch a door handle to wake it and try again.")
+                    if (matchedAny == 0 && carInRange && presenceGeneration == presenceGenAtStart) {
+                        // A full 20 s LOW_LATENCY scan saw no verified advertisement from our car:
+                        // drop any stale presence latch (e.g. a dropped hardware MATCH_LOST) so
+                        // keep-alive stops re-scanning every 20 s while far away.
+                        carInRange = false
+                        Logx.d("ble", "presence cleared: connect scan timed out with no car advertisement")
+                    }
+                    if (passiveListening) {
+                        _demandScanMiss.tryEmit(Unit)
+                        fail("Couldn’t detect your car. We’ll keep listening. Touch a door handle to wake the car.")
+                    } else {
+                        fail("Couldn’t detect your car. Touch a door handle to wake it and try again.")
+                    }
                 }
             }
         }
@@ -679,7 +698,10 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
     var carInRange: Boolean
         get() = _presence.value
         private set(value) {
-            if (!value) presenceAddress = null
+            if (!value) {
+                presenceAddress = null
+                presenceConfirmed = false
+            }
             _presence.value = value
         }
 
@@ -735,7 +757,15 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         val res = runCatching { scanner.startScan(carScanFilters(), settings, presencePendingIntent()) }
         return if (res.getOrDefault(-1) == 0) {
             _registeredScan.value = mode
-            if (!switching) carInRange = false   // fresh registration: in range only once ITS FIRST_MATCH says so
+            presenceConfirmed = false
+            if (!switching || _state.value == State.IDLE || _state.value == State.ERROR) {
+                // Fresh registration, or mode switch while disconnected: stopScan ended the old
+                // registration (so it can never emit MATCH_LOST). Only trust presence once THIS
+                // registration delivers its own FIRST_MATCH. While connected, keep carInRange
+                // temporarily so an immediate re-match does not trigger a spurious new-encounter
+                // wake, and clear it on disconnect if this registration never matched.
+                carInRange = false
+            }
             Logx.d("ble", "presence scan ${if (switching) "-> $mode" else "ARMED $mode"} " +
                 "(offloaded vehicle filter, FIRST_MATCH/MATCH_LOST, CPU may sleep)")
             true
@@ -946,6 +976,10 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
                     BluetoothProfile.STATE_DISCONNECTED -> {
                         val previous = _state.value
                         releaseGatt(alreadyDisconnected = true)
+                        if (carInRange && !presenceConfirmed) {
+                            carInRange = false
+                            Logx.d("ble", "presence cleared on disconnect: current presence scan never matched")
+                        }
                         when {
                             previous == State.SESSION_READY -> _state.value = State.IDLE
                             previous == State.CONNECTING -> {

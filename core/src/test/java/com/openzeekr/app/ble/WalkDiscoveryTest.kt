@@ -225,4 +225,21 @@ class WalkDiscoveryTest {
         radio.cancelWalkDiscovery()
         assertEquals(State.SCANNING, radio.state.value)
     }
+
+    @Test fun stalePresenceConnectScanTimeoutClearsCarInRangeAndStopsLoop() = simulate {
+        // Simulate a missed hardware MATCH_LOST: carInRange stays true while user walks far away.
+        assertNotNull(radio.primeFromPresence(listOf(TestCar.advert())))
+        assertTrue(radio.carInRange)
+        at(50_000, Motion.MOVING)
+        // keepConnected starts one 20 s connect scan because carInRange=true and motion=MOVING.
+        assertEquals(2, callbacks.size)
+        assertEquals(State.SCANNING, radio.state.value)
+        // After 20 s with zero car advertisements, timeout clears stale carInRange and stops looping.
+        at(70_001)
+        assertEquals(State.ERROR, radio.state.value)
+        assertFalse(radio.carInRange)
+        // Staying MOVING for 10 more minutes must NOT loop connect scans every 20 s.
+        at(670_000)
+        assertEquals(2, callbacks.size)
+    }
 }

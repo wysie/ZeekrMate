@@ -1,5 +1,6 @@
 package com.openzeekr.app.ble
 
+import android.app.PendingIntent
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
@@ -19,6 +20,8 @@ import android.bluetooth.le.ScanRecord
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
+import android.content.Intent
+import com.openzeekr.app.ble.DkBleManager.PresenceMode
 import com.openzeekr.app.ble.DkBleManager.State
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -312,5 +315,65 @@ class DkDiscoveryTest {
             callback.onConnectionStateChange(old, 19, BluetoothProfile.STATE_DISCONNECTED)
             assertEquals(State.CONNECTING, radio.state.value)
         }
+    }
+
+    private fun withPresenceMocks(block: () -> Unit) {
+        val pending = mock(PendingIntent::class.java)
+        mockStatic(PendingIntent::class.java).use { pendingStatic ->
+            pendingStatic.`when`<PendingIntent> {
+                PendingIntent.getBroadcast(any(), anyInt(), any(), anyInt())
+            }.thenReturn(pending)
+            mockConstruction(Intent::class.java) { intent, _ ->
+                doReturn(intent).`when`(intent).setAction(any())
+            }.use {
+                mockConstruction(ScanSettings.Builder::class.java) { builder, _ ->
+                    doReturn(builder).`when`(builder).setScanMode(anyInt())
+                    doReturn(builder).`when`(builder).setCallbackType(anyInt())
+                    doReturn(builder).`when`(builder).setMatchMode(anyInt())
+                    doReturn(builder).`when`(builder).setNumOfMatches(anyInt())
+                    doReturn(mock(ScanSettings::class.java)).`when`(builder).build()
+                }.use {
+                    mockConstruction(ScanFilter.Builder::class.java) { builder, _ ->
+                        doReturn(builder).`when`(builder).setManufacturerData(anyInt(), any(), any())
+                        doReturn(mock(ScanFilter::class.java)).`when`(builder).build()
+                    }.use {
+                        doReturn(0).`when`(scanner).startScan(anyList(), any(ScanSettings::class.java), eq(pending))
+                        block()
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun switchingPresenceModeWhileDisconnectedClearsStalePresence() = withPresenceMocks {
+        assertTrue(radio.armPresenceScan(PresenceMode.WALKING))
+        assertSame(car, radio.primeFromPresence(listOf(car)))
+        assertTrue(radio.carInRange)
+        // Re-registering while disconnected stops the old hardware scan (making its MATCH_LOST impossible).
+        assertTrue(radio.armPresenceScan(PresenceMode.BACKGROUND))
+        assertFalse(radio.carInRange)
+    }
+
+    @Test fun disconnectAfterPresenceModeSwitchWithoutFreshMatchClearsStalePresence() = withPresenceMocks {
+        assertTrue(radio.armPresenceScan(PresenceMode.WALKING))
+        assertSame(car, radio.primeFromPresence(listOf(car)))
+        val (gatt, callback) = openLink()
+        // Mode switch while connected (e.g. sig-active exiting WALKING -> BACKGROUND as user walks away).
+        assertTrue(radio.armPresenceScan(PresenceMode.BACKGROUND))
+        assertTrue(radio.carInRange)
+        // Link times out (status=8) before the new BACKGROUND scan ever sees the car -> clear stale presence.
+        callback.onConnectionStateChange(gatt, 8, BluetoothProfile.STATE_DISCONNECTED)
+        assertFalse(radio.carInRange)
+    }
+
+    @Test fun disconnectAfterPresenceModeSwitchWithFreshMatchPreservesPresence() = withPresenceMocks {
+        assertTrue(radio.armPresenceScan(PresenceMode.WALKING))
+        assertSame(car, radio.primeFromPresence(listOf(car)))
+        val (gatt, callback) = openLink()
+        assertTrue(radio.armPresenceScan(PresenceMode.BACKGROUND))
+        // New BACKGROUND registration confirms the car is still nearby.
+        assertSame(car, radio.primeFromPresence(listOf(car)))
+        callback.onConnectionStateChange(gatt, 8, BluetoothProfile.STATE_DISCONNECTED)
+        assertTrue(radio.carInRange)
     }
 }
