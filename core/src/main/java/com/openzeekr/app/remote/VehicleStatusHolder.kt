@@ -95,6 +95,7 @@ class VehicleStatusHolder(
     val chargeLimit = _chargeLimit.asStateFlow()
     val foregroundRefresh = ForegroundVehicleRefresh()
     private val statusMutex = Mutex()
+    private val statusFlight = SingleFlight<String, CallResult<VehicleStatusBean>?>()
     private val chargeMutex = Mutex()
     private val commandMutex = Mutex()
     private var job: Job? = null
@@ -203,8 +204,11 @@ class VehicleStatusHolder(
         lastWatchAttempt = vin to android.os.SystemClock.elapsedRealtime()
     }
 
-    suspend fun refresh(vin: String = store.current().vin): CallResult<VehicleStatusBean>? = statusMutex.withLock {
-        readStatus(vin)
+    suspend fun refresh(vin: String = store.current().vin): CallResult<VehicleStatusBean>? {
+        if (!isSelected(vin)) return null
+        return statusFlight.run(vin) {
+            statusMutex.withLock { readStatus(vin) }
+        }
     }
 
     private suspend fun readStatus(vin: String): CallResult<VehicleStatusBean>? {

@@ -99,10 +99,19 @@ class ApproachControllerTest {
         doReturn(key).`when`(radio).passiveKeyTarget(cfg)
         doAnswer { probe.reports }.`when`(radio).entryReportsFor(key, cfg)
         var previous: Int? = null
+        var previousTick = 0L
         doAnswer {
             samples++
-            if (bufferedRadio) previous.also { previous = signal } else signal
+            if (bufferedRadio) {
+                val out = previous
+                previous = signal
+                previousTick = if (signal != null) currentTime + 10_000L else 0L
+                out
+            } else signal
         }.`when`(radio).pollRemoteRssi()
+        doAnswer {
+            if (bufferedRadio && previous != null) previousTick else 0L
+        }.`when`(radio).bufferedRssiTickMs()
         doAnswer { if (link.value == DkBleManager.State.SESSION_READY) cfg.vin else null }.`when`(session).establishedVin
         doAnswer { probe.walkAway }.`when`(session).walkAwayReadingsFor(key)
         doAnswer {
@@ -2060,5 +2069,29 @@ class ApproachControllerTest {
         advanceTimeBy(15_000)
         assertEquals(1, statusReads)
         assertTrue(lockWrites.isEmpty())
+    }
+
+    @Test fun preReportBufferedNearRssiIsDiscardedWhenUserStepsAway() = exercise(initialAge = 118_522) {
+        // Active polling during a short cloud wait with a real one-sample buffered radio:
+        // a -61 reading buffered BEFORE the cloud report completes must be discarded even though
+        // the monitor actively polled during the wait. Stepping back to -72 right as the cloud
+        // report arrives must NOT unlock on the stale pre-report -61.
+        bufferedRadio = true
+        readStatus = {
+            delay(350)
+            parkedReport(age = 2_000)
+        }
+        signal = -76
+        advanceTimeBy(3_000)
+        // Cross -65 dBm (starts 350 ms cloud wait); +200 ms poll buffers -61 before cloud finishes.
+        for (level in listOf(-69, -67, -64, -61, -61)) {
+            signal = level
+            advanceTimeBy(200)
+        }
+        assertEquals(1, statusReads)
+        // Step back right before the cloud report resolves so the post-report sample is mid-range.
+        signal = -72
+        advanceTimeBy(1_500)
+        assertTrue("Pre-report buffered -61 must be discarded once user stepped away", writes.isEmpty())
     }
 }

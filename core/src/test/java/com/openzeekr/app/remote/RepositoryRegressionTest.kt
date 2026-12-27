@@ -3,9 +3,13 @@ package com.openzeekr.app.remote
 import com.openzeekr.app.config.*
 import com.openzeekr.app.net.*
 import com.openzeekr.app.net.model.*
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import org.junit.Assert.*
 import org.junit.Test
 import org.mockito.Mockito.*
@@ -98,5 +102,130 @@ class RepositoryRegressionTest {
         doReturn(api).`when`(client).api
         RemoteControlRepository(store, client).vehicleInfo()
         assertEquals("https://unit.invalid/overseas-app/ucd/service/vehicle/config/first", requested)
+    }
+
+    @Test fun singleFlightCoalescesWaitersAndSurvivesSingleCallerCancellation() = runBlocking {
+        val sf = SingleFlight<String, Int>()
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val runs = java.util.concurrent.atomic.AtomicInteger(0)
+
+        val first = async {
+            sf.run("k") {
+                runs.incrementAndGet()
+                started.complete(Unit)
+                release.await()
+                42
+            }
+        }
+        started.await()
+        val second = async {
+            sf.run("k") {
+                runs.incrementAndGet()
+                99
+            }
+        }
+        // Let second join the in-flight entry, then cancel first: second must still get 42.
+        yield()
+        first.cancel()
+        release.complete(Unit)
+        assertEquals(42, second.await())
+        assertEquals(1, runs.get())
+
+        // When all callers cancel, the underlying job cancels too.
+        val started2 = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        val lone = async {
+            sf.run("k2") {
+                started2.complete(Unit)
+                try {
+                    awaitCancellation()
+                } finally {
+                    cancelled.complete(Unit)
+                }
+            }
+        }
+        started2.await()
+        lone.cancel()
+        cancelled.await()
+    }
+
+    @Test fun concurrentStartupReadsCoalesceIntoSingleNetworkRoundTrip() = runBlocking {
+        val config = cfg.copy(
+            accessToken = "tok",
+            accountUuid = "owner",
+            azureHost = "https://unit.invalid",
+            overseasAccessKey = "ak",
+            overseasSecretKey = "sk",
+        )
+        doReturn(config).`when`(store).current()
+        doReturn(MutableStateFlow(config)).`when`(store).config
+
+        val counts = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
+        fun hit(name: String) = counts.computeIfAbsent(name) { java.util.concurrent.atomic.AtomicInteger(0) }.incrementAndGet()
+        val api = Proxy.newProxyInstance(TspApi::class.java.classLoader, arrayOf(TspApi::class.java)) { _, method, _ ->
+            hit(method.name)
+            // Small pause so concurrent callers overlap cleanly on Dispatchers.IO.
+            Thread.sleep(60)
+            val json = when (method.name) {
+                "vehicleList" -> """[{"vin":"first","isOwner":true}]"""
+                "vehicleConfig" -> """{"seriesName":"Zeekr 009","exDecoration":{"featureName":"Mineral Green"}}"""
+                "remoteControlState" -> """{"vstdModeState":"1"}"""
+                "shareAcceptList" -> """{"data":[]}"""
+                "inboxHome" -> """{"totalUnreadCount":2,"msgTypeList":[]}"""
+                "vehicleStatus" -> """{"updateTime":1000}"""
+                else -> error("Unexpected call " + method.name)
+            }
+            BaseResponse(success = true, data = kotlinx.serialization.json.Json.parseToJsonElement(json))
+        } as TspApi
+        doReturn(api).`when`(client).api
+
+        val control = RemoteControlRepository(store, client)
+        val share = ShareRepository(store, client)
+        val inbox = InboxRepository(store, client)
+        val holderScope = kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO,
+        )
+        try {
+            val holder = VehicleStatusHolder(control, holderScope, store)
+
+            val infos = listOf(
+                async { control.vehicleInfo() },
+                async { control.vehicleInfo() },
+            ).map { it.await() }
+            assertTrue(infos.all { it is CallResult.Ok && it.value?.model == "Zeekr 009" })
+            assertEquals(1, counts["vehicleList"]?.get())
+            assertEquals(1, counts["vehicleConfig"]?.get())
+
+            val states = listOf(
+                async { control.controlState("first") },
+                async { control.controlState("first") },
+            ).map { it.await() }
+            assertTrue(states.all { it is CallResult.Ok && it.value["vstdModeState"] == "1" })
+            assertEquals(1, counts["remoteControlState"]?.get())
+
+            val invites = listOf(
+                async { share.pending() },
+                async { share.pending() },
+            ).map { it.await() }
+            assertTrue(invites.all { it is CallResult.Ok })
+            assertEquals(1, counts["shareAcceptList"]?.get())
+
+            val homes = listOf(
+                async { inbox.unreadCount() },
+                async { inbox.pollMessages(InboxPoll()) },
+            ).map { it.await() }
+            assertTrue(homes.all { it is CallResult.Ok })
+            assertEquals(1, counts["inboxHome"]?.get())
+
+            val statuses = listOf(
+                async { holder.refresh("first") },
+                async { holder.refresh("first") },
+            ).map { it.await() }
+            assertTrue(statuses.all { it is CallResult.Ok })
+            assertEquals(1, counts["vehicleStatus"]?.get())
+        } finally {
+            holderScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        }
     }
 }

@@ -131,6 +131,9 @@ class RemoteControlRepository(
 
     /** Vehicle config per VIN. Retry lookups that returned no paint data. */
     private val configCache = java.util.concurrent.ConcurrentHashMap<String, VehicleConfigInfo>()
+    private val controlStateFlight = SingleFlight<String, CallResult<Map<String, String>>>()
+    private val vehicleInfoFlight = SingleFlight<String, CallResult<VehicleInfo?>>()
+    private val configFlight = SingleFlight<String, VehicleConfigInfo?>()
 
     private data class VehicleConfigInfo(
         val paintValues: List<String>,
@@ -369,26 +372,31 @@ class RemoteControlRepository(
      *  their content, and the glovebox array is reduced to a synthetic `gloveboxLocked` ("1"/"0")
      *  read off boxId 3's `status` — the toggles bind to that instead of the raw array. */
     suspend fun controlState(vin: String = store.current().vin): CallResult<Map<String, String>> = withContext(Dispatchers.IO) {
-        guarded {
-            val selected = store.current()
-            require(vin.isNotBlank() && selected.vin == vin) { "Selected vehicle changed" }
-            val response = client.api.remoteControlState(VehicleRequest(vin))
-            response.requireVehicleAcceptance("Vehicle security status is unavailable.")
-            val data = response.data ?: error("Vehicle security status is unavailable.")
-            buildMap<String, String> {
-                for ((k, v) in data) {
-                    if (v is kotlinx.serialization.json.JsonNull) continue
-                    (v as? kotlinx.serialization.json.JsonPrimitive)?.let { put(k, it.content) }
-                }
-                // storageBoxStatus: [{ "boxId":"3", "status":"0", ... }] → gloveboxLocked = boxId 3 status.
-                (data["storageBoxStatus"] as? kotlinx.serialization.json.JsonArray)
-                    ?.mapNotNull { it as? kotlinx.serialization.json.JsonObject }
-                    ?.firstOrNull { box -> (box["boxId"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "3" }
-                    ?.let { box -> (box["status"] as? kotlinx.serialization.json.JsonPrimitive)?.content }
-                    ?.let { put("gloveboxLocked", it) }
-            }.also { fields ->
-                if (selected.logBle && com.openzeekr.app.util.Logx.isBleEnabled) {
-                    ProximityDiagnostics.sentry(selected, store.current(), fields)
+        val selected = store.current()
+        if (vin.isBlank() || selected.vin != vin) return@withContext CallResult.Err("Selected vehicle changed")
+        val key = "${selected.baseUrl}|${selected.userId}|$vin"
+        controlStateFlight.run(key) {
+            guarded {
+                val current = store.current()
+                require(vin.isNotBlank() && current.vin == vin) { "Selected vehicle changed" }
+                val response = client.api.remoteControlState(VehicleRequest(vin))
+                response.requireVehicleAcceptance("Vehicle security status is unavailable.")
+                val data = response.data ?: error("Vehicle security status is unavailable.")
+                buildMap<String, String> {
+                    for ((k, v) in data) {
+                        if (v is kotlinx.serialization.json.JsonNull) continue
+                        (v as? kotlinx.serialization.json.JsonPrimitive)?.let { put(k, it.content) }
+                    }
+                    // storageBoxStatus: [{ "boxId":"3", "status":"0", ... }] → gloveboxLocked = boxId 3 status.
+                    (data["storageBoxStatus"] as? kotlinx.serialization.json.JsonArray)
+                        ?.mapNotNull { it as? kotlinx.serialization.json.JsonObject }
+                        ?.firstOrNull { box -> (box["boxId"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "3" }
+                        ?.let { box -> (box["status"] as? kotlinx.serialization.json.JsonPrimitive)?.content }
+                        ?.let { put("gloveboxLocked", it) }
+                }.also { fields ->
+                    if (current.logBle && com.openzeekr.app.util.Logx.isBleEnabled) {
+                        ProximityDiagnostics.sentry(current, store.current(), fields)
+                    }
                 }
             }
         }
@@ -404,58 +412,61 @@ class RemoteControlRepository(
      *  refreshes the persisted `isOwner` flag so provisioning picks owner vs shared correctly
      *  even on a session that logged in before that flag was captured. */
     suspend fun vehicleInfo(): CallResult<VehicleInfo?> = withContext(Dispatchers.IO) {
-        guarded {
-            // needSharedCar=true so SHARED cars are included (needSharedCar=false returns an empty
-            // list for a shared-only account), and pick the entry matching the ACTIVE vin - not the
-            // first one - so switching cars shows the right model/colour on the hero card.
-            val account = store.current()
-            val vin = account.vin
-            val response = client.api.vehicleList(needSharedCar = true)
-            response.requireVehicleAcceptance("Vehicle list unavailable")
-            val all = VehicleGarage.confirmedList(response.data)
-            // Reconcile the garage on every refresh: this is where a share that ENDED (car dropped
-            // from the list) gets removed from the switcher, and if it was the active car the active
-            // VIN/name repoint to a surviving car - otherwise the top bar stays stuck on the removed
-            // car. A confirmed empty list clears the selection.
-            val refs = all.mapNotNull { v ->
-                v.vin?.takeIf { it.isNotBlank() }?.let {
-                    // Name = the server-side nickname ONLY (blank when the car is unnamed). NEVER fall back
-                    // to v.model here: that leaked the internal platform code ("CC1E") into carNickname and
-                    // the top-bar title, and the "preserve custom names" merge then treated that code as a
-                    // user name and refused the real nickname. Unnamed cars fall back to a friendly label at
-                    // DISPLAY time (see AppRoot carName), not to a code.
-                    com.openzeekr.app.config.VehicleRef(it, v.nickName ?: "", v.isOwner)
+        val account = store.current()
+        val key = "${account.baseUrl}|${account.userId}|${account.accountUuid}|${account.vin}"
+        vehicleInfoFlight.run(key) {
+            guarded {
+                // needSharedCar=true so SHARED cars are included (needSharedCar=false returns an empty
+                // list for a shared-only account), and pick the entry matching the ACTIVE vin - not the
+                // first one - so switching cars shows the right model/colour on the hero card.
+                val vin = account.vin
+                val response = client.api.vehicleList(needSharedCar = true)
+                response.requireVehicleAcceptance("Vehicle list unavailable")
+                val all = VehicleGarage.confirmedList(response.data)
+                // Reconcile the garage on every refresh: this is where a share that ENDED (car dropped
+                // from the list) gets removed from the switcher, and if it was the active car the active
+                // VIN/name repoint to a surviving car - otherwise the top bar stays stuck on the removed
+                // car. A confirmed empty list clears the selection.
+                val refs = all.mapNotNull { v ->
+                    v.vin?.takeIf { it.isNotBlank() }?.let {
+                        // Name = the server-side nickname ONLY (blank when the car is unnamed). NEVER fall back
+                        // to v.model here: that leaked the internal platform code ("CC1E") into carNickname and
+                        // the top-bar title, and the "preserve custom names" merge then treated that code as a
+                        // user name and refused the real nickname. Unnamed cars fall back to a friendly label at
+                        // DISPLAY time (see AppRoot carName), not to a code.
+                        com.openzeekr.app.config.VehicleRef(it, v.nickName ?: "", v.isOwner)
+                    }
                 }
-            }
-            if (store.reconcileGarage(refs, account))
-                com.openzeekr.app.util.Logx.d("veh", "active car gone (share ended) -> repointed to …${store.current().vin.takeLast(4)}")
-            val activeVin = store.current().vin
-            if (vin.isNotBlank() && vin != activeVin) return@guarded null
-            val info = all.firstOrNull { it.vin == activeVin } ?: return@guarded null
-            com.openzeekr.app.util.Logx.d("veh",
-                "vehicleInfo active vin=…${activeVin.takeLast(4)} -> model=${info.model} color=${info.colorName} " +
-                "(of ${all.size} car(s): ${all.joinToString { "${it.model}/…${it.vin?.takeLast(4)}" }})")
-            // The TSP vehicle-list is unreliable for BOTH identity fields: colorName is often null / a
-            // material name that doesn't match a palette paint, and it carries no human model name (only an
-            // internal platform code like "CC1E"), so the hero mis-tints and CarCatalog.forModel can't map
-            // the car. The AUTHORITATIVE source for both is the azure config endpoint: data.exDecoration.
-            // featureName ("Mystic Lilac"/"Tech Grey") and data.seriesName ("Zeekr 7GT EU"/"Zeekr 001 ...").
-            // Prefer config values and keep the vehicle-list paint names and codes as additional candidates.
-            val cfg = vehicleConfigInfo(activeVin)
-            val paints = (cfg?.paintValues.orEmpty() + listOfNotNull(info.colorName) + info.alternatePaintValues).distinct()
-            val colored = info.copy(
-                colorName = paints.firstOrNull(),
-                alternatePaintValues = paints.drop(1),
-                model = cfg?.seriesName?.ifBlank { null } ?: info.model,
-                rightHandDrive = cfg?.rightHandDrive,
-                grilleFinish = cfg?.grilleFinish ?: info.grilleFinish,
-            )
-            // Garage reconciliation already persisted the selected vehicle's role. A detail
-            // request can finish after a switch or sign-out and must never change it.
-            val selected = store.current()
-            colored.takeIf {
-                selected.accessToken.isNotBlank() && selected.userId == account.userId &&
-                    selected.accountUuid == account.accountUuid && selected.baseUrl == account.baseUrl && selected.vin == activeVin
+                if (store.reconcileGarage(refs, account))
+                    com.openzeekr.app.util.Logx.d("veh", "active car gone (share ended) -> repointed to …${store.current().vin.takeLast(4)}")
+                val activeVin = store.current().vin
+                if (vin.isNotBlank() && vin != activeVin) return@guarded null
+                val info = all.firstOrNull { it.vin == activeVin } ?: return@guarded null
+                com.openzeekr.app.util.Logx.d("veh",
+                    "vehicleInfo active vin=…${activeVin.takeLast(4)} -> model=${info.model} color=${info.colorName} " +
+                    "(of ${all.size} car(s): ${all.joinToString { "${it.model}/…${it.vin?.takeLast(4)}" }})")
+                // The TSP vehicle-list is unreliable for BOTH identity fields: colorName is often null / a
+                // material name that doesn't match a palette paint, and it carries no human model name (only an
+                // internal platform code like "CC1E"), so the hero mis-tints and CarCatalog.forModel can't map
+                // the car. The AUTHORITATIVE source for both is the azure config endpoint: data.exDecoration.
+                // featureName ("Mystic Lilac"/"Tech Grey") and data.seriesName ("Zeekr 7GT EU"/"Zeekr 001 ...").
+                // Prefer config values and keep the vehicle-list paint names and codes as additional candidates.
+                val cfg = vehicleConfigInfo(activeVin)
+                val paints = (cfg?.paintValues.orEmpty() + listOfNotNull(info.colorName) + info.alternatePaintValues).distinct()
+                val colored = info.copy(
+                    colorName = paints.firstOrNull(),
+                    alternatePaintValues = paints.drop(1),
+                    model = cfg?.seriesName?.ifBlank { null } ?: info.model,
+                    rightHandDrive = cfg?.rightHandDrive,
+                    grilleFinish = cfg?.grilleFinish ?: info.grilleFinish,
+                )
+                // Garage reconciliation already persisted the selected vehicle's role. A detail
+                // request can finish after a switch or sign-out and must never change it.
+                val selected = store.current()
+                colored.takeIf {
+                    selected.accessToken.isNotBlank() && selected.userId == account.userId &&
+                        selected.accountUuid == account.accountUuid && selected.baseUrl == account.baseUrl && selected.vin == activeVin
+                }
             }
         }
     }
@@ -471,25 +482,29 @@ class RemoteControlRepository(
      */
     private suspend fun vehicleConfigInfo(vin: String): VehicleConfigInfo? {
         configCache[vin]?.let { return it }
-        val info = catchingFailure {
-            val url = "${store.current().azureHost.trimEnd('/')}/overseas-app/ucd/service/vehicle/config/$vin"
-            val data = client.api.vehicleConfig(url).data as? kotlinx.serialization.json.JsonObject
-                ?: return@catchingFailure null
-            fun str(v: kotlinx.serialization.json.JsonElement?) =
-                (v as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.trim().orEmpty()
-            val exterior = data["exDecoration"] as? kotlinx.serialization.json.JsonObject
-            val paints = listOf(str(exterior?.get("featureName")), str(exterior?.get("featureCode")))
-                .filter { it.isNotBlank() }
-            VehicleConfigInfo(
-                paints, seriesName = str(data["seriesName"]), rightHandDrive = steeringSide(data),
-                grilleFinish = reportedGrilleFinish(data),
-            )
-        }.getOrNull()
-        if (info != null && info.paintValues.isNotEmpty()) configCache[vin] = info
-        com.openzeekr.app.util.Logx.d("veh",
-            "config for …${vin.takeLast(4)}: paint=${info?.paintValues?.firstOrNull() ?: "(none)"} " +
-                "series=${info?.seriesName?.ifBlank { null } ?: "(none)"}")
-        return info
+        val host = store.current().azureHost.trimEnd('/')
+        return configFlight.run("$host|$vin") {
+            configCache[vin]?.let { return@run it }
+            val info = catchingFailure {
+                val url = "$host/overseas-app/ucd/service/vehicle/config/$vin"
+                val data = client.api.vehicleConfig(url).data as? kotlinx.serialization.json.JsonObject
+                    ?: return@catchingFailure null
+                fun str(v: kotlinx.serialization.json.JsonElement?) =
+                    (v as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+                val exterior = data["exDecoration"] as? kotlinx.serialization.json.JsonObject
+                val paints = listOf(str(exterior?.get("featureName")), str(exterior?.get("featureCode")))
+                    .filter { it.isNotBlank() }
+                VehicleConfigInfo(
+                    paints, seriesName = str(data["seriesName"]), rightHandDrive = steeringSide(data),
+                    grilleFinish = reportedGrilleFinish(data),
+                )
+            }.getOrNull()
+            if (info != null && info.paintValues.isNotEmpty()) configCache[vin] = info
+            com.openzeekr.app.util.Logx.d("veh",
+                "config for …${vin.takeLast(4)}: paint=${info?.paintValues?.firstOrNull() ?: "(none)"} " +
+                    "series=${info?.seriesName?.ifBlank { null } ?: "(none)"}")
+            info
+        }
     }
 
     /** Rename the car (cloud). vehicleId is optional; the backend also keys off X-VIN. */
@@ -510,6 +525,7 @@ class RemoteControlRepository(
  * the car (status + remote control); the offline BLE digital key is provisioned separately.
  */
 class ShareRepository(private val store: ConfigStore, private val client: ApiClient) {
+    private val pendingFlight = SingleFlight<String, CallResult<List<com.openzeekr.app.net.model.ShareInvite>>>()
 
     /**
      * Pending invitations addressed to this user (acceptlist, filtered to not-yet-accepted, unexpired).
@@ -517,30 +533,33 @@ class ShareRepository(private val store: ConfigStore, private val client: ApiCli
      * JWT userId or the account uuid, so try userId first and fall back to accountUuid if it's empty.
      */
     suspend fun pending(): CallResult<List<com.openzeekr.app.net.model.ShareInvite>> = withContext(Dispatchers.IO) {
-        guarded {
-            val cfg = store.current()
-            val ids = listOf(cfg.userId, cfg.accountUuid).filter { it.isNotBlank() }.distinct()
-            check(ids.isNotEmpty()) { "Sign in again to check invitations." }
-            var all = emptyList<com.openzeekr.app.net.model.ShareInvite>()
-            var lookupError: CallResult.Err? = null
-            for (id in ids) {
-                val attempts = guarded {
-                    val response = client.api.shareAcceptList(userId = id)
-                    response.requireVehicleAcceptance("Invitations unavailable")
-                    com.openzeekr.app.net.model.ShareInviteParse.parseConfirmed(response.data)
+        val cfg = store.current()
+        val key = "${cfg.baseUrl}|${cfg.userId}|${cfg.accountUuid}"
+        pendingFlight.run(key) {
+            guarded {
+                val ids = listOf(cfg.userId, cfg.accountUuid).filter { it.isNotBlank() }.distinct()
+                check(ids.isNotEmpty()) { "Sign in again to check invitations." }
+                var all = emptyList<com.openzeekr.app.net.model.ShareInvite>()
+                var lookupError: CallResult.Err? = null
+                for (id in ids) {
+                    val attempts = guarded {
+                        val response = client.api.shareAcceptList(userId = id)
+                        response.requireVehicleAcceptance("Invitations unavailable")
+                        com.openzeekr.app.net.model.ShareInviteParse.parseConfirmed(response.data)
+                    }
+                    when (attempts) {
+                        is CallResult.Ok -> all = attempts.value
+                        is CallResult.Err -> { lookupError = attempts; continue }
+                    }
+                    com.openzeekr.app.util.Logx.d("share", "acceptlist(userId=…${id.takeLast(6)}): ${all.size} entr(y/ies)")
+                    if (all.isNotEmpty()) break
                 }
-                when (attempts) {
-                    is CallResult.Ok -> all = attempts.value
-                    is CallResult.Err -> { lookupError = attempts; continue }
-                }
-                com.openzeekr.app.util.Logx.d("share", "acceptlist(userId=…${id.takeLast(6)}): ${all.size} entr(y/ies)")
-                if (all.isNotEmpty()) break
+                if (all.isEmpty() && lookupError != null) return@run lookupError
+                val pending = all.filter { it.isPending() }
+                com.openzeekr.app.util.Logx.d("share", "acceptlist total=${all.size} pending=${pending.size}" +
+                    (if (all.isNotEmpty()) " [" + all.joinToString { "${it.model}/accepted=${it.acceptTime != null}" } + "]" else ""))
+                pending
             }
-            if (all.isEmpty() && lookupError != null) return@withContext lookupError
-            val pending = all.filter { it.isPending() }
-            com.openzeekr.app.util.Logx.d("share", "acceptlist total=${all.size} pending=${pending.size}" +
-                (if (all.isNotEmpty()) " [" + all.joinToString { "${it.model}/accepted=${it.acceptTime != null}" } + "]" else ""))
-            pending
         }
     }
 
@@ -815,9 +834,18 @@ class OtaRepository(
  * response shapes are reversed but not yet verified live, so everything is tolerant.
  */
 class InboxRepository(private val store: ConfigStore, private val client: ApiClient) {
+    private val homeFlight = SingleFlight<String, kotlinx.serialization.json.JsonElement>()
 
     /** Inbox base URL, region-derived (…/overseas-app/member/inbox). See the companion note on auth. */
     private val INBOX: String get() = store.current().inboxUrl
+
+    private suspend fun fetchHomeData(): kotlinx.serialization.json.JsonElement {
+        val cfg = store.current()
+        val key = "${cfg.inboxUrl}|${cfg.userId}|${cfg.accountUuid}"
+        return homeFlight.run(key) {
+            requireNotNull(client.api.inboxHome("${cfg.inboxUrl}/home").checked().data) { "Missing inbox summary" }
+        }
+    }
 
     suspend fun messagePage(cursor: InboxCursor? = null): CallResult<InboxPage> = readPage(cursor, null)
 
@@ -844,7 +872,7 @@ class InboxRepository(private val store: ConfigStore, private val client: ApiCli
                         // The inbox request can still succeed with the existing session.
                     }
                 }
-                val home = requireNotNull(client.api.inboxHome("$INBOX/home").checked().data) { "Missing inbox summary" }
+                val home = fetchHomeData()
                 if (poll != null) return@guarded poll.read(home, android.os.SystemClock.elapsedRealtime(), pageSize, ::fetch)
                 val categories = Inbox.homeCategories(home)
                 if (categories.isEmpty()) return@guarded InboxPage(Inbox.parseHome(home), null)
@@ -861,10 +889,7 @@ class InboxRepository(private val store: ConfigStore, private val client: ApiCli
         return this
     }
 
-    private suspend fun fetchSummary(): InboxReadSummary {
-        val home = client.api.inboxHome("$INBOX/home").checked()
-        return Inbox.readSummary(requireNotNull(home.data) { "Missing inbox summary" })
-    }
+    private suspend fun fetchSummary(): InboxReadSummary = Inbox.readSummary(fetchHomeData())
 
     suspend fun readSummary(): CallResult<InboxReadSummary> = withContext(Dispatchers.IO) {
         guarded {

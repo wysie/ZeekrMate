@@ -31,11 +31,15 @@ class BleScanReceiver : BroadcastReceiver() {
             ble.adapterEnabled.value && ble.hasCredential
         val callbackType = intent.getIntExtra(BluetoothLeScanner.EXTRA_CALLBACK_TYPE, 0)
         val errorCode = intent.getIntExtra(BluetoothLeScanner.EXTRA_ERROR_CODE, -1)
+        val regId = intent.getLongExtra(EXTRA_PRESENCE_REG_ID, -1L)
+        if (!ble.matchesPresenceRegistration(regId)) {
+            Logx.d("ble", "presence callback ignored: stale registration id=$regId (type=$callbackType err=$errorCode)")
+            return
+        }
         if (errorCode != -1) {
             Logx.e("ble", "presence scan error via PendingIntent: $errorCode (controller dropped the offload)")
             // The offloaded scan is gone: clear the armed flag so keep-alive re-arms it.
-            ble.onPresenceScanDropped()
-            if (scanEnabled) ProximityService.start(context)
+            if (ble.onPresenceScanDropped(regId) && scanEnabled) ProximityService.start(context)
             return
         }
 
@@ -49,12 +53,12 @@ class BleScanReceiver : BroadcastReceiver() {
 
         when (callbackType) {
             ScanSettings.CALLBACK_TYPE_MATCH_LOST -> {
-                if (!ble.onPresenceLost(results)) return
+                if (!ble.onPresenceLost(results, regId)) return
                 Logx.d("ble", "presence MATCH_LOST — car out of range")
             }
             else -> {
                 // FIRST_MATCH (or ALL_MATCHES fallback): the car just came into range.
-                val primed = ble.primeFromPresenceDetailed(results) ?: return
+                val primed = ble.primeFromPresenceDetailed(results, regId) ?: return
                 val newEncounter = primed.freshEncounter
                 val best = primed.result
                 val mac = best.device.address
@@ -123,6 +127,7 @@ class BleScanReceiver : BroadcastReceiver() {
         }
 
         const val ACTION_SCAN_RESULT = "com.openzeekr.app.ble.PRESENCE_SCAN_RESULT"
+        const val EXTRA_PRESENCE_REG_ID = "com.openzeekr.app.ble.EXTRA_PRESENCE_REG_ID"
         private const val ENGAGE_WAKELOCK_TAG = "openzeekr:presence-engage"
         private const val ENGAGE_WAKELOCK_MS = 30_000L
     }

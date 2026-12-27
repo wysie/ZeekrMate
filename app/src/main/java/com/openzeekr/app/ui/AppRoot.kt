@@ -267,9 +267,7 @@ internal fun AppRoot(
             }
         }
     }
-    // Re-check on login and whenever the inbox unread is refreshed (which happens on the vehicle
-    // screen and after closing the inbox), so an invite that arrives after login still surfaces.
-    LaunchedEffect(loggedIn) { deps.refreshInvites() }
+    // Invites are refreshed via refreshUnread() on login and after closing the inbox.
 
     var selectedTab by rememberSaveable(loggedIn) { mutableStateOf(if (loggedIn) Tab.VEHICLE else Tab.SETTINGS) }
     // The cloud only allows the owner to check or start vehicle updates.

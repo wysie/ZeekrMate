@@ -424,4 +424,57 @@ class DkDiscoveryTest {
         assertFalse(radio.adapterEnabled.value)
         assertFalse(radio.presenceArmed)
     }
+
+    @Test fun stalePresenceRegistrationCannotMutateRangeOrDropReplacement() = withPresenceMocks {
+        // Before any v0.4.81 registration is armed, a legacy untagged (-1L) callback is accepted.
+        assertTrue(radio.matchesPresenceRegistration(-1L))
+
+        assertTrue(radio.armPresenceScan(PresenceMode.WALKING))
+        val reg1 = radio.currentPresenceRegistrationId
+        assertTrue(reg1 > 0L)
+        assertFalse("Legacy untagged callbacks must be rejected after arming a tagged scan",
+            radio.matchesPresenceRegistration(-1L))
+        assertNotNull(radio.primeFromPresenceDetailed(listOf(car), reg1))
+        assertTrue(radio.carInRange)
+
+        // Replace registration with BACKGROUND mode.
+        assertTrue(radio.armPresenceScan(PresenceMode.BACKGROUND))
+        val reg2 = radio.currentPresenceRegistrationId
+        assertTrue(reg2 > reg1)
+        assertFalse(radio.carInRange)
+
+        // Late FIRST_MATCH / MATCH_LOST / error from retired reg1 must not touch reg2.
+        assertNull(radio.primeFromPresenceDetailed(listOf(car), reg1))
+        assertFalse(radio.carInRange)
+        assertFalse(radio.onPresenceScanDropped(reg1))
+        assertTrue(radio.presenceArmed)
+        assertEquals(reg2, radio.currentPresenceRegistrationId)
+
+        // Active reg2 matches normally, and a late MATCH_LOST from reg1 cannot clear it.
+        assertNotNull(radio.primeFromPresenceDetailed(listOf(car), reg2))
+        assertTrue(radio.carInRange)
+        assertFalse(radio.onPresenceLost(listOf(car), reg1))
+        assertTrue(radio.carInRange)
+
+        // Active reg2 drop disarms cleanly; delayed reg2 callbacks afterwards are rejected.
+        assertTrue(radio.onPresenceScanDropped(reg2))
+        assertFalse(radio.presenceArmed)
+        assertEquals(0L, radio.currentPresenceRegistrationId)
+        assertNull(radio.primeFromPresenceDetailed(listOf(car), reg2))
+        assertFalse(radio.carInRange)
+    }
+
+    @Test fun bufferedRssiSampleCarriesCaptureTimestamp() {
+        assertSame(car, radio.primeFromPresence(listOf(car)))
+        val (gatt, callback) = openLink()
+        doReturn(true).`when`(gatt).readRemoteRssi()
+        mockStatic(android.os.SystemClock::class.java).use { clock ->
+            clock.`when`<Long> { android.os.SystemClock.elapsedRealtime() }.thenReturn(12_345L)
+            assertEquals(0L, radio.bufferedRssiTickMs())
+            callback.onReadRemoteRssi(gatt, -62, BluetoothGatt.GATT_SUCCESS)
+            assertEquals(12_345L, radio.bufferedRssiTickMs())
+            assertEquals(-62, radio.pollRemoteRssi())
+            assertEquals(0L, radio.bufferedRssiTickMs())
+        }
+    }
 }

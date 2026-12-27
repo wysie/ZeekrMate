@@ -1321,14 +1321,16 @@ class ProximityController(
                 Logx.d("prox", "approach status wait ended ($status) after ${APPROACH_REPORT_WAIT_MS - remaining()}ms")
                 if (!approachUnlock.wanted) return@start
                 if (status.confirmsApproach) {
-                    // pollRemoteRssi returns the previous callback. When the phone was idle during
-                    // the wait, discard the first (potentially pre-wait) sample and require a fresh
-                    // close reading. When actively polling during a fast wait, the buffer was already
-                    // drained during the wait — don't discard the next live door reading.
+                    // pollRemoteRssi returns the previous callback. Discard it whenever either
+                    // (a) a pre-report RSSI callback is already sitting in the buffer, or
+                    // (b) the phone was idle during the wait and did not drain the buffer.
+                    val reportDoneTick = android.os.SystemClock.elapsedRealtime()
                     val sampledDuringWait = lastSampleTick > started &&
-                        android.os.SystemClock.elapsedRealtime() - lastSampleTick <= MONITOR_NEAR_MID_MS
+                        reportDoneTick - lastSampleTick <= MONITOR_NEAR_MID_MS
+                    val bufferedAt = ble.bufferedRssiTickMs()
+                    val staleBuffered = bufferedAt in 1L until reportDoneTick
                     motionWake?.complete(Unit)
-                    if (!approachUnlock.awaitReturnSignal(remaining(), afterReport = !sampledDuringWait)) {
+                    if (!approachUnlock.awaitReturnSignal(remaining(), afterReport = staleBuffered || !sampledDuringWait)) {
                         if (approachUnlock.wanted) canUnlock(UnlockState.NO_APPROACH)
                         return@start
                     }
