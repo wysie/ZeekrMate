@@ -328,18 +328,39 @@ class ProximityService : Service() {
             val listening = !offload || ensurePresenceArmed(deps)
             // Wait for an async connect/scan we just started to settle BEFORE applying the retry
             // backoff — otherwise the 8 s delay elapses during a 20 s scan and retries fire at 0 ms.
-            // Also watch scanMissing so a controller-dropped presence scan re-arms immediately.
+            // Re-arm a controller-dropped presence scan in-place without losing connectStartedAt.
             var backoffMs = if (!listening) RECONNECT_INTERVAL_MS else 0L
             if (connect && radio.bluetoothAvailable) {
-                val settled = if (radio.state.value.idle) {
-                    radio.state.value
-                } else {
-                    combine(policyChanged, radio.state, if (offload) scanMissing else flowOf(false)) { changed, state, missing ->
-                        if (changed || missing) null else state
-                    }.first { it == null || it.idle || it == DkBleManager.State.SESSION_READY }
+                var policyBroke = false
+                var watchMissing = offload
+                var settled: DkBleManager.State? = null
+                while (settled == null) {
+                    val current = radio.state.value
+                    if (current.idle || current == DkBleManager.State.SESSION_READY) {
+                        settled = current
+                        break
+                    }
+                    val event = combine(
+                        policyChanged, radio.state, if (watchMissing) scanMissing else flowOf(false),
+                    ) { changed, state, missing ->
+                        when {
+                            changed -> 1
+                            state.idle || state == DkBleManager.State.SESSION_READY -> 2
+                            missing -> 3
+                            else -> 0
+                        }
+                    }.first { it != 0 }
+                    if (event == 1) {
+                        policyBroke = true
+                        break
+                    }
+                    if (event == 3 && !ensurePresenceArmed(deps)) {
+                        backoffMs = RECONNECT_INTERVAL_MS
+                        watchMissing = false
+                    }
                 }
-                if (settled == null) continue
-                backoffMs = if (settled.idle) {
+                if (policyBroke) continue
+                backoffMs = if (settled!!.idle) {
                     RECONNECT_INTERVAL_MS
                 } else {
                     // Throttle short sessions (< 8 s) that authenticate and immediately drop.
@@ -458,7 +479,7 @@ class ProximityService : Service() {
                 source == MotionMonitor.Source.SIGMOTION -> {
                     stopWalk()
                     if (resumed && m == MotionMonitor.Motion.MOVING) {
-                        enterSigActive(deps, lowLatency = true, "walking resumed")
+                        enterSigActive(deps, lowLatency = true, "walking resumed", retainRangeHint = true)
                     } else if (sigActiveJob?.isActive != true && desiredScan.value != DkBleManager.PresenceMode.BACKGROUND) {
                         want(DkBleManager.PresenceMode.BACKGROUND)
                     }
@@ -480,7 +501,7 @@ class ProximityService : Service() {
                     if (!walking) {
                         walking = true
                         Logx.d("svc", "walk: started — presence scan LOW_LATENCY")
-                        want(DkBleManager.PresenceMode.WALKING)
+                        want(DkBleManager.PresenceMode.WALKING, retainRangeHint = resumed)
                         longWalkJob = scope.launch {
                             delay(LONG_WALK_AFTER_MS)
                             Logx.d("svc", "walk: ${LONG_WALK_AFTER_MS / 60_000} min — presence scan BALANCED")
@@ -505,6 +526,9 @@ class ProximityService : Service() {
                             runCatching { if (wl?.isHeld == true) wl.release() }
                         }
                     }
+                } else if (!walking && desiredScan.value != null) {
+                    // Resumed WALK policy while STILL on a wake-up-sensor phone: disarm BACKGROUND.
+                    want(null)
                 }
             }
         }
@@ -522,7 +546,7 @@ class ProximityService : Service() {
      * [SIG_ACTIVE_MAX_MS] cap, then drops back to the LOW_POWER baseline. Single-flight: a re-trigger while a
      * window is already open is ignored and the open window keeps running.
      */
-    private fun enterSigActive(deps: Deps, lowLatency: Boolean, reason: String) {
+    private fun enterSigActive(deps: Deps, lowLatency: Boolean, reason: String, retainRangeHint: Boolean = false) {
         if (deps.motion.source != MotionMonitor.Source.SIGMOTION) return
         // A motion or headset callback can race the policy collector. Check at entry as well.
         val cfg = deps.config.current()
@@ -534,7 +558,7 @@ class ProximityService : Service() {
             sigMotionActive.value = true   // manageWakeLock holds the CPU for the whole window
             val mode = if (lowLatency) DkBleManager.PresenceMode.WALKING else DkBleManager.PresenceMode.LONG_WALK
             desiredScan.value = mode
-            if (deps.ble.bluetoothAvailable) deps.ble.armPresenceScan(mode)
+            if (deps.ble.bluetoothAvailable) deps.ble.armPresenceScan(mode, retainRangeHint = retainRangeHint)
             Logx.d("svc", "sig-active ENTER ($reason) scan=$mode")
             val easeScan = if (lowLatency) launch {
                 delay(SIG_LOWLAT_MS)

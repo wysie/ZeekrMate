@@ -835,12 +835,13 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
             .build()
         val res = runCatching { scanner.startScan(carScanFilters(), settings, presencePendingIntent()) }
         return if (res.getOrDefault(-1) == 0) {
+            val wasConfirmed = presenceConfirmed
             _registeredScan.value = mode
             presenceConfirmed = false
             val resting = _state.value == State.IDLE || _state.value == State.ERROR || _state.value == State.SCANNING
             if (!switching || (resting && !retainRangeHint)) {
                 carInRange = false
-            } else if (carInRange) {
+            } else if (carInRange && wasConfirmed) {
                 modeSwitchedAtMs = SystemClock.elapsedRealtime()
             }
             Logx.d("ble", "presence scan ${if (switching) "-> $mode" else "ARMED $mode"} " +
@@ -1084,7 +1085,9 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
                                 retryJob = scope.launch {
                                     delay(SETUP_RETRY_DELAY_MS)
                                     synchronized(this@DkBleManager) {
-                                        if (cached === target && _state.value == State.IDLE) reconnectLast()
+                                        if (cached === target && _state.value == State.IDLE) {
+                                            reconnectLast(background = lastConnectBackground)
+                                        }
                                     }
                                 }
                             }
@@ -1121,7 +1124,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
             synchronized(this@DkBleManager) {
                 if (g !== gatt || _state.value != State.CONNECTED || setupJob != null) return
-                if (!parkedKey.allowLink) return disconnect()
+                if (!parkedKey.allowLink) return disconnect(preserveRangeHint = true)
                 if (status != BluetoothGatt.GATT_SUCCESS) return failSetup(g, "Service discovery failed (status=$status)")
                 val svc = g.getService(UUID.fromString(DkProtocol.SERVICE_UUID))
                     ?: return failSetup(g, "DK service not found")

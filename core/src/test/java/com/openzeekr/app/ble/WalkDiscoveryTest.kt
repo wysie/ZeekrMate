@@ -38,6 +38,7 @@ class WalkDiscoveryTest {
     private val callbacks = mutableListOf<ScanCallback>()
     private val filterCounts = mutableListOf<Int>()
     private lateinit var radio: DkBleManager
+    private lateinit var registered: MutableStateFlow<PresenceMode?>
 
     private fun simulate(test: suspend TestScope.() -> Unit) = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
@@ -54,13 +55,17 @@ class WalkDiscoveryTest {
         }.`when`(scanner).startScan(anyList(), any(ScanSettings::class.java), any(ScanCallback::class.java))
         radio = spy(DkBleManager(context, dispatcher))
         radio.setCredential(TestCar.key())
-        val registered = MutableStateFlow<PresenceMode?>(PresenceMode.BACKGROUND)
+        registered = MutableStateFlow(PresenceMode.BACKGROUND)
         doReturn(registered).`when`(radio).registeredScan
         doAnswer { registered.value }.`when`(radio).presenceMode
-        for (mode in PresenceMode.values()) doAnswer {
-            registered.value = mode
-            true
-        }.`when`(radio).armPresenceScan(mode)
+        for (mode in PresenceMode.values()) {
+            for (retain in listOf(false, true)) {
+                doAnswer {
+                    registered.value = mode
+                    true
+                }.`when`(radio).armPresenceScan(mode, retain)
+            }
+        }
         val deps = mock(Deps::class.java)
         val store = mock(ConfigStore::class.java)
         val motion = mock(MotionMonitor::class.java)
@@ -263,5 +268,26 @@ class WalkDiscoveryTest {
         at(48_002)
         assertEquals(3, callbacks.size)
         collector.cancel()
+    }
+
+    @Test fun droppedPresenceScanDuringConnectRearmsInPlaceWithoutLosingBackoff() = simulate {
+        assertNotNull(radio.primeFromPresence(listOf(TestCar.advert())))
+        at(50_000, Motion.MOVING)
+        assertEquals(2, callbacks.size)
+        assertEquals(State.SCANNING, radio.state.value)
+        // Controller drops the offloaded scan mid-connect -> keepConnected re-arms immediately...
+        registered.value = null
+        at(55_000)
+        assertEquals(PresenceMode.BACKGROUND, registered.value)
+        assertEquals(State.SCANNING, radio.state.value)
+        // ...and if the in-flight scan fails at t=55_000, full 8 s backoff (until 63_000) is preserved!
+        callbacks.last().onScanFailed(ScanCallback.SCAN_FAILED_INTERNAL_ERROR)
+        at(55_001)
+        assertEquals(State.ERROR, radio.state.value)
+        assertEquals(2, callbacks.size)
+        at(62_999)
+        assertEquals(2, callbacks.size)
+        at(63_001)
+        assertEquals(3, callbacks.size)
     }
 }

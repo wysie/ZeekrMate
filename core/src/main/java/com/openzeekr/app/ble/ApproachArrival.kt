@@ -243,7 +243,6 @@ internal class ApproachArrival {
         // The 1 s post-idle shortcut may only rearm an inhibited approach when no walk-away
         // lock check is active — never bypass the two-tier walk-away dwell to initiate a lock.
         val idleRearm = idleDepartureReady && far && departureSignal.heldFor(now) >= NEARBY_DWELL_MS
-        val departed = sustainedDeparture || idleRearm
         val edgeConfirmed = edgeWalkAway.sample(now, walkAwayEnabled && far)
         val deepConfirmed = deepWalkAway.sample(now, walkAwayEnabled && far && deepFar)
         val walkedAway = edgeConfirmed || deepConfirmed

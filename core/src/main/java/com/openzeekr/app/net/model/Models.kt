@@ -1505,6 +1505,18 @@ internal val BasicVehicleStatusVo.hasStationaryReading: Boolean
         else -> true
     }
 
+/** A parked Zeekr 009 can report a bogus positive speed (with unknown/missing validity) while
+ *  engine-off with the electric parking brake engaged. Requires positive speed so missing or
+ *  negative speeds never qualify, and still respects explicitly valid or invalid speed flags. */
+internal fun BasicVehicleStatusVo.isParkedBrakeArtifact(safety: DrivingSafetyStatusVo?): Boolean {
+    val engineOff = engineStatus?.trim().equals("engine-off", ignoreCase = true)
+    val validity = speedValidity?.trim()?.lowercase()
+    val explicitlyValid = validity in setOf("true", "1", "valid")
+    val explicitlyInvalid = validity in setOf("false", "0", "invalid")
+    return (speed ?: 0) > 0 && engineOff && safety?.electricParkBrakeStatus == "1" &&
+        !explicitlyValid && !explicitlyInvalid
+}
+
 @Serializable
 data class PositionVo(
     val latitude: Double? = null,

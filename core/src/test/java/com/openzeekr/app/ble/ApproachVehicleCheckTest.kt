@@ -644,12 +644,24 @@ class ApproachVehicleCheckTest {
         assertEquals(State.IN_USE, ApproachVehicleCheck.departureState(vin, movingValid, movingValid, now))
         val invalidSpeed = report(speed = 0, validity = "invalid")
         assertEquals(State.INCOMPLETE, ApproachVehicleCheck.departureState(vin, invalidSpeed, invalidSpeed, now))
+
+        // Missing or negative speed must NOT qualify as parkedBrake artifact even with EPB="1".
+        val missingSpeed = report(speed = null, validity = null)
+        assertEquals(State.INCOMPLETE, ApproachVehicleCheck.departureState(vin, missingSpeed, missingSpeed, now))
+        val negativeSpeed = report(speed = -1, validity = null)
+        assertEquals(State.INCOMPLETE, ApproachVehicleCheck.departureState(vin, negativeSpeed, negativeSpeed, now))
     }
 
     @Test fun recentVehicleMotionIgnoresStaleStationarySnapshot() {
         val motion = RecentVehicleMotion()
         val movingSnap = approachReport(vin, now, age = 5_000L, speed = 15, engine = "engine-on")
         motion.observe(movingSnap, now)
+        assertEquals(now - 5_000L, motion.recentMotionAt(vin, now))
+
+        // Missing or negative speed with EPB="1" must not erase recent credible movement.
+        val missingSpeed = approachReport(vin, now, age = 1_000L, speed = null, engine = "engine-off",
+            doors = { copy(electricParkBrakeStatus = "1") })
+        motion.observe(missingSpeed, now)
         assertEquals(now - 5_000L, motion.recentMotionAt(vin, now))
 
         // An expired (> 60 s old) stationary snapshot must not erase newer credible movement.

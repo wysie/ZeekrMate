@@ -1,9 +1,9 @@
 package com.openzeekr.app.ble
 
-import com.openzeekr.app.net.model.BasicVehicleStatusVo
 import com.openzeekr.app.net.model.DrivingSafetyStatusVo
 import com.openzeekr.app.net.model.anyReportedOpen
 import com.openzeekr.app.net.model.hasStationaryReading
+import com.openzeekr.app.net.model.isParkedBrakeArtifact
 import com.openzeekr.app.net.model.reportedPanelOpen
 import com.openzeekr.app.remote.VehicleSnapshot
 import com.openzeekr.app.util.Logx
@@ -122,10 +122,10 @@ internal class ApproachVehicleCheck(
         // A parked 009 can report a bogus positive speed (with unknown/missing validity) while
         // engine-off with the electric parking brake engaged. Ignore that artifact, but still
         // respect a positive speed explicitly marked valid.
-        val stationary = recent && basic?.hasStationaryReading == true
         val engine = basic?.engineStatus?.trim()
         val engineOff = engine.equals("engine-off", ignoreCase = true)
         val parkedBrake = basic?.isParkedBrakeArtifact(safety) == true
+        val stationary = recent && (basic?.hasStationaryReading == true || parkedBrake)
         val poweredOn = contradictionWindow && !engine.isNullOrEmpty() && !engineOff
         val brakeReleased = newerOrEqualCloud && safety?.electricParkBrakeStatus == "0"
         // A genuine approach can end at a powered-on car. Require valid speed == 0 when a recent
@@ -228,14 +228,6 @@ internal class ApproachVehicleCheck(
             }
         }
     }
-}
-
-internal fun BasicVehicleStatusVo.isParkedBrakeArtifact(safety: DrivingSafetyStatusVo?): Boolean {
-    val engineOff = engineStatus?.trim().equals("engine-off", ignoreCase = true)
-    val validity = speedValidity?.trim()?.lowercase()
-    val explicitlyValid = validity in setOf("true", "1", "valid")
-    val explicitlyInvalid = validity in setOf("false", "0", "invalid")
-    return engineOff && safety?.electricParkBrakeStatus == "1" && !explicitlyValid && !explicitlyInvalid
 }
 
 internal fun DrivingSafetyStatusVo.anyDoorOpen() = anyReportedOpen(listOf(

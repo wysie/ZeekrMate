@@ -39,6 +39,7 @@ class WalkAwayControllerTest {
     private var cloudLocks = 0
     private var bluetoothLocks = 0
     private var cloud: ProximityController.LockState? = null
+    private var openTrunk = false
     private var checkDelayMs = 0L
     private var excluded = false
     private val home = MutableStateFlow(false)
@@ -71,11 +72,14 @@ class WalkAwayControllerTest {
             reconnects++
             if (restore) link.value = DkBleManager.State.SESSION_READY
             true
-        }.`when`(radio).reconnectLast()
+        }.`when`(radio).reconnectLast(anyBoolean())
         doReturn(MutableStateFlow(false)).`when`(motion).inVehicle
-        val parked = VehicleSnapshot(cfg.vin, VehicleStatusBean(updateTime = System.currentTimeMillis(),
+        fun parkedSnapshot() = VehicleSnapshot(cfg.vin, VehicleStatusBean(updateTime = System.currentTimeMillis(),
             basicVehicleStatus = BasicVehicleStatusVo(speed = 0, engineStatus = "engine-off"),
-            additionalVehicleStatus = AdditionalStatusVo(drivingSafetyStatus = DrivingSafetyStatusVo(centralLockingStatus = "0"))))
+            additionalVehicleStatus = AdditionalStatusVo(drivingSafetyStatus = DrivingSafetyStatusVo(
+                centralLockingStatus = "0",
+                trunkOpenStatus = if (openTrunk) "1" else "0",
+            ))))
         val snapshot = MutableStateFlow<VehicleSnapshot?>(null)
         val controller = ProximityController(mock(Context::class.java), store, mock(DkLockController::class.java),
             radio, motion, this, cloudLock = {
@@ -87,7 +91,7 @@ class WalkAwayControllerTest {
             notifyLockAlert = { title, _, id -> alert = title; stopId = id },
             clearLockAlert = { alert = ""; stopId = null },
             parkedInside = home, parkedZone = { excluded }, proximitySnapshot = snapshot,
-            refreshForKeyAction = { checks++; delay(checkDelayMs); snapshot.value = parked; parked })
+            refreshForKeyAction = { checks++; delay(checkDelayMs); val p = parkedSnapshot(); snapshot.value = p; p })
         mockStatic(SystemClock::class.java).use { clock ->
             clock.`when`<Long> { SystemClock.elapsedRealtime() }.thenAnswer { currentTime + 10_000L }
             controller.start()
@@ -385,5 +389,79 @@ class WalkAwayControllerTest {
         home.value = true
         advanceTimeBy(30_000)
         assertEquals(0, bluetoothLocks + cloudLocks)
+    }
+
+    @Test fun openBootRelockWatchWaitsThroughMissingFieldAndLocksOnlyOnceExplicitlyClosed() = exercise {
+        openTrunk = true
+        rssi = -55
+        advanceTimeBy(2_000)
+        rssi = -94
+        advanceTimeBy(2_500)
+        assertEquals(1, checks)
+        assertEquals(0, bluetoothLocks + cloudLocks)
+        assertEquals("Car not locked", alert)
+
+        // Poll #1 (25 s): incomplete report with missing trunkOpenStatus -> must NOT lock!
+        cloud = ProximityController.LockState(locked = false, openParts = emptyList(), unknownParts = setOf("boot"))
+        advanceTimeBy(26_000)
+        assertEquals(0, bluetoothLocks + cloudLocks)
+
+        // Poll #2 (50 s): boot still open -> must NOT lock!
+        cloud = ProximityController.LockState(locked = false, openParts = listOf("boot"))
+        advanceTimeBy(26_000)
+        assertEquals(0, bluetoothLocks + cloudLocks)
+
+        // Poll #3 (75 s): boot explicitly closed -> next iteration locks cleanly!
+        cloud = ProximityController.LockState(locked = false, openParts = emptyList(), unknownParts = emptySet())
+        advanceTimeBy(26_000)
+        assertEquals(1, bluetoothLocks)
+        assertEquals(0, cloudLocks)
+    }
+
+    @Test fun openBootRelockWatchCancelsWhenReturningToDoorAndAbortsOnInUse() = exercise {
+        openTrunk = true
+        rssi = -55
+        advanceTimeBy(2_000)
+        rssi = -94
+        advanceTimeBy(2_500)
+        assertEquals("Car not locked", alert)
+
+        // Return to the car while boot is still open -> relock watch cancels cleanly after 2 close samples.
+        rssi = -55
+        advanceTimeBy(1_500)
+        assertEquals("", alert)
+        cloud = ProximityController.LockState(locked = false, openParts = emptyList())
+        advanceTimeBy(30_000)
+        assertEquals(0, bluetoothLocks + cloudLocks)
+
+        // Walk away again with boot open -> relock watch starts; then vehicle enters IN_USE -> aborts without locking.
+        rssi = -94
+        advanceTimeBy(2_500)
+        assertEquals("Car not locked", alert)
+        cloud = ProximityController.LockState(locked = false, openParts = emptyList(), inUse = true)
+        advanceTimeBy(26_000)
+        assertEquals("", alert)
+        assertEquals(0, bluetoothLocks + cloudLocks)
+    }
+
+    @Test fun openBootRelockWatchBlocksDuplicateCloudLockAcrossRepeatedLinkDrops() = exercise {
+        openTrunk = true
+        rssi = -55
+        advanceTimeBy(2_000)
+        rssi = -94
+        advanceTimeBy(2_500)
+        assertEquals("Car not locked", alert)
+
+        // Link drop #1 + fringe reconnect + link drop #2 while boot is still open must NOT fire cloudLock.
+        cloud = ProximityController.LockState(locked = false, openParts = listOf("boot"))
+        link.value = DkBleManager.State.IDLE
+        advanceTimeBy(7_000)
+        link.value = DkBleManager.State.SESSION_READY
+        advanceTimeBy(1_000)
+        link.value = DkBleManager.State.IDLE
+        advanceTimeBy(7_000)
+        assertEquals(0, cloudLocks)
+        assertEquals(0, bluetoothLocks)
+        assertEquals("Car not locked", alert)
     }
 }

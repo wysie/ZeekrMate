@@ -2,6 +2,7 @@ package com.openzeekr.app.remote
 
 import com.openzeekr.app.config.GeoZone
 import com.openzeekr.app.net.model.hasStationaryReading
+import com.openzeekr.app.net.model.isParkedBrakeArtifact
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -79,10 +80,12 @@ internal class ParkedProximityZone(
         val at = status.updateTime ?: return false
         if (at <= 0 || at > now) return false
         val basic = status.basicVehicleStatus
-        val moving = (basic?.speed ?: 0) > 0
+        val safety = status.additionalVehicleStatus?.drivingSafetyStatus
+        val parkedBrake = basic?.isParkedBrakeArtifact(safety) == true
+        val moving = (basic?.speed ?: 0) > 0 && !parkedBrake
         // A stationary, powered-on car still belongs to its exclusion zone.
         // Preserve the location fallback for reports that omit speed entirely.
-        val parked = basic?.hasStationaryReading == true || (basic?.speed == null &&
+        val parked = basic?.hasStationaryReading == true || parkedBrake || (basic?.speed == null &&
             (basic?.engineStatus.isNullOrBlank() || basic?.engineStatus.equals("engine-off", true)))
         val position = snapshot.recentProximityPosition(vin, now)
         val lat = position?.latitude
