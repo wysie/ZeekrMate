@@ -341,8 +341,11 @@ class WalkAwayControllerTest {
         movement.value = MotionMonitor.Motion.STILL
         advanceTimeBy(500)
         rssi = -94
-        // 15 s idle probe + 200 ms prime + 1.5 s deep-far walk-away dwell (must not shortcut at 1 s).
-        advanceTimeBy(17_000)
+        // At +16.0 s (1.3 s after the 15 s idle probe + 200 ms prime), the 1 s idle shortcut must NOT lock.
+        advanceTimeBy(16_000)
+        assertEquals(0, bluetoothLocks)
+        // Once the full 1.5 s deep-far dwell completes, walk-away confirms and locks.
+        advanceTimeBy(1_000)
         assertEquals(1, bluetoothLocks)
         assertEquals(1, checks)
     }

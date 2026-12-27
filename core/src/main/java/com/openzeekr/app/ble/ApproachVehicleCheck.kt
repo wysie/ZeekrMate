@@ -1,5 +1,6 @@
 package com.openzeekr.app.ble
 
+import com.openzeekr.app.net.model.BasicVehicleStatusVo
 import com.openzeekr.app.net.model.DrivingSafetyStatusVo
 import com.openzeekr.app.net.model.anyReportedOpen
 import com.openzeekr.app.net.model.hasStationaryReading
@@ -124,8 +125,7 @@ internal class ApproachVehicleCheck(
         val stationary = recent && basic?.hasStationaryReading == true
         val engine = basic?.engineStatus?.trim()
         val engineOff = engine.equals("engine-off", ignoreCase = true)
-        val speedExplicitlyValid = basic?.speedValidity?.trim()?.lowercase() in setOf("true", "1", "valid")
-        val parkedBrake = engineOff && safety?.electricParkBrakeStatus == "1" && !speedExplicitlyValid
+        val parkedBrake = basic?.isParkedBrakeArtifact(safety) == true
         val poweredOn = contradictionWindow && !engine.isNullOrEmpty() && !engineOff
         val brakeReleased = newerOrEqualCloud && safety?.electricParkBrakeStatus == "0"
         // A genuine approach can end at a powered-on car. Require valid speed == 0 when a recent
@@ -216,11 +216,7 @@ internal class ApproachVehicleCheck(
             // parked-brake artifact guard as approach checks for the 009's bogus parked speed.
             val engine = basic?.engineStatus?.trim()
             val engineOff = engine.equals("engine-off", ignoreCase = true)
-            val validity = basic?.speedValidity?.trim()?.lowercase()
-            val speedExplicitlyValid = validity in setOf("true", "1", "valid")
-            val speedExplicitlyInvalid = validity in setOf("false", "0", "invalid")
-            val parkedBrake = engineOff && safety?.electricParkBrakeStatus == "1" &&
-                !speedExplicitlyValid && !speedExplicitlyInvalid
+            val parkedBrake = basic?.isParkedBrakeArtifact(safety) == true
             if (((basic?.speed ?: 0) > 0 && !parkedBrake) || (!engine.isNullOrEmpty() && !engineOff)) {
                 return State.IN_USE
             }
@@ -232,6 +228,14 @@ internal class ApproachVehicleCheck(
             }
         }
     }
+}
+
+internal fun BasicVehicleStatusVo.isParkedBrakeArtifact(safety: DrivingSafetyStatusVo?): Boolean {
+    val engineOff = engineStatus?.trim().equals("engine-off", ignoreCase = true)
+    val validity = speedValidity?.trim()?.lowercase()
+    val explicitlyValid = validity in setOf("true", "1", "valid")
+    val explicitlyInvalid = validity in setOf("false", "0", "invalid")
+    return engineOff && safety?.electricParkBrakeStatus == "1" && !explicitlyValid && !explicitlyInvalid
 }
 
 internal fun DrivingSafetyStatusVo.anyDoorOpen() = anyReportedOpen(listOf(
@@ -269,9 +273,7 @@ internal class RecentVehicleMotion {
         val at = status.updateTime?.takeIf {
             it > 0L && now - it in -BluetoothLockReading.MAX_FUTURE_SKEW_MS..BluetoothLockReading.MAX_AGE_MS
         }
-        val engineOff = basic.engineStatus?.trim().equals("engine-off", ignoreCase = true)
-        val speedExplicitlyValid = basic.speedValidity?.trim()?.lowercase() in setOf("true", "1", "valid")
-        val parkedBrake = engineOff && safety?.electricParkBrakeStatus == "1" && !speedExplicitlyValid
+        val parkedBrake = basic.isParkedBrakeArtifact(safety)
         val credibleMotion = (basic.speed ?: 0) > 0 && !parkedBrake
         if (credibleMotion && at != null) {
             if (vin != report.vin || at > movingAtMs) {

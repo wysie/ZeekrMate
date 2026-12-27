@@ -395,7 +395,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
             // (correct address type + its rnd, subject to reconnectLast's age check); anything else
             // goes through the scan. (From PR #25, clydebarrow.)
             val cachedMatch = deviceMac != null && cached?.device?.address.equals(deviceMac, ignoreCase = true)
-            if (cachedMatch && reconnectLast()) return
+            if (cachedMatch && reconnectLast(background = background)) return
             if (deviceMac != null) Logx.d("ble", "connect: cached device unavailable, scanning")
             startScan(a, diagnostic, background = background)
         } catch (e: SecurityException) {
@@ -414,7 +414,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
      */
     @SuppressLint("MissingPermission")
     @Synchronized
-    fun reconnectLast(): Boolean {
+    fun reconnectLast(background: Boolean = false): Boolean {
         if (!parkedKey.allowLink) return false
         if (inHandshakeBackoff()) return false
         val match = cached?.takeIf { it.vin == credential?.vin } ?: return false
@@ -433,6 +433,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
             return false
         }
         if (!bluetoothAvailable) return false
+        lastConnectBackground = background
         lastError = null
         return connectDevice(match, fromCache = true)
     }
@@ -476,8 +477,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         // derives the DK connect-confirm. BleScanReceiver has normally just refreshed that cache from
         // the offloaded match ([primeFromPresence]), so it's the car's CURRENT address even after a
         // process restart or an RPA rotation. Fall back to a fresh scan-connect if there's nothing cached.
-        lastConnectBackground = true
-        if (!reconnectLast()) runCatching { connect(null, background = true) }
+        if (!reconnectLast(background = true)) runCatching { connect(null, background = true) }
     }
 
     internal data class PresenceMatch(val result: ScanResult, val freshEncounter: Boolean)
@@ -495,8 +495,13 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         for (result in results.sortedByDescending { it.rssi }) {
             val match = candidate(result, stats) ?: continue
             val address = match.device.address ?: continue
+            val reentryGraceMs = when (presenceMode) {
+                PresenceMode.BACKGROUND -> BACKGROUND_SWITCH_REENTRY_MS
+                PresenceMode.LONG_WALK -> LONG_WALK_SWITCH_REENTRY_MS
+                else -> WALKING_SWITCH_REENTRY_MS
+            }
             val staleAfterSwitch = carInRange && !presenceConfirmed &&
-                (SystemClock.elapsedRealtime() - modeSwitchedAtMs >= MODE_SWITCH_REENTRY_MS)
+                (SystemClock.elapsedRealtime() - modeSwitchedAtMs >= reentryGraceMs)
             val freshEncounter = !carInRange || staleAfterSwitch
             presenceAddress = address
             presenceConfirmed = true
@@ -1445,8 +1450,11 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         internal const val WALK_DISCOVERY_MS = 15_000L
         /** Drop stale presence after this many consecutive non-walk scan failures. */
         private const val MAX_CONSECUTIVE_SCAN_FAILURES = 3
-        /** Grace window after a connected mode switch before a fresh FIRST_MATCH counts as re-entry. */
-        private const val MODE_SWITCH_REENTRY_MS = 5_000L
+        /** Grace window after a connected mode switch before a fresh FIRST_MATCH counts as re-entry.
+         *  Scaled by scan mode because screen-off BACKGROUND (LOW_POWER) can take >10 s to match. */
+        private const val WALKING_SWITCH_REENTRY_MS = 5_000L
+        private const val LONG_WALK_SWITCH_REENTRY_MS = 10_000L
+        private const val BACKGROUND_SWITCH_REENTRY_MS = 20_000L
         /** Bound the wait for a Bluetooth connection and its service discovery callbacks. */
         private const val CONNECT_TIMEOUT_MS = 12_000L
         /** Cached RPAs connect quickly when current; fail fast and rescan if the RPA rotated. */

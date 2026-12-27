@@ -2039,4 +2039,26 @@ class ApproachControllerTest {
         advanceTimeBy(2_000)
         assertTrue("A single noisy idle-probe RSSI spike must not trigger an unlock", writes.isEmpty())
     }
+
+    @Test fun openTrunkOnWalkAwayStartsRelockWatchWithoutLoopingStatusChecks() = exercise { controller ->
+        controller.onTripFromHome(cfg.vin)
+        reading(locks = 0x55)
+        readStatus = {
+            val base = parkedUnlockedReport()
+            val status = requireNotNull(base.status)
+            val add = requireNotNull(status.additionalVehicleStatus)
+            val safety = requireNotNull(add.drivingSafetyStatus)
+            base.copy(status = status.copy(
+                additionalVehicleStatus = add.copy(drivingSafetyStatus = safety.copy(trunkOpenStatus = "1")),
+            ))
+        }
+        signal = -78
+        advanceTimeBy(5_000)
+        assertEquals(1, statusReads)
+        assertTrue("Must not send BLE lock while boot is open", lockWrites.isEmpty())
+        // Staying far while boot remains open must hand off to relockWatch (not loop checkConnectedDeparture every 5 s).
+        advanceTimeBy(15_000)
+        assertEquals(1, statusReads)
+        assertTrue(lockWrites.isEmpty())
+    }
 }

@@ -8,6 +8,7 @@ import com.openzeekr.app.config.ConfigStore
 import com.openzeekr.app.wear.WearLinkArbiter
 import com.openzeekr.app.remote.ParkingTarget
 import com.openzeekr.app.remote.VehicleSnapshot
+import com.openzeekr.app.remote.walkAwayLockState
 import com.openzeekr.app.util.Logx
 import com.openzeekr.app.util.catchingFailure
 import kotlinx.coroutines.CompletableDeferred
@@ -1096,6 +1097,20 @@ class ProximityController(
             val now = System.currentTimeMillis()
             val state = ApproachVehicleCheck.departureState(vin, response, proximitySnapshot.value, now,
                 lastLockAt = lockFollowUp.connectedLockFor(vin)?.acceptedAt)
+            if (state == ApproachVehicleCheck.State.DOOR_OPEN) {
+                val openState = response?.status?.walkAwayLockState(0L, now)
+                    ?: LockState(locked = false, openParts = listOf("door"))
+                Logx.w("prox", "walk-away deferred (DOOR_OPEN: ${openState.openParts.joinToString()}) -> watch-and-relock")
+                arrival.onDeparture()
+                sentryArmedThisLock = false
+                val departure = lockFollowUp.forDeparture(monitorJob ?: return@launch)
+                val connected = lockFollowUp.beginConnectedLock(vin)
+                connected.watchingDoors = true
+                val activity = history.begin(vin, Trigger.WALK_AWAY)
+                val since = response?.status?.updateTime ?: now
+                startRelockWatch("walk-away-lock", vin, openState, since, departure, activity)
+                return@launch
+            }
             if (state != ApproachVehicleCheck.State.UNLOCKED) {
                 history.begin(vin, Trigger.WALK_AWAY)?.finish(state.skipReason())
                 val age = response?.status?.updateTime?.let { now - it }
@@ -1104,10 +1119,6 @@ class ProximityController(
                     // Confirmed parked and locked while away from the door: release any prior
                     // departure hold so the next walk back can approach-unlock normally.
                     if (_state.value.zone != Zone.NEAR) arrival.onDeparture()
-                } else if (state == ApproachVehicleCheck.State.DOOR_OPEN) {
-                    // A door, trunk, or hood is open — wait for closure rather than sending a
-                    // lock command that will fail while unloading.
-                    arrival.restoreDepartureCheck(vin)
                 } else if (state != ApproachVehicleCheck.State.IN_USE) {
                     showUnconfirmedLock(vin, now)
                 }

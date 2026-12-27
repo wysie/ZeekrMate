@@ -540,9 +540,21 @@ class ApproachArrivalTest {
     @Test fun idleRearmShortcutCannotTriggerConnectedWalkAwayLockBeforeDwell() {
         val arrival = ApproachArrival()
         arrival.onTripFromHome("009", 0L)
+        // Prime rangeVin before going idle so the first post-idle call doesn't clearRange() on vin change.
+        assertNull(arrival.connectedDeparture(1_000L, "009", near = true, far = false, rawFar = false, cooling = false, lockEnabled = true))
         arrival.onResumedAfterIdle(10_000L)
-        // 1 s of far readings after idle must NOT fire a connected walk-away lock (needs 4 s edge / 1.5 s deep).
-        assertNull(arrival.connectedDeparture(20_000L, "009", near = false, far = true, rawFar = true, cooling = false, lockEnabled = true))
-        assertNull(arrival.connectedDeparture(21_000L, "009", near = false, far = true, rawFar = true, cooling = false, lockEnabled = true))
+        // Feed far samples 400 ms apart (within the 900 ms walk-away gap):
+        // at 1.2 s, idle rearm clears the approach hold (canApproach == true) but MUST NOT return a Departure.
+        for (t in listOf(20_000L, 20_400L, 20_800L, 21_200L)) {
+            assertNull(arrival.connectedDeparture(t, "009", near = false, far = true, rawFar = true, cooling = false, lockEnabled = true))
+        }
+        assertTrue(arrival.canApproach)
+        // Continuing past the full 4 s edge walk-away dwell confirms the real departure.
+        var departure: ApproachArrival.Departure? = null
+        for (t in listOf(21_600L, 22_000L, 22_400L, 22_800L, 23_200L, 23_600L, 24_000L)) {
+            departure = arrival.connectedDeparture(t, "009", near = false, far = true, rawFar = true, cooling = false, lockEnabled = true)
+            if (t < 24_000L) assertNull("Must not fire walk-away before 4 s edge dwell at t=$t", departure)
+        }
+        assertEquals(ApproachArrival.Departure("009", needsReport = true), departure)
     }
 }

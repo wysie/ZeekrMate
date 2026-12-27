@@ -315,6 +315,7 @@ class ProximityService : Service() {
 
             val probe = probedVin != key && offload
             val connect = needsKeyConnection(radio.state.value, offload, probe, deps.motion.state.value, radio.carInRange)
+            val connectStartedAt = if (connect && radio.bluetoothAvailable) SystemClock.elapsedRealtime() else 0L
             if (connect && radio.bluetoothAvailable) {
                 if (probe) probedVin = key
                 Logx.d("svc", "keep-alive: " + when {
@@ -327,17 +328,24 @@ class ProximityService : Service() {
             val listening = !offload || ensurePresenceArmed(deps)
             // Wait for an async connect/scan we just started to settle BEFORE applying the retry
             // backoff — otherwise the 8 s delay elapses during a 20 s scan and retries fire at 0 ms.
+            // Also watch scanMissing so a controller-dropped presence scan re-arms immediately.
             var backoffMs = if (!listening) RECONNECT_INTERVAL_MS else 0L
             if (connect && radio.bluetoothAvailable) {
                 val settled = if (radio.state.value.idle) {
                     radio.state.value
                 } else {
-                    combine(policyChanged, radio.state) { changed, state ->
-                        if (changed) null else state
+                    combine(policyChanged, radio.state, if (offload) scanMissing else flowOf(false)) { changed, state, missing ->
+                        if (changed || missing) null else state
                     }.first { it == null || it.idle || it == DkBleManager.State.SESSION_READY }
                 }
                 if (settled == null) continue
-                if (settled.idle) backoffMs = RECONNECT_INTERVAL_MS
+                backoffMs = if (settled.idle) {
+                    RECONNECT_INTERVAL_MS
+                } else {
+                    // Throttle short sessions (< 8 s) that authenticate and immediately drop.
+                    val elapsed = (SystemClock.elapsedRealtime() - connectStartedAt).coerceAtLeast(0L)
+                    maxOf(backoffMs, (RECONNECT_INTERVAL_MS - elapsed).coerceAtLeast(0L))
+                }
             }
             // Wake on actionable events only. A healthy session or an armed scanner waiting for
             // the car needs no periodic check. Back off after a failed scan/connection.
