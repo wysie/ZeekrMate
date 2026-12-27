@@ -172,6 +172,14 @@ internal class ApproachVehicleCheck(
         val freshCloudCheck = checkedAt != null &&
             now - checkedAt in -BluetoothLockReading.MAX_FUTURE_SKEW_MS..SLEEPING_CHECK_MAX_AGE_MS &&
             (waitingSince == null || checkedAt >= waitingSince)
+        // The 009 pushes 0x0121 on connect and whenever lock state changes, then stays silent while
+        // nothing changes. If this BLE session received a fresh locked reading on receipt and stayed
+        // continuously locked throughout the walk-in from far (with no cloud contradiction and no
+        // active status wait), trust it offline even after the 60 s report-age cutoff.
+        val continuousLockedBle = waitingSince == null && bleLockedThroughout &&
+            entry != null && lock != null && lock.locked &&
+            lock.freshAt(entry.receivedAtMs) &&
+            now >= entry.receivedAtMs - BluetoothLockReading.MAX_FUTURE_SKEW_MS
         val sleepingParkedLocked = bleLockedThroughout && freshCloudCheck &&
             entry != null && lock != null && lock.locked &&
             lock.freshAt(entry.receivedAtMs) &&
@@ -192,9 +200,10 @@ internal class ApproachVehicleCheck(
             open == true -> State.DOOR_OPEN
             !reachedDoor -> State.NO_APPROACH
             locked == false -> State.INCOMPLETE
-            // A complete, fresh Bluetooth report authorizes unlock offline unless a recent cloud
-            // report contradicts it (moving, unlocked, open door, or powered on without valid speed=0).
-            freshBluetooth && !speedBlocksBle -> State.BLE_LOCKED
+            // A complete, fresh (or continuously locked since receipt) Bluetooth report authorizes
+            // unlock offline unless a recent cloud report contradicts it (moving, unlocked, open
+            // door, or powered on without valid speed=0).
+            (freshBluetooth || continuousLockedBle) && !speedBlocksBle -> State.BLE_LOCKED
             // The 009 can stay silent until a lock changes. Require one complete, newer
             // vehicle report. Never combine partial readings or use the phone's check time.
             report?.error == null && stationary && at > lock.reportedAtMs && open == false &&

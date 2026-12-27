@@ -983,7 +983,8 @@ class ApproachControllerTest {
         advanceTimeBy(4_500)
         val afterBurst = samples
         advanceTimeBy(30_000)
-        assertTrue(samples - afterBurst <= 11)
+        // Moving far-approach polling is capped at 1 s (~30 samples in 30 s) instead of 200 ms (~150).
+        assertTrue(samples - afterBurst <= 32)
         assertTrue(writes.isEmpty())
         assertEquals(0, statusReads)
     }
@@ -1069,9 +1070,9 @@ class ApproachControllerTest {
             signal = level
             advanceTimeBy(200)
         }
-        // The first crossing starts the check. The new report is followed
-        // by a fresh close reading before any write.
-        assertEquals(listOf(7_200L), writes)
+        // The first crossing starts the check. Because active 200 ms polling ran during the wait,
+        // the next fresh close reading immediately unlocks without discarding an extra cycle.
+        assertEquals(listOf(7_000L), writes)
         assertEquals(1, zoneChecks)
         dashboard.value = parkedReport(age = 3_181)
         advanceTimeBy(12_000)
@@ -1755,7 +1756,8 @@ class ApproachControllerTest {
         }
         walkToDoor(stop = false)
         advanceTimeBy(1_500)
-        assertEquals(1, statusReads)
+        // Continuously locked BLE session (fresh on receipt, walked in from far) unlocks offline.
+        assertEquals(0, statusReads)
         assertEquals(1, writes.size)
     }
 
@@ -1970,7 +1972,53 @@ class ApproachControllerTest {
         signal = -58
         assertTrue(controller.onScreenOn())
         advanceTimeBy(1_500)
+        assertEquals(0, statusReads)
+        assertEquals(1, writes.size)
+    }
+
+    @Test fun replay20261227At140423ActivePollWaitDoesNotDiscardLiveDoorReading() = exercise(initialAge = 118_522) {
+        // Exact replay of 14:04:20..14:04:24 with a stale-on-receipt BLE lock forcing a cloud wait:
+        // -76 -> -69 -> -67 -> -64 (ema=-65 starts 215 ms cloud wait) -> live poll at +200 ms (-63)
+        // -> cloud replies at +215 ms -> next live poll at +400 ms (-65, ema=-64) MUST unlock
+        // immediately instead of being discarded by afterReport before the -67 dip.
+        readStatus = {
+            delay(215)
+            parkedReport(age = 2_250)
+        }
+        signal = -76
+        advanceTimeBy(3_000)
+        for (level in listOf(-69, -69, -67, -64)) {
+            signal = level
+            advanceTimeBy(200)
+        }
+        // Cloud wait started at the -64 crossing; +200 ms live poll sees -63, cloud replies at +215 ms.
+        signal = -63
+        advanceTimeBy(200)
+        // First sample after cloud reply is still at the door (-65, ema=-64).
+        signal = -65
+        advanceTimeBy(200)
+        // Subsequent 1 dB dip (-67) — in 0.4.72/0.4.73 discarding the -65 above missed the unlock.
+        signal = -67
+        advanceTimeBy(800)
         assertEquals(1, statusReads)
         assertEquals(1, writes.size)
+    }
+
+    @Test fun replay20261227At145617BriskApproachWakesTo200msOnRawRssiJump() = exercise(initialAge = 2_000, parked = true) {
+        // Replay 14:56:14..14:56:21: walking in from -85 -> raw jump to -76 must immediately enter
+        // 200 ms tracking instead of sleeping 3 s while EMA is still -80.
+        signal = -85
+        advanceTimeBy(6_000)
+        val beforeJump = currentTime
+        signal = -76
+        advanceTimeBy(200)
+        signal = -65
+        advanceTimeBy(200)
+        signal = -64
+        advanceTimeBy(600)
+        assertEquals(1, writes.size)
+        assertTrue("Expected fast unlock (< 1.2 s after -76 jump), got ${writes.single() - beforeJump} ms",
+            writes.single() - beforeJump <= 1_200L)
+        assertEquals(0, statusReads)
     }
 }

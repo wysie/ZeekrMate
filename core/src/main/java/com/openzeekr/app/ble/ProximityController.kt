@@ -210,6 +210,7 @@ class ProximityController(
 
     // ---- action gate ----
     private var lastTriggerMs = 0L
+    private var lastSampleTick = 0L
     private var approachDeferUntil = 0L
     private var watchGeneration = 0L
     private val handedOver get() = WearLinkArbiter.linkSuspended.value || watchGeneration != WearLinkArbiter.generation.value
@@ -261,6 +262,7 @@ class ProximityController(
         pendingDepartureVin = null; linkLostAtMs = 0L
         sentryArmedThisLock = false
         gattEma = null; rssiNullStreak = 0
+        lastSampleTick = 0L
         steadyRef = null; steadySinceMs = 0L
         farAsleep = false; nearRefDist = null; nearStillSinceMs = 0L
         stillIdling = false; stillIdleSinceTick = 0L; wokeFromStill = false; lastCadence = ""; nextIntervalMs = MONITOR_MID_MS
@@ -745,6 +747,7 @@ class ProximityController(
                 cloudLockSafetyNet("walk-away ($reason)", dropped)
             }
             gattEma = null
+            lastSampleTick = 0L
             steadyRef = null; steadySinceMs = 0L; lastCadence = ""
             rssiNullStreak = 0
             _state.value = _state.value.copy(
@@ -860,13 +863,22 @@ class ProximityController(
         )
 
         val now = System.currentTimeMillis()
+        val tick = android.os.SystemClock.elapsedRealtime()
+        lastSampleTick = tick
 
         // RSSI-steadiness anchor — the FAR "still" signal ONLY on devices with no motion sensor at all.
         val ref = steadyRef
         if (ref == null || kotlin.math.abs(smoothed - ref) > STEADY_BAND_DB) { steadyRef = smoothedD; steadySinceMs = now }
         val steady = now - steadySinceMs >= STEADY_HOLD_MS
 
-        val near = dist < NEAR_DIST_M || smoothed >= unlockThresh - 10
+        // Switch straight to 200 ms tracking when raw RSSI enters approach range or jumps strongly
+        // upward while walking toward a locked car — don't sleep through a brisk walk waiting for
+        // the slower EMA to catch up.
+        val rawApproachingNear = !armedUnlocked && (
+            rssi >= unlockThresh - RAW_NEAR_APPROACH_BAND_DB ||
+            (delta >= APPROACH_JUMP_MIN_DB && rssi >= unlockThresh - APPROACH_JUMP_FLOOR_DB)
+        )
+        val near = dist < NEAR_DIST_M || smoothed >= unlockThresh - 10 || rawApproachingNear
         // Outside a new connection or a pending action, STILL normally sleeps in idleUntilWalking.
         //   NEAR (< 6 m, engaged): wakelock HELD. Poll eases 200 → 500 → 1000 ms the longer you hold
         //     the same distance (within NEAR_STILL_BAND_M); any real move resets it to 200 ms.
@@ -899,13 +911,12 @@ class ProximityController(
                     nextIntervalMs = if (steady) MONITOR_STILL_NOSENSOR_MS else blindInterval(dist)
                 }
                 motion.state.value == MotionMonitor.Motion.MOVING -> {
-                    // Walking with the car in range: approach / walk-away. Poll at dist / walking-speed but
-                    // CAPPED at MONITOR_APPROACH_MAX_MS — the raw formula (e.g. ~18 s at 25 m) is way too
-                    // coarse to track the RSSI rising through NEAR or to notice the marginal link dropping
-                    // at range (both cost a missed unlock).
+                    // Walking with the car in range: approach / walk-away. Poll at dist / walking-speed
+                    // capped at MONITOR_APPROACH_MAX_MS so we never sleep 3 s through a brisk walk-in
+                    // or miss a marginal link drop.
                     _wakeLockNeeded.value = true; farAsleep = false
                     nextIntervalMs = (dist / WALK_SPEED_MPS * 1000.0).toLong()
-                        .coerceIn(MONITOR_BLIND_MIN_MS, MONITOR_APPROACH_MAX_MS)
+                        .coerceIn(MONITOR_APPROACH_MIN_MS, MONITOR_APPROACH_MAX_MS)
                 }
                 motion.requiresMotionFallback && armedUnlocked -> {
                     _wakeLockNeeded.value = true
@@ -925,7 +936,6 @@ class ProximityController(
             if (zone == Zone.FAR || cfg.proximityExclusionZones.isEmpty()) firstNearZoneSample = true
         } else if (nearZoneJob?.isActive != true && (firstNearZoneSample || now - lastNearZoneCheckMs >= NEAR_ZONE_CHECK_MS)) {
             lastNearZoneCheckMs = now
-            val tick = android.os.SystemClock.elapsedRealtime()
             val requestFix = firstNearZoneSample && lastEntryLookupMs?.let { tick - it < NEAR_ENTRY_COOLDOWN_MS } != true
             firstNearZoneSample = false
             if (requestFix) lastEntryLookupMs = tick
@@ -933,7 +943,6 @@ class ProximityController(
             nearZoneJob = scope.launch { parkedZone(check) }
         }
 
-        val tick = android.os.SystemClock.elapsedRealtime()
         val cooling = lastTriggerMs != 0L && tick - lastTriggerMs < ACTION_COOLDOWN_MS
         val ready = ble.state.value == DkBleManager.State.SESSION_READY
         val blocked = handedOver || lockJob?.isActive == true || !ready
@@ -1205,10 +1214,14 @@ class ProximityController(
                 Logx.d("prox", "approach status wait ended ($status) after ${APPROACH_REPORT_WAIT_MS - remaining()}ms")
                 if (!approachUnlock.wanted) return@start
                 if (status.confirmsApproach) {
-                    // pollRemoteRssi returns the previous callback. Discard the
-                    // first sample and require a close reading from after the report.
+                    // pollRemoteRssi returns the previous callback. When the phone was idle during
+                    // the wait, discard the first (potentially pre-wait) sample and require a fresh
+                    // close reading. When actively polling during a fast wait, the buffer was already
+                    // drained during the wait — don't discard the next live door reading.
+                    val sampledDuringWait = lastSampleTick > started &&
+                        android.os.SystemClock.elapsedRealtime() - lastSampleTick <= MONITOR_NEAR_MID_MS
                     motionWake?.complete(Unit)
-                    if (!approachUnlock.awaitReturnSignal(remaining(), afterReport = true)) {
+                    if (!approachUnlock.awaitReturnSignal(remaining(), afterReport = !sampledDuringWait)) {
                         if (approachUnlock.wanted) canUnlock(UnlockState.NO_APPROACH)
                         return@start
                     }
@@ -1831,8 +1844,12 @@ class ProximityController(
         // FAR (≥ 6 m): poll interval = dist / WALK_SPEED_MPS, clamped; wakelock held only while a sensor
         // says MOVING (bounded by the 5× walk-time backstop), released to sleep otherwise.
         private const val WALK_SPEED_MPS = 1.4           // avg human walking speed
-        private const val MONITOR_BLIND_MIN_MS = 2_000L  // clamp floor: don't hammer when almost at the car
-        private const val MONITOR_APPROACH_MAX_MS = 3_000L // ceiling WHILE MOVING: track the walk + catch drops
+        private const val MONITOR_BLIND_MIN_MS = 2_000L   // no-sensor clamp floor
+        private const val MONITOR_APPROACH_MIN_MS = 500L  // moving far-approach floor
+        private const val MONITOR_APPROACH_MAX_MS = 1_000L // ceiling WHILE MOVING: track the walk + catch drops without 3 s blind gaps
+        private const val RAW_NEAR_APPROACH_BAND_DB = 12   // raw RSSI within 12 dB of unlockThresh enters 200 ms tracking immediately
+        private const val APPROACH_JUMP_MIN_DB = 5.0       // upward RSSI jump while approaching enters 200 ms tracking immediately
+        private const val APPROACH_JUMP_FLOOR_DB = 16      // ignore noisy jumps far away (e.g. -95 -> -88)
         private const val MONITOR_STILL_NOSENSOR_MS = 30_000L // clamp ceiling / no-sensor idle
         private const val FAR_SLEEP_SAFETY_MS = 60_000L  // loose re-check if the sensor never fires
         private const val STILL_IDLE_SAFETY_MS = 10 * 60_000L // STILL idle: re-check this rarely (no wakelock)

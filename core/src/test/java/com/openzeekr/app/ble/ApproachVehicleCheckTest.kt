@@ -511,12 +511,23 @@ class ApproachVehicleCheckTest {
                 .state(Stage.BEFORE_SEND, staleOnReceipt, sleeping(), true, now, 2000, bleLockedThroughout = true),
         )
         assertEquals(
-            State.WAITING_FOR_STATUS,
+            State.BLE_LOCKED,
             check.state(Stage.CHECK, entry, sleeping(checkedAge = 16_000), true, now, 2000, bleLockedThroughout = true),
         )
         assertEquals(
             State.WAITING_FOR_STATUS,
             check.state(Stage.RECHECK, entry, sleeping(checkedAge = 500), true, now, 2000, waitingSince = now - 200, bleLockedThroughout = true),
+        )
+        // A contradicting recent cloud reading (e.g., powered-on or unlocked) still overrides
+        // the offline continuous-BLE fast path.
+        assertEquals(
+            State.WAITING_FOR_STATUS,
+            check.state(
+                Stage.CHECK,
+                entry,
+                approachReport(vin, now, age = 500, speed = null, engine = "engine-running"),
+                true, now, 2000, bleLockedThroughout = true,
+            ),
         )
         for (invalid in listOf(
             sleeping().copy(error = "timeout"),
@@ -529,7 +540,7 @@ class ApproachVehicleCheckTest {
             sleeping(doors = { copy(electricParkBrakeStatus = "1", doorOpenStatusDriver = "1") }),
         )) {
             assertFalse(
-                check.state(Stage.BEFORE_SEND, entry, invalid, true, now, 2000, bleLockedThroughout = true).confirmsApproach,
+                check.state(Stage.BEFORE_SEND, entry, invalid, true, now, 2000, waitingSince = now - 200, bleLockedThroughout = true).confirmsApproach,
             )
         }
         assertEquals(
