@@ -175,6 +175,8 @@ class ProximityController(
     // The notification receiver and this controller both run on the application main thread.
     private class RelockWatch(val id: String, val vin: String, val job: Job)
     private var relockWatch: RelockWatch? = null
+    /** Panels observed open per VIN that have not yet been explicitly confirmed closed (or locked/in-use). */
+    private val unresolvedOpenPanels = mutableMapOf<String, MutableSet<String>>()
 
     /** Cancel only this door-close retry. Never unlock, or change the auto-lock preference. */
     internal fun stopRelockWatch(id: String): Boolean {
@@ -258,6 +260,7 @@ class ProximityController(
         reconnectJob?.cancel(); reconnectJob = null
         lockFollowUp.cancel()
         cancelRelockWatch()
+        unresolvedOpenPanels.clear()
         nearZoneJob?.cancel(); nearZoneJob = null
         firstNearZoneSample = true; lastNearZoneCheckMs = 0L; lastEntryLookupMs = null
         walkAwaySession.reset()
@@ -320,8 +323,10 @@ class ProximityController(
         val activeApproach = approachUnlock.active && approachUnlock.wanted && approachUnlock.vin == vin
         val activeDeparture = departureCheck?.isActive == true && store.current().vin == vin
         val activeWatch = hasActiveRelockWatch(vin)
-        if (store.current().vin == vin && (ble.session.establishedVin == vin || activeApproach)) {
-            approachPath.reset()
+        val sameVin = store.current().vin == vin
+        if (sameVin) {
+            unresolvedOpenPanels.remove(vin)
+            if (ble.session.establishedVin == vin || activeApproach) approachPath.reset()
         }
         if (activeApproach) {
             history.manualOverride()
@@ -338,8 +343,12 @@ class ProximityController(
         if (activeWatch) {
             if (!activeApproach && !activeDeparture) history.manualOverride()
             cancelRelockWatch()
-            lockFollowUp.cancel()
             Logx.d("prox", "manual door command superseded relock watch")
+        }
+        if (sameVin) {
+            // Invalidate any in-flight verification or stale connected-lock follow-up so a delayed
+            // cloud readback cannot start a relock watch or suppress a later walk-away after manual override.
+            lockFollowUp.cancel()
         }
     }
 
@@ -352,10 +361,9 @@ class ProximityController(
         if (manual) {
             history.manualOverride()
             departureCheck?.cancel()
-            if (hasActiveRelockWatch(vin)) {
-                cancelRelockWatch()
-                lockFollowUp.cancel()
-            }
+            unresolvedOpenPanels.remove(vin)
+            cancelRelockWatch()
+            lockFollowUp.cancel()
         }
         approachPath.reset()
         approachUnlock.cancel()
@@ -437,12 +445,20 @@ class ProximityController(
                     }
                     if (motion.inVehicle.value && arrival.onInVehicle(vin)) {
                         approachPath.reset()
-                        if (hasActiveRelockWatch(vin)) {
-                            cancelRelockWatch()
-                            lockFollowUp.cancel()
-                        }
+                        unresolvedOpenPanels.remove(vin)
+                        cancelRelockWatch()
+                        lockFollowUp.cancel()
                         Logx.d("prox", "in-vehicle motion detected; holding until departure")
                     }
+                }
+            }
+            if (motion.inVehicle.value) {
+                val watchVin = relockWatch?.takeIf { it.job.isActive }?.vin
+                if (watchVin != null) {
+                    unresolvedOpenPanels.remove(watchVin)
+                    cancelRelockWatch()
+                    lockFollowUp.cancel()
+                    Logx.d("prox", "in-vehicle motion detected; cancelling relock watch")
                 }
             }
             if (linkState == DkBleManager.State.SESSION_READY && linkLostAtMs != 0L) {
@@ -722,6 +738,8 @@ class ProximityController(
     private fun observeSeparateUnlock(vin: String, reading: BluetoothLockReading?, now: Long) {
         if (arrival.waitingForDepartureVin != vin || !lockEnabled(vin)) return
         if (arrival.observeUnlockAfterLock(vin, reading, now)) {
+            unresolvedOpenPanels.remove(vin)
+            lockFollowUp.cancel()
             Logx.d("prox", "new Bluetooth unlock after separate lock; check parked state on departure")
         }
     }
@@ -1124,13 +1142,19 @@ class ProximityController(
             val now = System.currentTimeMillis()
             val state = ApproachVehicleCheck.departureState(vin, response, proximitySnapshot.value, now,
                 lastLockAt = lockFollowUp.connectedLockFor(vin)?.acceptedAt)
-            if (state == ApproachVehicleCheck.State.DOOR_OPEN) {
+            val cloudLock = response?.status?.walkAwayLockState(0L, now)
+            val stillOpen = if (state == ApproachVehicleCheck.State.UNLOCKED && cloudLock != null) {
+                updateUnresolvedOpenPanels(vin, cloudLock)
+            } else emptySet()
+            if (state == ApproachVehicleCheck.State.DOOR_OPEN || stillOpen.isNotEmpty()) {
                 if (hasActiveRelockWatch(vin)) {
                     Logx.d("prox", "walk-away deferred (DOOR_OPEN) - relock watch already active")
                     return@launch
                 }
-                val openState = response?.status?.walkAwayLockState(0L, now)
-                    ?: LockState(locked = false, openParts = listOf("door"))
+                val baseOpen = cloudLock ?: LockState(locked = false, openParts = listOf("door"))
+                val trackedOpen = updateUnresolvedOpenPanels(vin, baseOpen)
+                val openParts = (baseOpen.openParts + trackedOpen).distinct().ifEmpty { listOf("door") }
+                val openState = baseOpen.copy(openParts = openParts)
                 Logx.w("prox", "walk-away deferred (DOOR_OPEN: ${openState.openParts.joinToString()}) -> watch-and-relock")
                 arrival.onDeparture()
                 sentryArmedThisLock = false
@@ -1139,7 +1163,7 @@ class ProximityController(
                 connected.watchingDoors = true
                 val activity = history.begin(vin, Trigger.WALK_AWAY)
                 val since = response?.status?.updateTime ?: now
-                startRelockWatch("walk-away-lock", vin, openState, since, departure, activity)
+                startRelockWatch("walk-away-lock", vin, openState, since, departure, activity, connected)
                 return@launch
             }
             if (state != ApproachVehicleCheck.State.UNLOCKED) {
@@ -1147,14 +1171,18 @@ class ProximityController(
                 val age = response?.status?.updateTime?.let { now - it }
                 Logx.d("prox", "walk-away skipped ($state, report age ms=$age)")
                 if (state == ApproachVehicleCheck.State.PARKED_LOCKED) {
+                    unresolvedOpenPanels.remove(vin)
                     // Confirmed parked and locked while away from the door: release any prior
                     // departure hold so the next walk back can approach-unlock normally.
                     if (_state.value.zone != Zone.NEAR) arrival.onDeparture()
-                } else if (state != ApproachVehicleCheck.State.IN_USE) {
+                } else if (state == ApproachVehicleCheck.State.IN_USE) {
+                    unresolvedOpenPanels.remove(vin)
+                } else {
                     showUnconfirmedLock(vin, now)
                 }
                 return@launch
             }
+            unresolvedOpenPanels.remove(vin)
             arrival.onDeparture()
             sentryArmedThisLock = false
             startLockLoop("walk-away-lock", vin, openReturnWindow = true)
@@ -1431,7 +1459,7 @@ class ProximityController(
                 if (ble.state.value != DkBleManager.State.SESSION_READY &&
                     !awaitState(setOf(DkBleManager.State.SESSION_READY), LOCK_SESSION_WAIT_MS)) {
                     // No live session this round — kick a reconnect to the known car and try the next attempt.
-                    if (!ble.reconnectLast()) runCatching { ble.connect(null) }
+                    if (!ble.reconnectLast(background = true)) runCatching { ble.connect(null, background = true) }
                     continue
                 }
                 if (skipForExclusionZone(reason)) { activity?.finish(Outcome.EXCLUDED); return@launch }
@@ -1529,16 +1557,23 @@ class ProximityController(
                     showUnconfirmedLock(vin, sentAt)
                 }
                 st.locked -> {
+                    unresolvedOpenPanels.remove(vin)
                     activity?.finish(Outcome.LOCK_VERIFIED)
                     connected?.verifiedAt = System.currentTimeMillis()
                     Logx.d("prox", "$reason: lock verified LOCKED")
                     _state.value = _state.value.copy(lastAction = "$reason · locked ✓")
                     fireWalkAwayLocked(reason, vin)
                 }
+                st.inUse || motion.inVehicle.value -> {
+                    unresolvedOpenPanels.remove(vin)
+                    if (connected != null) lockFollowUp.finishConnectedLock(connected)
+                    activity?.finish(Outcome.IN_USE)
+                    Logx.d("prox", "$reason: vehicle in use during lock verify - skipping relock")
+                }
                 else -> {
                     Logx.w("prox", "$reason: verify says NOT locked (open: ${st.openParts.joinToString().ifEmpty { "none" }}) -> watch-and-relock")
                     connected?.watchingDoors = true
-                    startRelockWatch(reason, vin, st, sentAt, departure, activity)
+                    startRelockWatch(reason, vin, st, sentAt, departure, activity, connected)
                 }
             }
         }
@@ -1553,29 +1588,63 @@ class ProximityController(
     private fun hasActiveRelockWatch(vin: String) =
         relockWatch?.let { it.vin == vin && it.job.isActive } == true
 
+    private fun updateUnresolvedOpenPanels(vin: String, state: LockState): Set<String> {
+        if (state.locked || state.inUse) {
+            unresolvedOpenPanels.remove(vin)
+            return emptySet()
+        }
+        val pending = unresolvedOpenPanels.getOrPut(vin) { linkedSetOf() }
+        pending += state.openParts
+        pending.removeAll { part -> part !in state.openParts && part !in state.unknownParts }
+        if (pending.isEmpty()) unresolvedOpenPanels.remove(vin)
+        return pending.toSet()
+    }
+
     private fun startRelockWatch(
         reason: String, vin: String, initial: LockState, sentAt: Long,
         verification: Job, activity: AutomaticKeyHistory.Attempt?,
+        connected: WalkAwayFollowUp.ConnectedLock? = null,
     ) {
         if (!verification.isActive || relockWatch?.job?.isActive == true) return
+        if (initial.inUse || motion.inVehicle.value) {
+            unresolvedOpenPanels.remove(vin)
+            if (connected != null) lockFollowUp.finishConnectedLock(connected)
+            activity?.finish(Outcome.IN_USE)
+            clearLockAlert()
+            Logx.d("prox", "$reason: vehicle in use before watch start - skipping relock")
+            return
+        }
         val id = java.util.UUID.randomUUID().toString()
         val retryJob = scope.launch(verification, start = CoroutineStart.LAZY) {
             val wl = acquireRelockWakelock()
             try {
                 unconfirmedAlert = null
-                activity?.report(if (initial.anyOpen) Outcome.DOOR_OPEN else Outcome.STILL_UNLOCKED)
-                notifyNotLocked(initial, id)
+                val initialPending = updateUnresolvedOpenPanels(vin, initial)
+                val initialEffective = if (initialPending.size > initial.openParts.size) {
+                    initial.copy(openParts = (initial.openParts + initialPending).distinct())
+                } else initial
+                activity?.report(if (initialEffective.anyOpen) Outcome.DOOR_OPEN else Outcome.STILL_UNLOCKED)
+                notifyNotLocked(initialEffective, id)
                 _state.value = _state.value.copy(
-                    lastAction = "$reason · not locked (${initial.openParts.joinToString().ifEmpty { "retrying" }})")
+                    lastAction = "$reason · not locked (${initialEffective.openParts.joinToString().ifEmpty { "retrying" }})")
                 val deadline = android.os.SystemClock.elapsedRealtime() + RELOCK_WATCH_MS
                 var since = sentAt
                 // Track previously open panels until explicitly confirmed closed (not merely missing/unknown).
-                val pendingOpen = initial.openParts.toMutableSet()
-                var st: LockState? = initial
+                val pendingOpen = initialPending.toMutableSet()
+                var st: LockState? = initialEffective
                 while (isActive && android.os.SystemClock.elapsedRealtime() < deadline) {
                     if (!lockEnabled(vin)) { clearLockAlert(); return@launch }
+                    if (st?.inUse == true || motion.inVehicle.value) {
+                        Logx.d("prox", "$reason: vehicle in use (watch) - aborting relock")
+                        unresolvedOpenPanels.remove(vin)
+                        if (connected != null) lockFollowUp.finishConnectedLock(connected)
+                        activity?.finish(Outcome.IN_USE)
+                        clearLockAlert()
+                        return@launch
+                    }
                     val retry = st?.anyOpen == false && pendingOpen.isEmpty()
                     if (skipForExclusionZone("$reason relock")) {
+                        if (connected != null) lockFollowUp.finishConnectedLock(connected)
                         activity?.finish(Outcome.EXCLUDED)
                         notifyLockAlert("Auto-lock paused", "Lock the car manually if needed.", null)
                         return@launch
@@ -1587,19 +1656,34 @@ class ProximityController(
                         if (relock(reason, vin)) since = attemptedAt
                         else notifyLockAlert("Lock unconfirmed", "Checking the car before trying again.", id)
                     }
-                    delay(RELOCK_POLL_MS)
+                    if (withTimeoutOrNull(RELOCK_POLL_MS) { motion.inVehicle.first { it } } == true) {
+                        Logx.d("prox", "$reason: in-vehicle motion detected (watch) - aborting relock")
+                        unresolvedOpenPanels.remove(vin)
+                        if (connected != null) lockFollowUp.finishConnectedLock(connected)
+                        activity?.finish(Outcome.IN_USE)
+                        clearLockAlert()
+                        return@launch
+                    }
                     st = cloudLockState(vin, since)
                     ensureActive()
                     if (!lockEnabled(vin)) { clearLockAlert(); return@launch }
                     if (st == null) continue
-                    if (st.inUse) {
+                    if (st.inUse || motion.inVehicle.value) {
                         Logx.d("prox", "$reason: vehicle now in use (watch) - aborting relock")
+                        unresolvedOpenPanels.remove(vin)
+                        if (connected != null) lockFollowUp.finishConnectedLock(connected)
                         activity?.finish(Outcome.IN_USE)
                         clearLockAlert()
                         return@launch
                     }
                     if (st.locked) {
                         Logx.d("prox", "$reason: car now LOCKED (watch) - done")
+                        unresolvedOpenPanels.remove(vin)
+                        connected?.apply {
+                            watchingDoors = false
+                            acceptedAt = since
+                            verifiedAt = System.currentTimeMillis()
+                        }
                         unconfirmedAlert = null
                         activity?.finish(Outcome.LOCK_VERIFIED)
                         notifyLocked()
@@ -1608,8 +1692,9 @@ class ProximityController(
                         return@launch
                     }
                     val current = st
-                    pendingOpen += current.openParts
-                    pendingOpen.removeAll { part -> part !in current.openParts && part !in current.unknownParts }
+                    val updated = updateUnresolvedOpenPanels(vin, current)
+                    pendingOpen.clear()
+                    pendingOpen += updated
                     val effectiveOpen = (current.openParts + pendingOpen).distinct()
                     st = if (effectiveOpen.size != current.openParts.size) current.copy(openParts = effectiveOpen) else current
                     notifyNotLocked(st, id)   // update which parts are still open
@@ -1640,7 +1725,7 @@ class ProximityController(
     /** Try BLE and then cloud. Return false if an exclusion zone stops the retry. */
     private suspend fun relock(reason: String, vin: String): Boolean {
         currentCoroutineContext().ensureActive()
-        if (!lockEnabled(vin)) return false
+        if (!lockEnabled(vin) || motion.inVehicle.value) return false
         val bleOk = ble.state.value == DkBleManager.State.SESSION_READY &&
             catchingFailure {
                 Logx.d("ctl", "event=COMMAND_REQUEST source=RELOCK action=LOCK transport=bluetooth")
@@ -1652,7 +1737,7 @@ class ProximityController(
             Logx.d("prox", "$reason: relock via BLE -> confirmed")
             return true
         }
-        if (skipForExclusionZone("$reason relock fallback") || !lockEnabled(vin)) return false
+        if (skipForExclusionZone("$reason relock fallback") || !lockEnabled(vin) || motion.inVehicle.value) return false
         currentCoroutineContext().ensureActive()
         Logx.d("ctl", "event=COMMAND_REQUEST source=RELOCK action=LOCK transport=cloud")
         val cloud = catchingFailure { cloudLock(vin) }.getOrDefault(false)
@@ -1741,7 +1826,7 @@ class ProximityController(
                 connected?.awaitVerification(sending)
                 if (!stillAway() || (connected != null && skipForExclusionZone("$reason verification"))) return@launch
                 if (hasActiveRelockWatch(vin) || connected?.watchingDoors == true) {
-                    if (!hasActiveRelockWatch(vin) && connected != null) lockFollowUp.finishConnectedLock(connected)
+                    if (connected != null) lockFollowUp.finishConnectedLock(connected)
                     return@launch
                 }
                 val since = connected?.acceptedAt ?: lostAt
@@ -1761,6 +1846,7 @@ class ProximityController(
                     if (state == null && !connected.needsCloudFallbackAfterUnknown(lostAt)) return@launch
                 }
                 if (locked == true) {
+                    unresolvedOpenPanels.remove(vin)
                     // Decisive walk-away monitor line: the car was ALREADY locked by the time the link
                     // dropped, so the car-side auto-lock (or a prior lock) handled it and the cloud
                     // backstop is not needed. This is what confirms the car-side auto-lock fired.
@@ -1773,10 +1859,26 @@ class ProximityController(
                     fireWalkAwayLocked(reason, vin)   // the car is locked on walk-away: arm Sentry if opted in
                     return@launch
                 }
-                if (connected?.acceptedAt != null && state != null) {
-                    // A current unlocked report resumes door-aware retries on this departure.
-                    startRelockWatch(reason, vin, state, since, coroutineContext.job, history.begin(vin, Trigger.LINK_LOSS))
+                val snapshotInUse = connected == null && state == null &&
+                    ApproachVehicleCheck.departureState(
+                        vin, proximitySnapshot.value, proximitySnapshot.value, System.currentTimeMillis(),
+                    ) == ApproachVehicleCheck.State.IN_USE
+                if (motion.inVehicle.value || state?.inUse == true || snapshotInUse) {
+                    unresolvedOpenPanels.remove(vin)
+                    history.begin(vin, Trigger.LINK_LOSS)?.finish(Outcome.IN_USE)
+                    Logx.d("prox", "$reason: vehicle in use on link loss - skipping cloud lock")
                     return@launch
+                }
+                if (state != null) {
+                    val stillOpen = updateUnresolvedOpenPanels(vin, state)
+                    if (connected?.acceptedAt != null || stillOpen.isNotEmpty()) {
+                        val watchState = if (stillOpen.size > state.openParts.size) {
+                            state.copy(openParts = (state.openParts + stillOpen).distinct())
+                        } else state
+                        // A current unlocked report with prior lock or open panels resumes door-aware retries.
+                        startRelockWatch(reason, vin, watchState, since, coroutineContext.job, history.begin(vin, Trigger.LINK_LOSS))
+                        return@launch
+                    }
                 }
                 if (connected == null && state == null &&
                     dropped.distantLockedOnly(System.currentTimeMillis(), proximitySnapshot.value)) {
@@ -1830,7 +1932,7 @@ class ProximityController(
         awaitState(setOf(DkBleManager.State.IDLE, DkBleManager.State.ERROR), RESET_SETTLE_MS)
         currentCoroutineContext().ensureActive()
         if (parkedInside.value || handedOver) return
-        if (!ble.reconnectLast()) runCatching { ble.connect(null) }
+        if (!ble.reconnectLast(background = true)) runCatching { ble.connect(null, background = true) }
         awaitState(setOf(DkBleManager.State.SESSION_READY), RESET_RECONNECT_MS)
     }
 

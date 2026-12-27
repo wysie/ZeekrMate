@@ -332,7 +332,7 @@ class ProximityService : Service() {
             var backoffMs = if (!listening) RECONNECT_INTERVAL_MS else 0L
             if (connect && radio.bluetoothAvailable) {
                 var policyBroke = false
-                var watchMissing = offload
+                var watchMissing = offload && listening
                 var settled: DkBleManager.State? = null
                 while (settled == null) {
                     val current = radio.state.value

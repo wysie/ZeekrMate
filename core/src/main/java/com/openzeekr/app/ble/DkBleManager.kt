@@ -902,7 +902,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
     @Synchronized
     private fun connectDevice(match: Candidate, fromCache: Boolean): Boolean {
         if (!parkedKey.allowLink || credential?.vin != match.vin) {
-            disconnect()
+            disconnect(preserveRangeHint = credential?.vin == match.vin)
             return false
         }
         // Only the owner of an actual client may publish CONNECTING. In particular, a rejected
@@ -1173,7 +1173,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
     private suspend fun setupNotificationsAndEstablish(g: BluetoothGatt) {
         try {
             if (g !== gatt) return
-            if (!parkedKey.allowLink) return failSetup(g, "Digital key paused")
+            if (!parkedKey.allowLink) return disconnect(preserveRangeHint = true)
             // Calibration is the only flow that requires a link-layer bond.
             runCatching { clearBond(g.device, "connect cleanup") }
             val primary = chNotify1 ?: return failSetup(g, "DK characteristics missing")

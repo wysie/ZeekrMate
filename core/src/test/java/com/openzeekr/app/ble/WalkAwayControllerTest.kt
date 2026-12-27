@@ -40,7 +40,9 @@ class WalkAwayControllerTest {
     private var bluetoothLocks = 0
     private var cloud: ProximityController.LockState? = null
     private var openTrunk = false
+    private var omitTrunk = false
     private var checkDelayMs = 0L
+    private val inVehicle = MutableStateFlow(false)
     private var excluded = false
     private val home = MutableStateFlow(false)
     private var stopId: String? = null
@@ -73,12 +75,16 @@ class WalkAwayControllerTest {
             if (restore) link.value = DkBleManager.State.SESSION_READY
             true
         }.`when`(radio).reconnectLast(anyBoolean())
-        doReturn(MutableStateFlow(false)).`when`(motion).inVehicle
+        doReturn(inVehicle).`when`(motion).inVehicle
         fun parkedSnapshot() = VehicleSnapshot(cfg.vin, VehicleStatusBean(updateTime = System.currentTimeMillis(),
             basicVehicleStatus = BasicVehicleStatusVo(speed = 0, engineStatus = "engine-off"),
             additionalVehicleStatus = AdditionalStatusVo(drivingSafetyStatus = DrivingSafetyStatusVo(
                 centralLockingStatus = "0",
-                trunkOpenStatus = if (openTrunk) "1" else "0",
+                trunkOpenStatus = when {
+                    omitTrunk -> null
+                    openTrunk -> "1"
+                    else -> "0"
+                },
             ))))
         val snapshot = MutableStateFlow<VehicleSnapshot?>(null)
         val controller = ProximityController(mock(Context::class.java), store, mock(DkLockController::class.java),
@@ -463,5 +469,93 @@ class WalkAwayControllerTest {
         assertEquals(0, cloudLocks)
         assertEquals(0, bluetoothLocks)
         assertEquals("Car not locked", alert)
+    }
+
+    @Test fun initialInUseDuringVerifyDoesNotRelockAndLinkLossInUseSkipsCloudLock() = exercise {
+        // After walk-away BLE lock, verify returns unlocked with inUse=true -> must NOT call relock() on Iteration 1.
+        rssi = -55
+        advanceTimeBy(2_000)
+        cloud = ProximityController.LockState(locked = false, openParts = emptyList(), inUse = true)
+        rssi = -94
+        advanceTimeBy(4_000)
+        assertEquals(1, bluetoothLocks) // initial lock only
+        advanceTimeBy(30_000)
+        assertEquals(1, bluetoothLocks) // zero relock attempts
+        assertEquals(0, cloudLocks)
+        assertEquals("", alert)
+
+        // Link loss while car is inUse -> must NOT send cloudLock.
+        rssi = -55
+        advanceTimeBy(2_000)
+        link.value = DkBleManager.State.IDLE
+        advanceTimeBy(8_000)
+        assertEquals(0, cloudLocks)
+    }
+
+    @Test fun unresolvedOpenBootPersistsAcrossReturnAndBlocksLockWhenOmitted() = exercise {
+        openTrunk = true
+        rssi = -55
+        advanceTimeBy(2_000)
+        rssi = -94
+        advanceTimeBy(2_500)
+        assertEquals("Car not locked", alert)
+        assertEquals(0, bluetoothLocks)
+
+        // Return to door cancels relockWatch, but boot was never confirmed closed.
+        rssi = -55
+        advanceTimeBy(1_500)
+        assertEquals("", alert)
+
+        // Walk away again while cloud omits trunkOpenStatus (null) -> must stay in watch, NOT send BLE LOCK!
+        openTrunk = false
+        omitTrunk = true
+        rssi = -94
+        advanceTimeBy(2_500)
+        assertEquals(0, bluetoothLocks + cloudLocks)
+        assertEquals("Car not locked", alert)
+    }
+
+    @Test fun inVehicleCancelsRelockWatchEvenWhenDisconnected() = exercise {
+        openTrunk = true
+        rssi = -55
+        advanceTimeBy(2_000)
+        rssi = -94
+        advanceTimeBy(2_500)
+        assertEquals("Car not locked", alert)
+
+        // BLE link drops, then phone detects inVehicle=true -> relockWatch cancels even offline!
+        link.value = DkBleManager.State.IDLE
+        advanceTimeBy(1_000)
+        inVehicle.value = true
+        advanceTimeBy(1_000)
+        assertEquals("", alert)
+
+        // Even if cloud later reports closed & unlocked, zero cloud relocks fire.
+        cloud = ProximityController.LockState(locked = false, openParts = emptyList())
+        advanceTimeBy(30_000)
+        assertEquals(0, bluetoothLocks + cloudLocks)
+    }
+
+    @Test fun watchingDoorsClearedAfterRelockWatchFinishesSoNextLinkLossStillLocks() = exercise {
+        openTrunk = true
+        rssi = -55
+        advanceTimeBy(2_000)
+        rssi = -94
+        advanceTimeBy(2_500)
+        assertEquals("Car not locked", alert)
+
+        // Watch finishes via st.locked while BLE stayed connected.
+        cloud = ProximityController.LockState(locked = true, openParts = emptyList())
+        advanceTimeBy(26_000)
+        assertEquals("Car locked", alert)
+
+        // Later trip: unlocked link-loss walk-away must NOT be suppressed by stale watchingDoors!
+        openTrunk = false
+        cloud = ProximityController.LockState(locked = false, openParts = emptyList())
+        rssi = -55
+        advanceTimeBy(2_000)
+        link.value = DkBleManager.State.IDLE
+        advanceTimeBy(8_000)
+        assertEquals(1, cloudLocks)
     }
 }

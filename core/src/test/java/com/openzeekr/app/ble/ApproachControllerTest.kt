@@ -93,7 +93,7 @@ class ApproachControllerTest {
         doAnswer { resets++; link.value = DkBleManager.State.IDLE; Unit }.`when`(radio).disconnect()
         doAnswer {
             if (reconnectHandler != null) reconnectHandler!!.invoke() else false
-        }.`when`(radio).reconnectLast()
+        }.`when`(radio).reconnectLast(anyBoolean())
         doReturn(session).`when`(radio).session
         doReturn(MutableStateFlow(true)).`when`(radio).adapterEnabled
         doReturn(key).`when`(radio).passiveKeyTarget(cfg)
