@@ -549,11 +549,76 @@ class WalkAwayControllerTest {
         advanceTimeBy(26_000)
         assertEquals("Car locked", alert)
 
-        // Later trip: unlocked link-loss walk-away must NOT be suppressed by stale watchingDoors!
+        // Later trip: returning to the door clears stale connected-lock follow-up, so the next
+        // unlocked link-loss walk-away locks cleanly via cloudLock without a false "Car not locked" alert.
         openTrunk = false
         cloud = ProximityController.LockState(locked = false, openParts = emptyList())
         rssi = -55
         advanceTimeBy(2_000)
+        link.value = DkBleManager.State.IDLE
+        advanceTimeBy(8_000)
+        assertEquals(1, cloudLocks)
+        assertNotEquals("Car not locked", alert)
+    }
+
+    @Test fun unresolvedOpenBootWithInconclusiveCloudOnLinkLossEntersWatchInsteadOfCloudLock() = exercise {
+        openTrunk = true
+        rssi = -55
+        advanceTimeBy(2_000)
+        rssi = -94
+        advanceTimeBy(2_500)
+        assertEquals("Car not locked", alert)
+
+        // Return to door cancels watch while boot remains unresolved.
+        rssi = -55
+        advanceTimeBy(1_500)
+        assertEquals("", alert)
+
+        // Subsequent link loss with inconclusive cloud read (null) must NOT fire cloudLock — starts watch.
+        cloud = null
+        link.value = DkBleManager.State.IDLE
+        advanceTimeBy(8_000)
+        assertEquals(0, cloudLocks)
+        assertEquals("Car not locked", alert)
+    }
+
+    @Test fun returningToDoorDuringVerifyCancelsFollowUpAndPreventsRelockAtDoor() = exercise {
+        // Walk away -> BLE lock confirmed -> verifyLockThenArm awaits cloud (returns null for 3 s).
+        rssi = -55
+        advanceTimeBy(2_000)
+        cloud = null
+        rssi = -94
+        advanceTimeBy(2_500)
+        assertEquals(1, bluetoothLocks)
+
+        // Driver returns to the door while verifyLockThenArm is still waiting; cloud then reports unlocked.
+        rssi = -55
+        advanceTimeBy(1_500)
+        cloud = ProximityController.LockState(locked = false, openParts = emptyList())
+        advanceTimeBy(12_000)
+        // Must NOT start relockWatch or send a second lock while driver is at the door!
+        assertEquals(1, bluetoothLocks)
+        assertEquals(0, cloudLocks)
+        assertEquals("", alert)
+    }
+
+    @Test fun externalVehicleLockClearsUnresolvedOpenBoot() = exercise { controller ->
+        openTrunk = true
+        rssi = -55
+        advanceTimeBy(2_000)
+        rssi = -94
+        advanceTimeBy(2_500)
+        assertEquals("Car not locked", alert)
+
+        // Return to door, then car reports an external lock (keyfob / door button).
+        rssi = -55
+        advanceTimeBy(1_500)
+        controller.onVehicleLocked(cfg.vin, System.currentTimeMillis() + 5_000L, manual = false)
+
+        // Later trip with omitted trunkOpenStatus -> must NOT be blocked by stale "boot".
+        openTrunk = false
+        omitTrunk = true
+        cloud = ProximityController.LockState(locked = false, openParts = emptyList(), unknownParts = setOf("boot"))
         link.value = DkBleManager.State.IDLE
         advanceTimeBy(8_000)
         assertEquals(1, cloudLocks)
