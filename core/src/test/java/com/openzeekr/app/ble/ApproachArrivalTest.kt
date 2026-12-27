@@ -536,4 +536,13 @@ class ApproachArrivalTest {
         wokeInside.observeRange(42_500L, near = false, far = true)
         assertFalse(wokeInside.canApproach)
     }
+
+    @Test fun idleRearmShortcutCannotTriggerConnectedWalkAwayLockBeforeDwell() {
+        val arrival = ApproachArrival()
+        arrival.onTripFromHome("009", 0L)
+        arrival.onResumedAfterIdle(10_000L)
+        // 1 s of far readings after idle must NOT fire a connected walk-away lock (needs 4 s edge / 1.5 s deep).
+        assertNull(arrival.connectedDeparture(20_000L, "009", near = false, far = true, rawFar = true, cooling = false, lockEnabled = true))
+        assertNull(arrival.connectedDeparture(21_000L, "009", near = false, far = true, rawFar = true, cooling = false, lockEnabled = true))
+    }
 }

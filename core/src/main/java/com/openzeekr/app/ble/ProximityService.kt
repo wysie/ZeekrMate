@@ -268,7 +268,7 @@ class ProximityService : Service() {
                 }
                 if (!deps.ble.state.value.idle) {
                     Logx.d("svc", "keep-alive: releasing link for watch")
-                    runCatching { deps.ble.disconnect() }
+                    runCatching { deps.ble.disconnect(preserveRangeHint = true) }
                 }
                 WearLinkArbiter.linkSuspended.awaitWatchReturn(deps.ble.state, WearLinkArbiter.remainingMs())
                 continue
@@ -322,15 +322,29 @@ class ProximityService : Service() {
                     probe -> "initial presence probe"
                     else -> "walking with car in range"
                 })
-                runCatching { radio.connect(null) }
+                runCatching { radio.connect(null, background = true) }
             }
             val listening = !offload || ensurePresenceArmed(deps)
+            // Wait for an async connect/scan we just started to settle BEFORE applying the retry
+            // backoff — otherwise the 8 s delay elapses during a 20 s scan and retries fire at 0 ms.
+            var backoffMs = if (!listening) RECONNECT_INTERVAL_MS else 0L
+            if (connect && radio.bluetoothAvailable) {
+                val settled = if (radio.state.value.idle) {
+                    radio.state.value
+                } else {
+                    combine(policyChanged, radio.state) { changed, state ->
+                        if (changed) null else state
+                    }.first { it == null || it.idle || it == DkBleManager.State.SESSION_READY }
+                }
+                if (settled == null) continue
+                if (settled.idle) backoffMs = RECONNECT_INTERVAL_MS
+            }
             // Wake on actionable events only. A healthy session or an armed scanner waiting for
             // the car needs no periodic check. Back off after a failed scan/connection.
             val needed = combine(radio.state, deps.motion.state, radio.presence, scanMissing) { state, motion, nearby, missing ->
                 needsKeyConnection(state, offload, probedVin != key, motion, nearby) || (offload && missing)
             }
-            policyChanged.awaitKeyWork(needed, if (connect || !listening) RECONNECT_INTERVAL_MS else 0L)
+            policyChanged.awaitKeyWork(needed, backoffMs)
         }
     }
 
@@ -374,10 +388,10 @@ class ProximityService : Service() {
         var lastRecovery: Long? = null
         var longWalkJob: Job? = null
         var endJob: Job? = null
-        fun want(mode: DkBleManager.PresenceMode?) {
+        fun want(mode: DkBleManager.PresenceMode?, retainRangeHint: Boolean = false) {
             desiredScan.value = mode
             if (mode == null) deps.ble.disarmPresenceScan()
-            else if (deps.ble.bluetoothAvailable) deps.ble.armPresenceScan(mode)
+            else if (deps.ble.bluetoothAvailable) deps.ble.armPresenceScan(mode, retainRangeHint = retainRangeHint)
         }
         fun stopWalk() {
             walking = false
@@ -427,7 +441,9 @@ class ProximityService : Service() {
                     stopWalk()
                     // At Home and during a watch loan retain FIRST_MATCH and the range hint.
                     val mode = if (demand == PresencePolicy.BACKGROUND) DkBleManager.PresenceMode.BACKGROUND else null
-                    if (desiredScan.value != mode || (mode == null && deps.ble.presenceArmed)) want(mode)
+                    if (desiredScan.value != mode || (mode == null && deps.ble.presenceArmed)) {
+                        want(mode, retainRangeHint = mode == DkBleManager.PresenceMode.BACKGROUND)
+                    }
                 }
                 // Significant motion wakes the phone. If walking began during a pause, the
                 // one-shot signal has already fired. Pick it up when the phone takes over again.

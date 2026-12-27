@@ -833,12 +833,16 @@ class InboxRepository(private val store: ConfigStore, private val client: ApiCli
             }
             val first = cursor ?: run {
                 require(store.current().overseasReady) { NOT_CONFIGURED }
-                try {
-                    com.openzeekr.app.net.AccountLogin(store).heartbeat()
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    // The inbox request can still succeed with the existing session.
+                // Heartbeat is a foreground concern (App.kt); background inbox polling must not
+                // wake TSP or claim online status every 5 minutes.
+                if (poll == null) {
+                    try {
+                        com.openzeekr.app.net.AccountLogin(store).heartbeat()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // The inbox request can still succeed with the existing session.
+                    }
                 }
                 val home = requireNotNull(client.api.inboxHome("$INBOX/home").checked().data) { "Missing inbox summary" }
                 if (poll != null) return@guarded poll.read(home, android.os.SystemClock.elapsedRealtime(), pageSize, ::fetch)

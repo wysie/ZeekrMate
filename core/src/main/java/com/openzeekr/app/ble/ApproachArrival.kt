@@ -239,16 +239,30 @@ internal class ApproachArrival {
             if (start == null || now - start >= PROBE_WINDOW_MS + QUIET_READ_MS) departureProbeAt = now
         }
         if (!far) idleDepartureReady = false
-        val departed = departureSignal.sample(now, far) ||
-            (idleDepartureReady && far && departureSignal.heldFor(now) >= NEARBY_DWELL_MS)
+        val sustainedDeparture = departureSignal.sample(now, far)
+        // The 1 s post-idle shortcut may only rearm an inhibited approach when no walk-away
+        // lock check is active — never bypass the two-tier walk-away dwell to initiate a lock.
+        val idleRearm = idleDepartureReady && far && departureSignal.heldFor(now) >= NEARBY_DWELL_MS
+        val departed = sustainedDeparture || idleRearm
         val edgeConfirmed = edgeWalkAway.sample(now, walkAwayEnabled && far)
         val deepConfirmed = deepWalkAway.sample(now, walkAwayEnabled && far && deepFar)
         val walkedAway = edgeConfirmed || deepConfirmed
         if (near) lastDistantAt = null
         if (far && departureSignal.heldFor(now) >= NEARBY_DWELL_MS) lastDistantAt = now
         if (actionCoolingDown) return false
-        if (departed && awaitingDepartureRearm) onDeparture()
-        return walkedAway || departed
+        if (sustainedDeparture && awaitingDepartureRearm) {
+            onDeparture()
+        } else if (idleRearm && awaitingDepartureRearm) {
+            // Rearm approach unlock after waking already far from a long STILL idle without
+            // wiping any pending walk-away departure counters (so two-tier walk-away still runs).
+            ridingVin = null
+            reconnectUntil = null
+            waitingForDepartureVin = null
+            actedVin = null
+            idleDepartureReady = false
+            cancelRetry()
+        }
+        return walkedAway || sustainedDeparture
     }
 
     fun cancelRetry() {

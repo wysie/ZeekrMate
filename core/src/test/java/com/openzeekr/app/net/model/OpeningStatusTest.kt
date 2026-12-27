@@ -49,9 +49,15 @@ class OpeningStatusTest {
         assertFalse(VehicleCapabilities.UNKNOWN.rpa)
         assertFalse(caps("""{"functionCode":"remote_climate_control"}""").rpa)
         assertTrue(caps("""{"functionCode":"RPA","paramValueUse":"Y"}""").rpa)
+        assertTrue(caps("""{"functionCode":"rpa20","paramValueUse":"Y"}""").rpa)
         assertTrue(caps("""{"functionCode":"C_RSPA_1","valueEnable":true}""").rpa)
         assertTrue(caps("""{"functionCode":"ZK_remote_parking","paramValueUse":"Y"}""").rpa)
+        assertFalse(caps("""{"functionCode":"parkComfort_battery_warning_2","paramValueUse":"Y"}""").rpa)
+        assertFalse(caps("""{"functionCode":"parking_abnormality","paramValueUse":"Y"}""").rpa)
         assertFalse(caps("""{"functionCode":"RPA","paramValueUse":"N"}""").rpa)
         assertFalse(caps("""{"functionCode":"RPA","valueEnable":false}""").rpa)
+        assertTrue(VehicleCapabilityParse.isRpaCode("rpa20"))
+        assertFalse(VehicleCapabilityParse.isRpaCode("parkComfort_battery_warning_2"))
+        assertFalse(VehicleCapabilityParse.isRpaCode("parking_abnormality"))
     }
 }

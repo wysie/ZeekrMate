@@ -54,8 +54,9 @@ class BleScanReceiver : BroadcastReceiver() {
             }
             else -> {
                 // FIRST_MATCH (or ALL_MATCHES fallback): the car just came into range.
-                val newEncounter = !ble.carInRange
-                val best = ble.primeFromPresence(results) ?: return
+                val primed = ble.primeFromPresenceDetailed(results) ?: return
+                val newEncounter = primed.freshEncounter
+                val best = primed.result
                 val mac = best.device.address
                 val rssi = best.rssi
                 // Keep the range hint for the phone to use when the watch returns the link.

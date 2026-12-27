@@ -2021,4 +2021,22 @@ class ApproachControllerTest {
             writes.single() - beforeJump <= 1_200L)
         assertEquals(0, statusReads)
     }
+
+    @Test fun singleIdleProbeSpikeDoesNotUnlockWithoutConfirmingSecondSample() = exercise(initialAge = 2_000, parked = true) { controller ->
+        // Qualify an approach while moving far, then settle STILL indoors.
+        idleRecheck = true
+        signal = -84
+        advanceTimeBy(3_000)
+        motion.value = Motion.STILL
+        // Advance until still-idle drops the wakelock, then arm a single -60 spike right at the
+        // 15 s idle probe boundary followed immediately by -84 on the confirming sample.
+        advanceTimeBy(1_000)
+        assertFalse(controller.wakeLockNeeded.value)
+        advanceTimeBy(14_000)
+        signal = -60
+        advanceTimeBy(300)
+        signal = -84
+        advanceTimeBy(2_000)
+        assertTrue("A single noisy idle-probe RSSI spike must not trigger an unlock", writes.isEmpty())
+    }
 }

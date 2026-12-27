@@ -1355,6 +1355,14 @@ data class VehicleCapabilities(
 }
 
 object VehicleCapabilityParse {
+    private val RPA_TOKEN = Regex("rs?pa\\d*")
+
+    fun isRpaCode(raw: String): Boolean {
+        val lower = raw.lowercase()
+        val tokens = lower.split('_', '-', ' ')
+        return tokens.any { RPA_TOKEN.matches(it) } || lower.contains("remote_park")
+    }
+
     fun parse(data: JsonElement?): VehicleCapabilities {
         val arr = when (data) {
             is JsonArray -> data
@@ -1391,11 +1399,7 @@ object VehicleCapabilityParse {
             if (field("paramValueUse")?.equals("Y", ignoreCase = true) == false) return@any false
             val flag = field("valueEnable")?.lowercase()
             if (flag != null && flag !in setOf("true", "1", "y")) return@any false
-            listOf("functionId", "functionCode", "paramCode", "paramValueCode").mapNotNull(::field).any { raw ->
-                val lower = raw.lowercase()
-                val tokens = lower.split('_', '-', ' ')
-                "rpa" in tokens || "rspa" in tokens || lower.contains("remote_park")
-            }
+            listOf("functionId", "functionCode", "paramCode", "paramValueCode").mapNotNull(::field).any(::isRpaCode)
         }
         val windows = WindowControls.from(beans)
         val security = SecurityControl.from(beans)

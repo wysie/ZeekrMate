@@ -93,7 +93,7 @@ class WalkDiscoveryTest {
                     runCurrent()
                     assertEquals(listOf(1), filterCounts) // initial probe, narrow
                     at(20_001)
-                    assertEquals(State.ERROR, radio.state.value)
+                    assertEquals(State.IDLE, radio.state.value)
                     test()
                 }
             }
@@ -234,12 +234,34 @@ class WalkDiscoveryTest {
         // keepConnected starts one 20 s connect scan because carInRange=true and motion=MOVING.
         assertEquals(2, callbacks.size)
         assertEquals(State.SCANNING, radio.state.value)
-        // After 20 s with zero car advertisements, timeout clears stale carInRange and stops looping.
+        // After 20 s with zero car advertisements, timeout clears stale carInRange quietly (IDLE)
+        // and stops looping.
         at(70_001)
-        assertEquals(State.ERROR, radio.state.value)
+        assertEquals(State.IDLE, radio.state.value)
         assertFalse(radio.carInRange)
         // Staying MOVING for 10 more minutes must NOT loop connect scans every 20 s.
         at(670_000)
         assertEquals(2, callbacks.size)
+    }
+
+    @Test fun backgroundScanTimeoutDoesNotEmitDemandScanMissAndRespectsPostTimeoutBackoff() = simulate {
+        radio.passiveListening = true
+        var misses = 0
+        val collector = backgroundScope.launch { radio.demandScanMiss.collect { misses++ } }
+        runCurrent()
+        // Legacy mode (offload off) forces repeated keep-alive connect scans to verify backoff timing.
+        settings.value = settings.value.copy(presenceOffloadEnabled = false)
+        runCurrent()
+        assertEquals(2, callbacks.size) // scan started at t=20_001
+        // Timeout at t=40_001 -> must NOT emit demandScanMiss and must wait full 8 s (t=48_001) before retrying!
+        at(40_002)
+        assertEquals(0, misses)
+        assertEquals(State.IDLE, radio.state.value)
+        assertEquals(2, callbacks.size)
+        at(48_000)
+        assertEquals(2, callbacks.size)
+        at(48_002)
+        assertEquals(3, callbacks.size)
+        collector.cancel()
     }
 }

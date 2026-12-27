@@ -568,4 +568,98 @@ class ApproachVehicleCheckTest {
         path.observe(7_000, now, bluetooth(age = 2_000), far = false, moving = true, near = true)
         assertNull(path.take())
     }
+
+    @Test fun continuousLockedBleRejectsNewerCloudContradictionsPastSixtySeconds() {
+        val receivedAt = now - 120_919L
+        val entry = BluetoothEntryReport(
+            receivedAtMs = receivedAt,
+            approachSwitch = false, automaticUnlock = true,
+            walkAwaySwitch = false, automaticLock = true,
+            lock = BluetoothLockReading(true, receivedAt - 2_131L),
+        )
+        val check = approach(entry, atDoor = true)
+        // Cloud report is > 60 s old (age = 90_000), so !recent, but NEWER than lock.reportedAtMs (123_050).
+        fun newerCloud(
+            engine: String? = "engine-off",
+            speed: Int? = 0,
+            doors: DrivingSafetyStatusVo.() -> DrivingSafetyStatusVo = { copy(electricParkBrakeStatus = "1") },
+        ) = approachReport(vin, now, age = 90_000L, speed = speed, engine = engine, doors = doors)
+
+        // Healthy parked/locked cloud report newer than BLE lock still confirms offline.
+        assertEquals(
+            State.BLE_LOCKED,
+            check.state(Stage.CHECK, entry, newerCloud(), true, now, 2000, waitingSince = null, bleLockedThroughout = true),
+        )
+        // Any contradiction newer than the BLE lock must block continuousLockedBle even with waitingSince = null.
+        for (invalid in listOf(
+            newerCloud(engine = "engine-on"),
+            newerCloud(speed = 1, doors = { copy(electricParkBrakeStatus = "0") }),
+            newerCloud(doors = { copy(electricParkBrakeStatus = "0") }),
+            newerCloud(doors = { copy(electricParkBrakeStatus = "1", centralLockingStatus = "0") }),
+            newerCloud(doors = { copy(electricParkBrakeStatus = "1", doorLockStatusPassenger = "0") }),
+            newerCloud(doors = { copy(electricParkBrakeStatus = "1", doorOpenStatusDriver = "1") }),
+        )) {
+            assertFalse(
+                "Expected contradiction to reject offline unlock: $invalid",
+                check.state(Stage.BEFORE_SEND, entry, invalid, true, now, 2000, waitingSince = null, bleLockedThroughout = true).confirmsApproach,
+            )
+        }
+    }
+
+    @Test fun departureStateDefersWhenAnyClosureIsOpenAndIgnoresParkedSpeedArtifact() {
+        fun report(
+            speed: Int? = 0,
+            validity: String? = null,
+            engine: String? = "engine-off",
+            doors: DrivingSafetyStatusVo.() -> DrivingSafetyStatusVo = {
+                copy(centralLockingStatus = "0", electricParkBrakeStatus = "1")
+            },
+        ): VehicleSnapshot {
+            val base = approachReport(vin, now, age = 1_500L, speed = speed, engine = engine, doors = doors)
+            val status = requireNotNull(base.status)
+            return base.copy(status = status.copy(
+                basicVehicleStatus = requireNotNull(status.basicVehicleStatus).copy(speedValidity = validity),
+            ))
+        }
+
+        // Any open door, trunk, or hood must return DOOR_OPEN so walk-away waits instead of locking.
+        for (openPanel in listOf<DrivingSafetyStatusVo.() -> DrivingSafetyStatusVo>(
+            { copy(centralLockingStatus = "0", electricParkBrakeStatus = "1", doorOpenStatusDriver = "1") },
+            { copy(centralLockingStatus = "0", electricParkBrakeStatus = "1", doorOpenStatusPassenger = "1") },
+            { copy(centralLockingStatus = "0", electricParkBrakeStatus = "1", doorOpenStatusDriverRear = "1") },
+            { copy(centralLockingStatus = "0", electricParkBrakeStatus = "1", doorOpenStatusPassengerRear = "1") },
+            { copy(centralLockingStatus = "0", electricParkBrakeStatus = "1", trunkOpenStatus = "1") },
+            { copy(centralLockingStatus = "0", electricParkBrakeStatus = "1", engineHoodOpenStatus = "1") },
+        )) {
+            val snap = report(doors = openPanel)
+            assertEquals(State.DOOR_OPEN, ApproachVehicleCheck.departureState(vin, snap, snap, now))
+        }
+
+        // Parked 009 firmware artifact (speed=6, engine-off, parkBrake=1, speedValidity=null) -> UNLOCKED.
+        val artifact = report(speed = 6, validity = null)
+        assertEquals(State.UNLOCKED, ApproachVehicleCheck.departureState(vin, artifact, artifact, now))
+
+        // Explicitly valid positive speed -> IN_USE; explicitly invalid speedValidity -> INCOMPLETE.
+        val movingValid = report(speed = 6, validity = "valid")
+        assertEquals(State.IN_USE, ApproachVehicleCheck.departureState(vin, movingValid, movingValid, now))
+        val invalidSpeed = report(speed = 0, validity = "invalid")
+        assertEquals(State.INCOMPLETE, ApproachVehicleCheck.departureState(vin, invalidSpeed, invalidSpeed, now))
+    }
+
+    @Test fun recentVehicleMotionIgnoresStaleStationarySnapshot() {
+        val motion = RecentVehicleMotion()
+        val movingSnap = approachReport(vin, now, age = 5_000L, speed = 15, engine = "engine-on")
+        motion.observe(movingSnap, now)
+        assertEquals(now - 5_000L, motion.recentMotionAt(vin, now))
+
+        // An expired (> 60 s old) stationary snapshot must not erase newer credible movement.
+        val staleStationary = approachReport(vin, now, age = 90_000L, speed = 0, engine = "engine-off")
+        motion.observe(staleStationary, now)
+        assertEquals(now - 5_000L, motion.recentMotionAt(vin, now))
+
+        // A newer valid stationary snapshot clears it cleanly.
+        val freshStationary = approachReport(vin, now, age = 1_000L, speed = 0, engine = "engine-off")
+        motion.observe(freshStationary, now)
+        assertNull(motion.recentMotionAt(vin, now))
+    }
 }

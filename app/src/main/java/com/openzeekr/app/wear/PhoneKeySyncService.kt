@@ -184,7 +184,7 @@ private class WatchMessages(private val context: android.content.Context) {
         WearLinkArbiter.suspendForWatch()
         if (deps == null) { send(nodeId, WearKeyProtocol.PATH_PAUSED, ByteArray(0)); return }
         deps.appScope.launch(Dispatchers.Main) {
-            runCatching { deps.ble.disconnect() }
+            runCatching { deps.ble.disconnect(preserveRangeHint = true) }
             // Wait until we're actually disconnected (IDLE), THEN let the car free its single
             // peer slot before we tell the watch to connect — otherwise the watch races the
             // still-tearing-down link and its connect fails.

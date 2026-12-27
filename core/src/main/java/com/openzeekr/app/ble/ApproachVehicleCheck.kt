@@ -16,7 +16,6 @@ internal class ApproachPath {
     private val distant = SignalDwell(durationMs = 1_000L, maxGapMs = 4_500L)
     private var evidence: Evidence? = null
     private var startedAt = 0L
-    private val doorWindow = ArrayDeque<Pair<Long, Boolean>>(DOOR_CONFIRM_WINDOW)
 
     class Evidence(private val period: BluetoothLockReading, val lastFar: Long) {
         var reachedDoor = false
@@ -33,12 +32,10 @@ internal class ApproachPath {
         distant.reset()
         evidence = null
         startedAt = 0L
-        doorWindow.clear()
     }
 
     fun pause(@Suppress("UNUSED_PARAMETER") tick: Long = 0L) {
         distant.reset()
-        doorWindow.clear()
     }
 
     /** The car was out of range during the walk. Authentication may finish
@@ -57,21 +54,13 @@ internal class ApproachPath {
      *  after EMA warms up). Once EMA is warmed up (`!coldPostReset`), crossing the door threshold
      *  already reflects multiple readings. */
     fun observeDoorSignal(atDoor: Boolean, far: Boolean, coldPostReset: Boolean = false): Boolean {
-        if (far) {
-            doorWindow.clear()
-            return false
-        }
-        if (coldPostReset) {
-            doorWindow.clear()
-            if (atDoor) doorWindow.addLast(0L to true)
-            return false
-        }
+        if (far || coldPostReset) return false
         return atDoor
     }
 
     fun observe(tick: Long, now: Long, report: BluetoothEntryReport?, far: Boolean, moving: Boolean,
                 near: Boolean = false, @Suppress("UNUSED_PARAMETER") rawNear: Boolean = near,
-                keepAtDoor: Boolean = false) {
+                @Suppress("UNUSED_PARAMETER") keepAtDoor: Boolean = false) {
         val first = report?.firstLockedReading
         val maxTime = now + BluetoothLockReading.MAX_FUTURE_SKEW_MS
         // A silent key can anchor an approach, but its old lock cannot authorize entry.
@@ -88,10 +77,7 @@ internal class ApproachPath {
             // Preserve an established encounter across STILL pauses, without allowing
             // an unqualified stationary phone to build new distant evidence.
             distant.reset()
-            if (evidence == null) {
-                if (!(keepAtDoor && near)) doorWindow.clear()
-                return
-            }
+            if (evidence == null) return
             if (near) evidence?.reachedDoor = true
             return
         }
@@ -102,12 +88,6 @@ internal class ApproachPath {
     fun current(): Evidence? = evidence
 
     fun take(): Evidence? = evidence.also { reset() }
-
-    private companion object {
-        const val DOOR_CONFIRM_WINDOW = 3
-        const val DOOR_CONFIRM_MIN_HITS = 2
-        const val DOOR_CONFIRM_MAX_SPAN_MS = 2_500L
-    }
 }
 
 /** A measured approach on the same continuously locked Bluetooth session is mandatory.
@@ -133,6 +113,9 @@ internal class ApproachVehicleCheck(
         val status = report?.status
         val at = status?.updateTime
         val recent = at != null && at > 0L && now - at in -BluetoothLockReading.MAX_FUTURE_SKEW_MS..BluetoothLockReading.MAX_AGE_MS
+        val newerOrEqualCloud = at != null && at > 0L && now - at >= -BluetoothLockReading.MAX_FUTURE_SKEW_MS &&
+            lock != null && at / 1000 >= lock.reportedAtMs / 1000
+        val contradictionWindow = recent || newerOrEqualCloud
         val basic = status?.basicVehicleStatus
         val safety = status?.additionalVehicleStatus?.drivingSafetyStatus
         // A parked 009 can report a bogus positive speed (with unknown/missing validity) while
@@ -143,13 +126,14 @@ internal class ApproachVehicleCheck(
         val engineOff = engine.equals("engine-off", ignoreCase = true)
         val speedExplicitlyValid = basic?.speedValidity?.trim()?.lowercase() in setOf("true", "1", "valid")
         val parkedBrake = engineOff && safety?.electricParkBrakeStatus == "1" && !speedExplicitlyValid
-        val poweredOn = recent && !engine.isNullOrEmpty() && !engineOff
+        val poweredOn = contradictionWindow && !engine.isNullOrEmpty() && !engineOff
+        val brakeReleased = newerOrEqualCloud && safety?.electricParkBrakeStatus == "0"
         // A genuine approach can end at a powered-on car. Require valid speed == 0 when a recent
         // report shows the car powered on or carries an invalid speed reading, without blocking
         // offline/sleeping parked cars that already have a fresh authenticated Bluetooth lock.
-        val speedBlocksBle = recent && basic != null && !basic.hasStationaryReading &&
+        val speedBlocksBle = contradictionWindow && basic != null && !basic.hasStationaryReading &&
             !parkedBrake && (poweredOn || basic.speed != null || !basic.speedValidity.isNullOrBlank())
-        val checkDoors = recent && lock != null && at / 1000 >= lock.reportedAtMs / 1000
+        val checkDoors = contradictionWindow && lock != null && at / 1000 >= lock.reportedAtMs / 1000
         val doors = safety?.takeIf { checkDoors }
         val open = doors?.anyDoorOpen()
         val locked = doors?.doorsLocked()
@@ -162,8 +146,8 @@ internal class ApproachVehicleCheck(
             (waitingSince == null || lock.reportedAtMs / 1000 >= waitingSince / 1000)
         val priorMotion = recentMotionAt != null && recentMotionAt > 0L &&
             now - recentMotionAt in -BluetoothLockReading.MAX_FUTURE_SKEW_MS..BluetoothLockReading.MAX_AGE_MS &&
-            !(stationary && (at == null || at >= recentMotionAt))
-        val reportsMotion = (recent && (basic?.speed ?: 0) > 0 && !parkedBrake) || priorMotion
+            !(stationary && at >= recentMotionAt)
+        val reportsMotion = (contradictionWindow && (basic?.speed ?: 0) > 0 && !parkedBrake) || priorMotion
         // A sleeping parked 009 stops pushing both BLE 0x0121 and cloud telemetry while locked.
         // If this BLE session received a fresh locked reading on connect and stayed continuously
         // locked throughout the walk, accept a live cloud check confirming the car is parked,
@@ -174,9 +158,10 @@ internal class ApproachVehicleCheck(
             (waitingSince == null || checkedAt >= waitingSince)
         // The 009 pushes 0x0121 on connect and whenever lock state changes, then stays silent while
         // nothing changes. If this BLE session received a fresh locked reading on receipt and stayed
-        // continuously locked throughout the walk-in from far (with no cloud contradiction and no
-        // active status wait), trust it offline even after the 60 s report-age cutoff.
+        // continuously locked throughout the walk-in from far (with no newer cloud contradiction
+        // and no active status wait), trust it offline even after the 60 s report-age cutoff.
         val continuousLockedBle = waitingSince == null && bleLockedThroughout &&
+            !poweredOn && !brakeReleased &&
             entry != null && lock != null && lock.locked &&
             lock.freshAt(entry.receivedAtMs) &&
             now >= entry.receivedAtMs - BluetoothLockReading.MAX_FUTURE_SKEW_MS
@@ -226,15 +211,23 @@ internal class ApproachVehicleCheck(
             val at = response.status?.updateTime ?: return State.INCOMPLETE
             if (at <= 0L || now - at !in 0L..60_000L || lastLockAt != null && at <= lastLockAt) return State.STALE
             val basic = response.status.basicVehicleStatus
-            // Walk-away still requires power off before locking an unlocked car.
+            val safety = response.status.additionalVehicleStatus?.drivingSafetyStatus
+            // Walk-away still requires power off before locking an unlocked car. Apply the same
+            // parked-brake artifact guard as approach checks for the 009's bogus parked speed.
             val engine = basic?.engineStatus?.trim()
-            if ((basic?.speed ?: 0) > 0 || (!engine.isNullOrEmpty() && !engine.equals("engine-off", true))) {
+            val engineOff = engine.equals("engine-off", ignoreCase = true)
+            val validity = basic?.speedValidity?.trim()?.lowercase()
+            val speedExplicitlyValid = validity in setOf("true", "1", "valid")
+            val speedExplicitlyInvalid = validity in setOf("false", "0", "invalid")
+            val parkedBrake = engineOff && safety?.electricParkBrakeStatus == "1" &&
+                !speedExplicitlyValid && !speedExplicitlyInvalid
+            if (((basic?.speed ?: 0) > 0 && !parkedBrake) || (!engine.isNullOrEmpty() && !engineOff)) {
                 return State.IN_USE
             }
-            if (basic?.engineStatus.isNullOrBlank() || !basic.hasStationaryReading) return State.INCOMPLETE
+            if (basic?.engineStatus.isNullOrBlank() || (!basic.hasStationaryReading && !parkedBrake)) return State.INCOMPLETE
             return when (response.locked) {
                 true -> State.PARKED_LOCKED
-                false -> State.UNLOCKED
+                false -> if (safety?.anyClosureOpen() == true) State.DOOR_OPEN else State.UNLOCKED
                 null -> State.INCOMPLETE
             }
         }
@@ -285,7 +278,7 @@ internal class RecentVehicleMotion {
                 vin = report.vin
                 movingAtMs = at
             }
-        } else if (basic.hasStationaryReading && vin == report.vin && (at == null || at >= movingAtMs)) {
+        } else if ((basic.hasStationaryReading || parkedBrake) && vin == report.vin && at != null && at >= movingAtMs) {
             vin = null
             movingAtMs = 0L
         }

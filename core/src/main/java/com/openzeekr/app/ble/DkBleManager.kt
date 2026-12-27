@@ -82,7 +82,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         else if (session.isEstablished) startPositioningBeacon()
         if (!parkedKey.allowLink && (_state.value != State.IDLE || gatt != null || scanCb != null)) {
             Logx.d("ble", "background key paused: releasing digital-key connection")
-            disconnect()
+            disconnect(preserveRangeHint = true)
         }
     }
 
@@ -113,7 +113,13 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
     val adapterEnabled: StateFlow<Boolean> = _adapterEnabled
 
     internal fun refreshAdapterState() {
-        _adapterEnabled.value = bluetoothAvailable
+        val available = bluetoothAvailable
+        _adapterEnabled.value = available
+        if (!available && (presenceArmed || _state.value != State.IDLE || gatt != null)) {
+            Logx.d("ble", "bluetooth unavailable on refresh - tearing down session and presence scan")
+            runCatching { disconnect() }
+            runCatching { disarmPresenceScan() }
+        }
     }
 
     /**
@@ -127,8 +133,9 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
             if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
             when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
                 BluetoothAdapter.STATE_TURNING_OFF, BluetoothAdapter.STATE_OFF -> {
-                    if (_adapterEnabled.value) {
-                        _adapterEnabled.value = false
+                    val wasEnabled = _adapterEnabled.value
+                    _adapterEnabled.value = false
+                    if (wasEnabled || presenceArmed || _state.value != State.IDLE || gatt != null) {
                         Logx.d("ble", "bluetooth turned OFF - tearing down session, stopping retries")
                         runCatching { disconnect() }
                         runCatching { disarmPresenceScan() }
@@ -207,6 +214,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         _keyVin.value = null
         cached = null
         setupRetries = 0
+        consecutiveScanFailures = 0
         resetHandshakeBackoff()
         disconnect()
         disarmPresenceScan()
@@ -306,11 +314,15 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
 
     private var cached: Candidate? = null
     private var connectingFromCache = false
+    private var lastConnectBackground = false
+    private var consecutiveScanFailures = 0
     private var presenceAddress: String? = null
     /** True iff the CURRENT hardware presence registration has delivered FIRST_MATCH for our car.
      *  Cleared on every scan re-registration so a mode switch while walking out of range cannot leave
      *  [carInRange] permanently latched after the old registration stops (making MATCH_LOST impossible). */
     private var presenceConfirmed = false
+    /** Elapsed-realtime timestamp of the last mode switch that kept [carInRange] while connected. */
+    private var modeSwitchedAtMs = 0L
     /** Monotonic counter incremented on every verified presence match; guards scan timeouts against races. */
     private var presenceGeneration = 0L
 
@@ -348,7 +360,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
      */
     @SuppressLint("MissingPermission")
     @Synchronized
-    fun connect(deviceMac: String?, diagnostic: Boolean = false) {
+    fun connect(deviceMac: String?, diagnostic: Boolean = false, background: Boolean = false) {
         if (!parkedKey.allowLink) return
         if (inHandshakeBackoff()) return
         // Explicit connections take priority over an opportunistic search.
@@ -364,6 +376,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
             }
             else -> {}
         }
+        lastConnectBackground = background
         Logx.d("ble", "connect: credential=${if (credential != null) "present" else "none"}")
         if (credential?.vin?.length != 17) {
             fail("Set up a digital key for this car before connecting.")
@@ -384,7 +397,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
             val cachedMatch = deviceMac != null && cached?.device?.address.equals(deviceMac, ignoreCase = true)
             if (cachedMatch && reconnectLast()) return
             if (deviceMac != null) Logx.d("ble", "connect: cached device unavailable, scanning")
-            startScan(a, diagnostic)
+            startScan(a, diagnostic, background = background)
         } catch (e: SecurityException) {
             fail("missing Bluetooth permission (grant BLUETOOTH_SCAN/CONNECT): ${e.message}")
         }
@@ -463,20 +476,32 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         // derives the DK connect-confirm. BleScanReceiver has normally just refreshed that cache from
         // the offloaded match ([primeFromPresence]), so it's the car's CURRENT address even after a
         // process restart or an RPA rotation. Fall back to a fresh scan-connect if there's nothing cached.
-        if (!reconnectLast()) runCatching { connect(null) }
+        lastConnectBackground = true
+        if (!reconnectLast()) runCatching { connect(null, background = true) }
     }
+
+    internal data class PresenceMatch(val result: ScanResult, val freshEncounter: Boolean)
 
     /** Validate before updating range, waking the service or interrupting a foreground scan. */
     @Synchronized
-    internal fun primeFromPresence(results: List<ScanResult>): ScanResult? {
+    internal fun primeFromPresence(results: List<ScanResult>): ScanResult? =
+        primeFromPresenceDetailed(results)?.result
+
+    /** Validate and atomically compute whether this match starts a fresh encounter (including
+     *  returning after a scan-mode switch while connected that went unmatched past the grace window). */
+    @Synchronized
+    internal fun primeFromPresenceDetailed(results: List<ScanResult>): PresenceMatch? {
         val stats = DiscoveryStats("presence")
         for (result in results.sortedByDescending { it.rssi }) {
             val match = candidate(result, stats) ?: continue
             val address = match.device.address ?: continue
-            val freshEncounter = !carInRange
+            val staleAfterSwitch = carInRange && !presenceConfirmed &&
+                (SystemClock.elapsedRealtime() - modeSwitchedAtMs >= MODE_SWITCH_REENTRY_MS)
+            val freshEncounter = !carInRange || staleAfterSwitch
             presenceAddress = address
             presenceConfirmed = true
             presenceGeneration++
+            consecutiveScanFailures = 0
             // Keep the active link's cache intact. A later callback can report a new address.
             when (_state.value) {
                 State.IDLE, State.ERROR, State.SCANNING -> cached = match
@@ -484,7 +509,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
             }
             if (freshEncounter) resetHandshakeBackoff()
             carInRange = true
-            return result
+            return PresenceMatch(result, freshEncounter)
         }
         Logx.d("ble", stats.summary())
         return null
@@ -547,13 +572,31 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
     }
 
     @SuppressLint("MissingPermission")
-    private fun startScan(a: BluetoothAdapter, diagnostic: Boolean, walkAllowed: (() -> Boolean)? = null) {
+    private fun startScan(
+        a: BluetoothAdapter,
+        diagnostic: Boolean,
+        walkAllowed: (() -> Boolean)? = null,
+        background: Boolean = false,
+    ) {
         val walking = walkAllowed != null
         fun scanFailed(reason: String) {
             if (walking) {
                 Logx.w("ble", "walk scan: $reason")
                 _state.value = State.IDLE
-            } else fail(reason)
+            } else {
+                clearUnconfirmedPresence("scan failed")
+                if (++consecutiveScanFailures >= MAX_CONSECUTIVE_SCAN_FAILURES && carInRange) {
+                    val wasConfirmed = presenceConfirmed
+                    val modeToRearm = presenceMode
+                    carInRange = false
+                    consecutiveScanFailures = 0
+                    Logx.w("ble", "presence cleared after $MAX_CONSECUTIVE_SCAN_FAILURES consecutive scan failures")
+                    if (wasConfirmed && modeToRearm != null && bluetoothAvailable) {
+                        runCatching { rearmPresenceScan(modeToRearm) }
+                    }
+                }
+                fail(reason)
+            }
         }
         val scanner = runCatching { a.bluetoothLeScanner }.getOrNull()
             ?: return scanFailed("Bluetooth scanner unavailable")
@@ -581,6 +624,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
                 return true
             }
             stopScanInternal(scanner, "matched")
+            consecutiveScanFailures = 0
             lastError = null
             connectDevice(match, fromCache = false)
             true
@@ -620,19 +664,33 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
                     // Ordinary footsteps away from the vehicle must not trigger another scan or an alert.
                     _state.value = State.IDLE
                 } else {
+                    consecutiveScanFailures = 0
+                    var rearmMode: PresenceMode? = null
                     if (matchedAny == 0 && carInRange && presenceGeneration == presenceGenAtStart) {
                         // A full 20 s LOW_LATENCY scan saw no verified advertisement from our car:
                         // drop any stale presence latch (e.g. a dropped hardware MATCH_LOST) so
                         // keep-alive stops re-scanning every 20 s while far away.
+                        val wasConfirmed = presenceConfirmed
+                        val modeToRearm = presenceMode
                         carInRange = false
                         Logx.d("ble", "presence cleared: connect scan timed out with no car advertisement")
+                        if (wasConfirmed && modeToRearm != null && bluetoothAvailable) {
+                            rearmMode = modeToRearm
+                        }
                     }
-                    if (passiveListening) {
+                    if (background) {
+                        // Background keep-alive timeout: settle quietly to IDLE without showing an
+                        // error banner or opening a 5–30 min sig-active wakelock window.
+                        _state.value = State.IDLE
+                    } else if (passiveListening) {
                         _demandScanMiss.tryEmit(Unit)
                         fail("Couldn’t detect your car. We’ll keep listening. Touch a door handle to wake the car.")
                     } else {
                         fail("Couldn’t detect your car. Touch a door handle to wake it and try again.")
                     }
+                    // If the current hardware registration had already emitted FIRST_MATCH,
+                    // re-register it once so a later walk-up can still generate FIRST_MATCH.
+                    rearmMode?.let { runCatching { rearmPresenceScan(it) } }
                 }
             }
         }
@@ -727,16 +785,32 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
      * [PresenceMode.BACKGROUND] when walking can't be detected. It stays armed while a session is up, so
      * MATCH_LOST can still arrive (stopping it on a match, as we used to, made MATCH_LOST impossible).
      *
-     * Idempotent for the same [mode]. Arming in a different mode while armed re-registers WITHOUT resetting
-     * [carInRange] (same walk, same knowledge; the new registration re-reports the car if it's still
-     * there). A fresh arm resets it: in range only once that registration's FIRST_MATCH says so.
+     * Idempotent for the same [mode]. A fresh arm, or switching modes while resting (IDLE/ERROR/SCANNING)
+     * without [retainRangeHint], resets [carInRange] so stale presence cannot survive a stopped
+     * registration whose MATCH_LOST can never arrive. Switching modes while connected — or with
+     * [retainRangeHint] = true (Home exclusion / watch handover) — preserves [carInRange] temporarily
+     * while clearing [presenceConfirmed] until the new registration delivers its own FIRST_MATCH.
      * Returns true if armed (or already armed in [mode]).
      */
     @SuppressLint("MissingPermission")
     @Synchronized
-    fun armPresenceScan(mode: PresenceMode = PresenceMode.BACKGROUND): Boolean {
+    fun armPresenceScan(mode: PresenceMode = PresenceMode.BACKGROUND, retainRangeHint: Boolean = false): Boolean {
         if (credential?.vin?.length != 17) return false
         if (presenceArmed && presenceMode == mode) return true
+        return registerPresenceScan(mode, retainRangeHint)
+    }
+
+    /** Force a fresh hardware registration in [mode] even if already armed in [mode], resetting
+     *  the controller's FIRST_MATCH latch without preserving stale presence. */
+    @SuppressLint("MissingPermission")
+    @Synchronized
+    private fun rearmPresenceScan(mode: PresenceMode): Boolean {
+        if (credential?.vin?.length != 17) return false
+        return registerPresenceScan(mode, retainRangeHint = false)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun registerPresenceScan(mode: PresenceMode, retainRangeHint: Boolean): Boolean {
         val scanner = adapter?.bluetoothLeScanner ?: return false
         if (adapter?.isEnabled != true) return false
         val switching = presenceArmed
@@ -758,13 +832,11 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         return if (res.getOrDefault(-1) == 0) {
             _registeredScan.value = mode
             presenceConfirmed = false
-            if (!switching || _state.value == State.IDLE || _state.value == State.ERROR) {
-                // Fresh registration, or mode switch while disconnected: stopScan ended the old
-                // registration (so it can never emit MATCH_LOST). Only trust presence once THIS
-                // registration delivers its own FIRST_MATCH. While connected, keep carInRange
-                // temporarily so an immediate re-match does not trigger a spurious new-encounter
-                // wake, and clear it on disconnect if this registration never matched.
+            val resting = _state.value == State.IDLE || _state.value == State.ERROR || _state.value == State.SCANNING
+            if (!switching || (resting && !retainRangeHint)) {
                 carInRange = false
+            } else if (carInRange) {
+                modeSwitchedAtMs = SystemClock.elapsedRealtime()
             }
             Logx.d("ble", "presence scan ${if (switching) "-> $mode" else "ARMED $mode"} " +
                 "(offloaded vehicle filter, FIRST_MATCH/MATCH_LOST, CPU may sleep)")
@@ -773,6 +845,15 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
             _registeredScan.value = null; carInRange = false
             Logx.e("ble", "presence scan arm ($mode) failed (${res.exceptionOrNull()?.message ?: "startScan!=0"})")
             false
+        }
+    }
+
+    /** Drop presence carried across a mode switch once we return to a resting state without
+     *  the current hardware registration ever matching the car (so MATCH_LOST can never fire). */
+    private fun clearUnconfirmedPresence(reason: String) {
+        if (carInRange && !presenceConfirmed) {
+            carInRange = false
+            Logx.d("ble", "presence cleared ($reason): current presence scan never matched")
         }
     }
 
@@ -871,8 +952,11 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
             connectingFromCache = false
             Logx.w("ble", "$reason (cached device) - dropping it and re-acquiring with a scan")
             _state.value = State.IDLE   // connect() requires a resting state
-            connect(null)
-        } else fail(reason)
+            connect(null, background = lastConnectBackground)
+        } else {
+            clearUnconfirmedPresence("connect failed")
+            fail(reason)
+        }
     }
 
     private fun recordHandshakeFailure() {
@@ -921,16 +1005,18 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         connectingFromCache = false
         setupRetries = 0
         releaseGatt()
+        clearUnconfirmedPresence("setup failed")
         fail(message)
     }
 
     @SuppressLint("MissingPermission")
     @Synchronized
-    fun disconnect() {
+    fun disconnect(preserveRangeHint: Boolean = false) {
         retryJob?.cancel()
         retryJob = null
         stopScanInternal(runCatching { adapter?.bluetoothLeScanner }.getOrNull())
         releaseGatt()
+        if (!preserveRangeHint) clearUnconfirmedPresence("disconnect")
         _state.value = State.IDLE
     }
 
@@ -976,10 +1062,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
                     BluetoothProfile.STATE_DISCONNECTED -> {
                         val previous = _state.value
                         releaseGatt(alreadyDisconnected = true)
-                        if (carInRange && !presenceConfirmed) {
-                            carInRange = false
-                            Logx.d("ble", "presence cleared on disconnect: current presence scan never matched")
-                        }
+                        clearUnconfirmedPresence("disconnect")
                         when {
                             previous == State.SESSION_READY -> _state.value = State.IDLE
                             previous == State.CONNECTING -> {
@@ -1360,6 +1443,10 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         private const val PRESENCE_REQUEST_CODE = 0x2ee5  // "ZEE(kr)"
         private const val SCAN_TIMEOUT_MS = 20_000L
         internal const val WALK_DISCOVERY_MS = 15_000L
+        /** Drop stale presence after this many consecutive non-walk scan failures. */
+        private const val MAX_CONSECUTIVE_SCAN_FAILURES = 3
+        /** Grace window after a connected mode switch before a fresh FIRST_MATCH counts as re-entry. */
+        private const val MODE_SWITCH_REENTRY_MS = 5_000L
         /** Bound the wait for a Bluetooth connection and its service discovery callbacks. */
         private const val CONNECT_TIMEOUT_MS = 12_000L
         /** Cached RPAs connect quickly when current; fail fast and rescan if the RPA rotated. */

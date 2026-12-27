@@ -376,4 +376,52 @@ class DkDiscoveryTest {
         callback.onConnectionStateChange(gatt, 8, BluetoothProfile.STATE_DISCONNECTED)
         assertTrue(radio.carInRange)
     }
+
+    @Test fun retainRangeHintPreservesHomeAndWatchPresenceWhileSetupFailureAndScanFailuresClearStalePresence() = withPresenceMocks {
+        assertTrue(radio.armPresenceScan(PresenceMode.WALKING))
+        assertSame(car, radio.primeFromPresence(listOf(car)))
+        assertTrue(radio.carInRange)
+
+        // Home exclusion / watch loan disconnects and switches to BACKGROUND with retainRangeHint=true.
+        radio.disconnect(preserveRangeHint = true)
+        assertTrue(radio.armPresenceScan(PresenceMode.BACKGROUND, retainRangeHint = true))
+        assertTrue(radio.carInRange)
+
+        // Ordinary disconnect after an unconfirmed mode switch clears stale presence.
+        radio.disconnect()
+        assertFalse(radio.carInRange)
+
+        // Setup failure (e.g. missing DK service) after an unconfirmed mode switch also clears presence.
+        assertSame(car, radio.primeFromPresence(listOf(car)))
+        val (gatt, callback) = openLink()
+        assertTrue(radio.armPresenceScan(PresenceMode.WALKING))
+        callback.onServicesDiscovered(gatt, BluetoothGatt.GATT_SUCCESS)
+        assertEquals(State.ERROR, radio.state.value)
+        assertFalse(radio.carInRange)
+
+        // Repeated scan failures (3x) drop stale presence while a single error preserves it.
+        assertSame(car, radio.primeFromPresence(listOf(car)))
+        assertTrue(radio.carInRange)
+        val scanCb = ArgumentCaptor.forClass(ScanCallback::class.java)
+        repeat(2) {
+            radio.connect(null, background = true)
+            verify(scanner, times(it + 1)).startScan(anyList(), any(ScanSettings::class.java), scanCb.capture())
+            scanCb.value.onScanFailed(ScanCallback.SCAN_FAILED_INTERNAL_ERROR)
+            assertTrue("Single/second scan error must not clear confirmed presence", radio.carInRange)
+        }
+        radio.connect(null, background = true)
+        verify(scanner, times(3)).startScan(anyList(), any(ScanSettings::class.java), scanCb.capture())
+        scanCb.value.onScanFailed(ScanCallback.SCAN_FAILED_INTERNAL_ERROR)
+        assertFalse("Three consecutive scan failures must clear stale presence", radio.carInRange)
+    }
+
+    @Test fun refreshAdapterStateWhenBluetoothUnavailableDisarmsPresenceScan() = withPresenceMocks {
+        assertTrue(radio.armPresenceScan(PresenceMode.BACKGROUND))
+        assertTrue(radio.presenceArmed)
+        val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
+        doReturn(false).`when`(adapter).isEnabled
+        radio.refreshAdapterState()
+        assertFalse(radio.adapterEnabled.value)
+        assertFalse(radio.presenceArmed)
+    }
 }

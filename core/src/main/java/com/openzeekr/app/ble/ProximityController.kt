@@ -130,7 +130,9 @@ class ProximityController(
     private var rssiNullStreak = 0
     private var stillIdling = false
     private var stillIdleSinceTick = 0L
-    private var wokeFromStill = false
+    /** True after waking from STILL or starting a periodic/re-entry idle probe, so the first
+     *  post-reset reading cannot trigger an unlock alone (requires a second confirming reading). */
+    private var coldPostWakeOrProbe = false
     private val walkAwaySession = WalkAwaySession()
 
     // Hysteresis latch: true once the car has CONFIRMED our auto-unlock (next auto action is a lock).
@@ -265,7 +267,7 @@ class ProximityController(
         lastSampleTick = 0L
         steadyRef = null; steadySinceMs = 0L
         farAsleep = false; nearRefDist = null; nearStillSinceMs = 0L
-        stillIdling = false; stillIdleSinceTick = 0L; wokeFromStill = false; lastCadence = ""; nextIntervalMs = MONITOR_MID_MS
+        stillIdling = false; stillIdleSinceTick = 0L; coldPostWakeOrProbe = false; lastCadence = ""; nextIntervalMs = MONITOR_MID_MS
     }
 
     fun start() {
@@ -466,7 +468,7 @@ class ProximityController(
             val resuming = stillIdling
             if (resuming) {
                 stillIdling = false
-                wokeFromStill = true
+                coldPostWakeOrProbe = true
                 val idleMs = if (stillIdleSinceTick > 0L) tick - stillIdleSinceTick else 0L
                 stillIdleSinceTick = 0L
                 if (linkState == DkBleManager.State.SESSION_READY) arrival.onResumedAfterIdle(idleMs)
@@ -484,7 +486,7 @@ class ProximityController(
                     // A pending unlock already discards its first sample after waiting.
                     val firstRead = resuming || justAuthenticated
                     if (firstRead && !approachUnlock.active) {
-                        if (justAuthenticated) wokeFromStill = false
+                        if (justAuthenticated) coldPostWakeOrProbe = false
                         ble.pollRemoteRssi()
                         gattEma = null
                         rssiNullStreak = 0
@@ -597,13 +599,15 @@ class ProximityController(
                     arrival.canApproach && !motion.inVehicle.value &&
                     ble.passiveKeyTarget(cfg)?.let { ble.entryReportsFor(it, cfg)?.value?.lock?.locked == true } == true
                 _wakeLockNeeded.value = true
+                coldPostWakeOrProbe = true
                 gattEma = null
                 ble.pollRemoteRssi()
                 delay(MONITOR_FAST_MS)
                 if (ble.state.value == DkBleManager.State.SESSION_READY) {
                     if (stillIdleSinceTick > 0L) {
+                        // Preserve stillIdleSinceTick while stillIdling remains true so a later
+                        // real wake still sees the cumulative idle duration.
                         arrival.onResumedAfterIdle(android.os.SystemClock.elapsedRealtime() - stillIdleSinceTick)
-                        stillIdleSinceTick = 0L
                     }
                     sampleLink(idleApproach = lockedForApproach)
                 }
@@ -616,6 +620,9 @@ class ProximityController(
                     stillIdling = false
                     stillIdleSinceTick = 0L
                     Logx.d("prox", "idle probe approaching (rssi=$sampled) - tracking approach for ${AUTH_APPROACH_MS}ms")
+                    // Wait one fast poll interval so the main loop collects a fresh confirming
+                    // sample instead of immediately re-sampling 0 ms after the idle probe.
+                    delay(MONITOR_FAST_MS)
                 } else if (arrival.probingDeparture(probeTick)) {
                     // This is a freshly primed reading. Continue a possible departure at probe
                     // cadence, without priming again or counting the same reading twice.
@@ -837,8 +844,8 @@ class ProximityController(
         val lockThresh = cfg.sensitivityLockRssi
 
         val prev = gattEma
-        val coldPostStillWake = prev == null && wokeFromStill
-        wokeFromStill = false
+        val coldPostReset = prev == null && coldPostWakeOrProbe
+        coldPostWakeOrProbe = false
         val delta = if (prev != null) rssi - prev else 0.0
         val jumping = kotlin.math.abs(delta) >= JUMP_DB
         val probing = arrival.probingDeparture(android.os.SystemClock.elapsedRealtime())
@@ -993,7 +1000,7 @@ class ProximityController(
                 near = atDoor, rawNear = rssi >= unlockThresh,
                 keepAtDoor = !motion.inVehicle.value && arrival.awaitingSample(tick))
             doorConfirmed = approachPath.observeDoorSignal(
-                atDoor = atDoor, far = far, coldPostReset = coldPostStillWake,
+                atDoor = atDoor, far = far, coldPostReset = coldPostReset,
             )
             // Gather the start of a walk before the next distant poll would normally run.
             if (walking && approachPath.samplingStart(tick)) {
