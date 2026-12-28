@@ -195,6 +195,10 @@ data class SecretsConfig(
     val calibNearRssi: Int = 0,
     val calibFarRssi: Int = 0,
     val calibInsideRssi: Int = 0,
+    /** True when [calibNearRssi] and [calibFarRssi] were recorded directly as the user's chosen
+     *  unlock and lock spots via the 2-step Phone calibration (instead of the legacy 4-step
+     *  door-handle + 6 m car-calibration walk). */
+    val calibDirectThresholds: Boolean = false,
     /**
      * Hardware-offloaded presence scan: when idle (no live DK session), hand the car's
      * advert filter (Zeekr manufacturer and VIN suffix) to the Bluetooth controller via a
@@ -442,11 +446,19 @@ data class SecretsConfig(
      */
     val sensitivityUnlockRssi: Int
         get() = if (isProximityCalibrated) {
-            val span = calibNearRssi - calibFarRssi   // > 0 (near is stronger / less negative)
-            when (proximitySensitivity) {
-                "veryclose" -> calibNearRssi - 3
-                "far" -> calibFarRssi + Math.round(span * 0.30f)
-                else -> calibNearRssi - Math.round(span * 0.50f) // close ≈ halfway
+            if (calibDirectThresholds) {
+                when (proximitySensitivity) {
+                    "veryclose" -> maxOf(calibNearRssi, (calibNearRssi + DIRECT_CALIB_NUDGE_DB).coerceAtMost(-30))
+                    "far" -> calibNearRssi - DIRECT_CALIB_NUDGE_DB
+                    else -> calibNearRssi // close = exact measured unlock spot
+                }
+            } else {
+                val span = calibNearRssi - calibFarRssi   // > 0 (near is stronger / less negative)
+                when (proximitySensitivity) {
+                    "veryclose" -> calibNearRssi - 3
+                    "far" -> calibFarRssi + Math.round(span * 0.30f)
+                    else -> calibNearRssi - Math.round(span * 0.50f) // close ≈ halfway
+                }
             }
         } else when (proximitySensitivity) {
             "veryclose" -> -58
@@ -456,17 +468,26 @@ data class SecretsConfig(
 
     /** Walk-away LOCK RSSI (dBm), driven by its OWN preset [lockSensitivity] so the lock distance is set
      *  SEPARATELY from the approach-unlock distance (issue #44 - lock used to be hard-wired to unlock minus
-     *  [LOCK_RSSI_GAP_DB]). Calibrated, the presets are anchored on the measured 6 m reading [calibFarRssi];
-     *  uncalibrated they fall back to fixed values. Whatever the preset, the result is clamped to sit at
-     *  LEAST [LOCK_RSSI_GAP_DB] weaker (farther) than [sensitivityUnlockRssi] so the lock and unlock bands
-     *  can never overlap and flap. Lock fires when the connected RSSI falls at/below this. */
+     *  [LOCK_RSSI_GAP_DB]). Calibrated, the presets are anchored on the measured 6 m reading [calibFarRssi]
+     *  (or directly on the measured lock spot when [calibDirectThresholds] is true); uncalibrated they fall
+     *  back to fixed values. Whatever the preset, the result is clamped to sit at LEAST [LOCK_RSSI_GAP_DB]
+     *  weaker (farther) than [sensitivityUnlockRssi] so the lock and unlock bands can never overlap and flap.
+     *  Lock fires when the connected RSSI falls at/below this. */
     val sensitivityLockRssi: Int get() {
         val preset = if (isProximityCalibrated) {
-            val span = calibNearRssi - calibFarRssi   // > 0 (near is stronger / less negative)
-            when (lockSensitivity) {
-                "veryclose" -> calibFarRssi + Math.round(span * 0.20f) // lock soon after you step back
-                "far" -> calibFarRssi - Math.round(span * 0.50f)       // lock only once well away
-                else -> calibFarRssi                                   // close ≈ at the 6 m anchor
+            if (calibDirectThresholds) {
+                when (lockSensitivity) {
+                    "veryclose" -> calibFarRssi + DIRECT_CALIB_NUDGE_DB
+                    "far" -> calibFarRssi - DIRECT_CALIB_NUDGE_DB
+                    else -> calibFarRssi // close = exact measured lock spot
+                }
+            } else {
+                val span = calibNearRssi - calibFarRssi   // > 0 (near is stronger / less negative)
+                when (lockSensitivity) {
+                    "veryclose" -> calibFarRssi + Math.round(span * 0.20f) // lock soon after you step back
+                    "far" -> calibFarRssi - Math.round(span * 0.50f)       // lock only once well away
+                    else -> calibFarRssi                                   // close ≈ at the 6 m anchor
+                }
             }
         } else when (lockSensitivity) {
             "veryclose" -> -72
@@ -484,6 +505,8 @@ data class SecretsConfig(
          *  by both the calibrated and the uncalibrated path. Larger = you must walk further away before the
          *  car auto-locks (5 dB locked too soon; 10 dB waits until you've clearly left). */
         const val LOCK_RSSI_GAP_DB = 10
+        /** Fine-tune step (dB) for "veryclose" (+4 dB) and "far" (-4 dB) around direct phone calibration. */
+        const val DIRECT_CALIB_NUDGE_DB = 4
         /** Minimum door→6 m RSSI span (dB) for a calibration to be trusted; below this the walk was
          *  too noisy / the anchors too close, so we ignore it and keep the fixed presets. */
         const val CALIB_MIN_SPAN_DB = 4

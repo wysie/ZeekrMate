@@ -98,6 +98,9 @@ internal suspend fun runVehicleAction(
     if (sent is CallResult.Err) return sent
     if (!selected()) return CallResult.Err(ctx.getString(R.string.result_vehicle_changed))
     val executed = (sent as CallResult.Ok).value.status?.trim()?.lowercase() in setOf("completed", "executed")
+    if (command == Command.LOCK || command == Command.UNLOCK) {
+        com.openzeekr.app.remote.LockEvents.report(selection.vin, command == Command.LOCK, source.name.lowercase())
+    }
     if (!executed && command in actionsWithoutStatus) return CallResult.Ok(R.string.result_no_status)
     val security = command.securityControl
     val reading = when {

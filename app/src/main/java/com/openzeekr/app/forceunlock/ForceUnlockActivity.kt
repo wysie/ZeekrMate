@@ -254,6 +254,7 @@ class ForceUnlockActivity : ComponentActivity() {
                 if (!stillSelected()) return@launch
                 Logx.d("ctl", "event=COMMAND_REQUEST source=VOLUME_KEYS action=${if (unlock) "UNLOCK" else "LOCK"} transport=bluetooth")
                 val ok = if (unlock) deps.lock.unlock(target.vin) else deps.lock.lock(target.vin)
+                if (ok) com.openzeekr.app.remote.LockEvents.report(target.vin, !unlock, "volume-keys")
                 Logx.d("forceunlock", "combo ${if (unlock) "unlock" else "lock"} -> $ok")
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled

@@ -136,14 +136,57 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
         persist(ensureDeviceId(current().signedOut()), editor)
     }
 
-    /** Persist the proximity calibration anchors measured during the smart-calibration walk (dBm).
+    /** Persist the proximity calibration anchors measured during a legacy 4-step walk (dBm).
      *  All-zero clears the calibration (falls back to the fixed sensitivity presets). */
     fun setProximityCalibration(nearRssi: Int, farRssi: Int, insideRssi: Int = 0) =
-        update { it.copy(calibNearRssi = nearRssi, calibFarRssi = farRssi, calibInsideRssi = insideRssi) }
+        update {
+            it.copy(
+                calibNearRssi = nearRssi,
+                calibFarRssi = farRssi,
+                calibInsideRssi = insideRssi,
+                calibDirectThresholds = false,
+            )
+        }
+
+    /** Persist direct phone-control unlock/lock RSSI thresholds measured at the user's chosen spots.
+     *  Resets both distance chips to "close" so the measured spots apply verbatim (with +/- fine-tuning).
+     *  When [expectedVin] / [expectedUserId] are supplied, validates atomically under the store lock. */
+    @Synchronized
+    fun setPhoneProximityCalibration(
+        unlockRssi: Int,
+        lockRssi: Int,
+        expectedVin: String? = null,
+        expectedUserId: String? = null,
+    ): Boolean {
+        val cur = _config.value
+        if (expectedVin != null && cur.vin != expectedVin) return false
+        if (expectedUserId != null && cur.userId != expectedUserId) return false
+        persist(
+            ensureDeviceId(
+                cur.copy(
+                    calibNearRssi = unlockRssi,
+                    calibFarRssi = lockRssi,
+                    calibInsideRssi = 0,
+                    calibDirectThresholds = true,
+                    proximitySensitivity = "close",
+                    lockSensitivity = "close",
+                ),
+            ),
+        )
+        return true
+    }
 
     /** Clear calibration and turn proximity off until the user chooses to enable it with the fixed presets. */
     fun clearProximityCalibration() =
-        update { it.copy(calibNearRssi = 0, calibFarRssi = 0, calibInsideRssi = 0, proximityEnabled = false) }
+        update {
+            it.copy(
+                calibNearRssi = 0,
+                calibFarRssi = 0,
+                calibInsideRssi = 0,
+                calibDirectThresholds = false,
+                proximityEnabled = false,
+            )
+        }
 
     /** Compare the original entry under the same lock as persistence. A stale editor can't
      * restore a removed location or overwrite a newer selection of rules. */

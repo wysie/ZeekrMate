@@ -120,7 +120,8 @@ fun SetupScreen(
     // Owner vs shared is known from the vehicle-list (`isOwner`) captured at login — no manual pick.
     val owner = cfg.isOwner
     var confirmRemove by remember { mutableStateOf(false) }
-    var showCalib by remember { mutableStateOf(false) }
+    var showPhoneCalib by remember { mutableStateOf(false) }
+    var showCarCalib by remember { mutableStateOf(false) }
     // Force-unlock (volume combo on the lock screen) is only ENABLE-able on a phone with a secure lock:
     // without one, anyone could open the car just by waking a swipe-to-unlock screen.
     val keyguard = remember { context.getSystemService(android.content.Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager }
@@ -147,10 +148,19 @@ fun SetupScreen(
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     androidx.compose.runtime.DisposableEffect(ble, lifecycle) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) releaseManualKey()
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP && !calib.isCalibrating) releaseManualKey()
         }
         lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer); releaseManualKey() }
+        onDispose {
+            lifecycle.removeObserver(observer)
+            if (calib.isCalibrating) calib.cancel()
+            releaseManualKey()
+        }
+    }
+    LaunchedEffect(calibState.isCalibrating) {
+        if (!calibState.isCalibrating && !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+            releaseManualKey()
+        }
     }
     fun openManualKey() {
         if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) return
@@ -191,19 +201,54 @@ fun SetupScreen(
         } else connect()
     }
     val mode = cfg.passiveEntryMode
-    fun openCalibration() {
-        if (sessionReady) showCalib = true
-        else { connect(); snackbar(context.getString(R.string.setup_connecting_try_again)) }
+    fun openPhoneCalibration() {
+        if (sessionReady) {
+            showCarCalib = false
+            showPhoneCalib = true
+        } else {
+            connect()
+            snackbar(context.getString(R.string.setup_connecting_try_again))
+        }
+    }
+    fun openCarCalibration() {
+        if (sessionReady) {
+            showPhoneCalib = false
+            showCarCalib = true
+        } else {
+            connect()
+            snackbar(context.getString(R.string.setup_connecting_try_again))
+        }
+    }
+    fun replayCarCalibration() {
+        if (sessionReady) {
+            showPhoneCalib = false
+            showCarCalib = true
+            calib.replayCalibration()
+        } else {
+            connect()
+            snackbar(context.getString(R.string.setup_connecting_try_again))
+        }
     }
     fun resetCalibration() { config.clearProximityCalibration(); snackbar(context.getString(R.string.setup_calib_cleared)) }
     fun setAutoUnlock(on: Boolean) { config.update { it.copy(autoUnlockOnApproach = on) } }
     fun setAutoLock(on: Boolean) { config.update { it.copy(autoLockOnWalkAway = on) } }
     fun setUnlockDistance(key: String) { config.update { it.copy(proximitySensitivity = key) } }
     fun setLockDistance(key: String) { config.update { it.copy(lockSensitivity = key) } }
-    val unlockDistanceHint = when (cfg.proximitySensitivity) {
+    val unlockDistanceHint = if (cfg.isProximityCalibrated && cfg.calibDirectThresholds) {
+        when (cfg.proximitySensitivity) {
+            "veryclose" -> context.getString(R.string.setup_sens_desc_direct_veryclose)
+            "far" -> context.getString(R.string.setup_sens_desc_direct_far)
+            else -> context.getString(R.string.setup_sens_desc_direct_close)
+        }
+    } else when (cfg.proximitySensitivity) {
         "veryclose" -> context.getString(R.string.setup_sens_desc_veryclose)
         "far" -> context.getString(R.string.setup_sens_desc_far)
         else -> context.getString(R.string.setup_sens_desc_mid)
+    }
+    val lockDistanceHint = if (cfg.isProximityCalibrated && cfg.calibDirectThresholds) {
+        context.getString(R.string.setup_lock_desc_direct)
+    } else {
+        context.getString(R.string.setup_lock_sensitivity_hint)
     }
     // Only ON when a secure lock exists; turning it ON routes through the warning dialog first.
     val shortcutOn = cfg.forceUnlockKeyCombo && deviceSecure
@@ -232,6 +277,7 @@ fun SetupScreen(
             onActivate = { key, check ->
                 provisioning.activateCarControl(key, check).also { if (it) releaseManualKey() }
             },
+            onOpenCarCalibration = { openCarCalibration() },
         )
         if (target != null) androidx.compose.runtime.key(target) {
             val events by remember(history, target) { history.forKey(target) }.collectAsState(emptyList())
@@ -270,6 +316,8 @@ fun SetupScreen(
         confirmButton = { TextButton(onClick = { watches = emptyList() }) { Text(stringResource(R.string.setup_cancel)) } },
     )
 
+    val currentKeyTarget = provisioning.passiveKeyTarget()
+    val hasCarCalibTable = calibState.hasTableFor(currentKeyTarget)
     if (Brand.isStudio) {
         StudioKeyPage(
             StudioKeyState(
@@ -283,7 +331,8 @@ fun SetupScreen(
                 linkText = statusText,
                 calibrated = cfg.isProximityCalibrated, calibNear = cfg.calibNearRssi, calibFar = cfg.calibFarRssi,
                 mode = mode, autoUnlock = cfg.autoUnlockOnApproach, autoLock = cfg.autoLockOnWalkAway,
-                unlockDistance = cfg.proximitySensitivity, unlockDistanceHint = unlockDistanceHint, lockDistance = cfg.lockSensitivity,
+                unlockDistance = cfg.proximitySensitivity, unlockDistanceHint = unlockDistanceHint,
+                lockDistance = cfg.lockSensitivity,
                 deviceSecure = deviceSecure, shortcutOn = shortcutOn,
                 liveRssi = if (connected) (proxState.smoothedRssi ?: proxState.rawRssi) else null,
                 liveDistanceM = if (connected) proxState.distanceM else null,
@@ -291,14 +340,19 @@ fun SetupScreen(
                 unlockThresholdDbm = cfg.sensitivityUnlockRssi,
                 lockThresholdDbm = cfg.sensitivityLockRssi,
                 insideExclusion = insideExclusion,
+                calibDirect = cfg.calibDirectThresholds,
+                hasCarCalibTable = hasCarCalibTable,
+                lockDistanceHint = lockDistanceHint,
             ),
             StudioKeyActions(
                 onShareToWatch = onShareToWatch,
                 onProvision = { provision() },
                 onRemove = { confirmRemove = true },
                 onToggleLink = { toggleLink() },
-                onCalibrate = { openCalibration() },
+                onCalibrate = { openPhoneCalibration() },
                 onResetCalibration = { resetCalibration() },
+                onCalibrateCar = { openCarCalibration() },
+                onReplayCarCalib = { replayCarCalibration() },
                 onAutoUnlock = { setAutoUnlock(it) },
                 onAutoLock = { setAutoLock(it) },
                 onUnlockDistance = { setUnlockDistance(it) },
@@ -382,15 +436,18 @@ fun SetupScreen(
         CockpitCard { modeSelector() }
         if (mode == PassiveEntryMode.PHONE) CockpitCard {
             if (cfg.isProximityCalibrated) {
-                Text(stringResource(R.string.setup_calibrated, cfg.calibNearRssi, cfg.calibFarRssi),
-                    color = Brand.good, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    if (cfg.calibDirectThresholds) stringResource(R.string.setup_phone_calib_calibrated, cfg.sensitivityUnlockRssi, cfg.sensitivityLockRssi)
+                    else stringResource(R.string.setup_calibrated, cfg.calibNearRssi, cfg.calibFarRssi),
+                    color = Brand.good, fontSize = 11.5.sp, fontWeight = FontWeight.Medium,
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SelectChip(stringResource(R.string.setup_recalibrate), selected = false) { openCalibration() }
+                    SelectChip(stringResource(R.string.setup_recalibrate), selected = false) { openPhoneCalibration() }
                     SelectChip(stringResource(R.string.setup_reset), selected = false) { resetCalibration() }
                 }
             } else {
                 Text(stringResource(R.string.setup_calibration_recommended), color = Brand.faint, fontSize = 11.5.sp)
-                PrimaryButton(stringResource(R.string.setup_calibrate_btn), Modifier.fillMaxWidth()) { openCalibration() }
+                PrimaryButton(stringResource(R.string.setup_phone_calib_btn), Modifier.fillMaxWidth()) { openPhoneCalibration() }
             }
 
             PassiveToggle(
@@ -416,12 +473,21 @@ fun SetupScreen(
                     SelectChip(stringResource(label), selected = cfg.lockSensitivity == key) { setLockDistance(key) }
                 }
             }
-            Text(stringResource(R.string.setup_lock_sensitivity_hint), color = Brand.faint, fontSize = 11.5.sp)
+            Text(lockDistanceHint, color = Brand.faint, fontSize = 11.5.sp)
 
             Text(
                 stringResource(R.string.setup_proximity_footnote),
                 color = Brand.faint, fontSize = 11.sp,
             )
+        } else if (mode == PassiveEntryMode.CAR) CockpitCard {
+            Text(stringResource(R.string.setup_car_calib_title), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Text(stringResource(R.string.setup_car_calib_card_hint), color = Brand.faint, fontSize = 11.5.sp)
+            PrimaryButton(stringResource(R.string.setup_car_calib_btn), Modifier.fillMaxWidth()) { openCarCalibration() }
+            if (hasCarCalibTable) {
+                GhostButton(stringResource(R.string.setup_car_calib_replay), Modifier.fillMaxWidth(), tint = Brand.accent) {
+                    replayCarCalibration()
+                }
+            }
         }
 
         CockpitCard { SavedLocationsLink(cfg.savedLocations.size, onOpenLocations) }
@@ -455,7 +521,8 @@ fun SetupScreen(
         Spacer(Modifier.height(16.dp))
     }
 
-    if (showCalib) ProximityCalibrationSheet(calib) { showCalib = false }
+    if (showPhoneCalib) PhoneCalibrationSheet(calib) { showPhoneCalib = false }
+    if (showCarCalib) CarCalibrationSheet(calib, hasCarCalibTable) { showCarCalib = false }
 
     if (confirmForceUnlock) AlertDialog(
         containerColor = Brand.surface,
@@ -496,56 +563,132 @@ fun SetupScreen(
 }
 
 /**
- * The user-facing proximity-calibration walk (moved here from the Parking dev harness). Drives the same
- * 4-position [CalibrationTestController.runCalibration] flow; while the car computes its ranging table we
- * record this phone's RSSI at the door and at ~6 m and save them as the real unlock/lock thresholds.
- * The sheet and its commands for both looks; the Studio layout is [StudioCalibrationSheet].
+ * 2-step Phone-control distance calibration sheet (unlock spot, then lock spot, with live RSSI
+ * and a short pocket countdown). Separate from Zeekr's 4-step car table calibration below.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ProximityCalibrationSheet(
+private fun PhoneCalibrationSheet(
     calib: com.openzeekr.app.ble.CalibrationTestController,
     onClose: () -> Unit,
 ) {
     val cs by calib.state.collectAsState()
+    val active = cs.mode == CalibrationTestController.Mode.PHONE
+    val view = if (active) cs else CalibrationTestController.State(hasTable = cs.hasTable)
     val onStep: () -> Unit = { calib.advanceStep() }
-    val onStart: () -> Unit = { calib.runCalibration() }
-    // Stops a running walk; otherwise closes the sheet.
-    val onLeave: () -> Unit = { if (cs.busy) calib.cancel() else onClose() }
+    val onStart: () -> Unit = { calib.runPhoneCalibration() }
+    val onLeave: () -> Unit = { if (view.busy) calib.cancel() else onClose() }
+    val onDismiss: () -> Unit = {
+        if (view.busy) calib.cancel()
+        onClose()
+    }
     if (Brand.isStudio) {
-        StudioCalibrationSheet(cs, onStep = onStep, onStart = onStart, onLeave = onLeave, onDismiss = onClose)
+        StudioPhoneCalibrationSheet(cs, onStep = onStep, onStart = onStart, onLeave = onLeave, onDismiss = onDismiss)
         return
     }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onClose, sheetState = sheetState) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text(stringResource(R.string.setup_calib_walk_title), fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            Text(stringResource(R.string.setup_calib_walk_desc),
+            Text(stringResource(R.string.setup_phone_calib_title), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text(stringResource(R.string.setup_phone_calib_desc), color = Brand.muted, fontSize = 12.5.sp)
+            view.liveRssi?.takeIf { view.busy }?.let { rssi ->
+                Text(
+                    "${stringResource(R.string.setup_phone_calib_live)}: $rssi dBm",
+                    color = Brand.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                )
+            }
+            if (view.message.isNotBlank()) {
+                Text(
+                    view.message,
+                    color = if (view.phase == CalibrationTestController.Phase.ERROR) Brand.crit
+                    else if (view.phase == CalibrationTestController.Phase.DONE) Brand.good
+                    else Brand.accent,
+                    fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                )
+            }
+            if (view.step in 1..view.totalSteps) {
+                when {
+                    view.preparing -> PrimaryButton(stringResource(R.string.setup_phone_calib_preparing, view.secondsLeft), Modifier.fillMaxWidth(), enabled = false) {}
+                    view.measuring -> PrimaryButton(stringResource(R.string.setup_calib_measuring, view.secondsLeft), Modifier.fillMaxWidth(), enabled = false) {}
+                    else -> PrimaryButton(stringResource(R.string.setup_calib_in_position), Modifier.fillMaxWidth(), onClick = onStep)
+                }
+            }
+            val done = view.phase == CalibrationTestController.Phase.DONE
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                PrimaryButton(
+                    if (view.busy) stringResource(R.string.setup_calib_running) else if (done) stringResource(R.string.setup_calib_again) else stringResource(R.string.setup_calib_start),
+                    Modifier.weight(1f), enabled = !cs.busy, onClick = onStart,
+                )
+                GhostButton(if (view.busy) stringResource(R.string.setup_cancel) else stringResource(R.string.setup_close), Modifier.weight(1f), tint = Brand.muted, onClick = onLeave)
+            }
+            Text(stringResource(R.string.setup_phone_calib_footnote), color = Brand.faint, fontSize = 11.sp)
+        }
+    }
+}
+
+/**
+ * 4-position [CalibrationTestController.runCalibration] flow for Zeekr's car-side multi-antenna
+ * table (0x0190–0x0194). Separate from Phone-control thresholds.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CarCalibrationSheet(
+    calib: com.openzeekr.app.ble.CalibrationTestController,
+    hasTableForCar: Boolean,
+    onClose: () -> Unit,
+) {
+    val cs by calib.state.collectAsState()
+    val active = cs.mode == CalibrationTestController.Mode.CAR
+    val view = if (active) cs else CalibrationTestController.State(hasTable = cs.hasTable, tableTargetKey = cs.tableTargetKey)
+    val onStep: () -> Unit = { calib.advanceStep() }
+    val onStart: () -> Unit = { calib.runCalibration() }
+    val onReplay: () -> Unit = { calib.replayCalibration() }
+    // Stops a running walk; otherwise closes the sheet.
+    val onLeave: () -> Unit = { if (view.busy) calib.cancel() else onClose() }
+    val onDismiss: () -> Unit = {
+        if (view.busy) calib.cancel()
+        onClose()
+    }
+    if (Brand.isStudio) {
+        StudioCalibrationSheet(cs, hasTableForCar = hasTableForCar, onStep = onStep, onStart = onStart, onReplay = onReplay, onLeave = onLeave, onDismiss = onDismiss)
+        return
+    }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(stringResource(R.string.setup_car_calib_title), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text(stringResource(R.string.setup_car_calib_desc),
                 color = Brand.muted, fontSize = 12.5.sp)
 
-            if (cs.message.isNotBlank()) {
-                Text(cs.message,
-                    color = if (cs.phase == com.openzeekr.app.ble.CalibrationTestController.Phase.ERROR) Brand.crit else Brand.accent,
+            if (view.message.isNotBlank()) {
+                Text(view.message,
+                    color = if (view.phase == com.openzeekr.app.ble.CalibrationTestController.Phase.ERROR) Brand.crit else Brand.accent,
                     fontSize = 13.sp, fontWeight = FontWeight.Medium)
             }
-            if (cs.step in 1..cs.totalSteps) {
-                if (cs.measuring) {
-                    PrimaryButton(stringResource(R.string.setup_calib_measuring, cs.secondsLeft), Modifier.fillMaxWidth(), enabled = false) {}
+            if (view.step in 1..view.totalSteps) {
+                if (view.measuring) {
+                    PrimaryButton(stringResource(R.string.setup_calib_measuring, view.secondsLeft), Modifier.fillMaxWidth(), enabled = false) {}
                 } else {
                     PrimaryButton(stringResource(R.string.setup_calib_in_position), Modifier.fillMaxWidth(), onClick = onStep)
                 }
             }
 
-            val done = cs.phase == com.openzeekr.app.ble.CalibrationTestController.Phase.DONE
+            val done = view.phase == com.openzeekr.app.ble.CalibrationTestController.Phase.DONE
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 PrimaryButton(
-                    if (cs.busy) stringResource(R.string.setup_calib_running) else if (done) stringResource(R.string.setup_calib_again) else stringResource(R.string.setup_calib_start),
+                    if (view.busy) stringResource(R.string.setup_calib_running) else if (done) stringResource(R.string.setup_calib_again) else stringResource(R.string.setup_calib_start),
                     Modifier.weight(1f), enabled = !cs.busy, onClick = onStart,
                 )
-                GhostButton(if (cs.busy) stringResource(R.string.setup_cancel) else stringResource(R.string.setup_close), Modifier.weight(1f), tint = Brand.muted, onClick = onLeave)
+                GhostButton(if (view.busy) stringResource(R.string.setup_cancel) else stringResource(R.string.setup_close), Modifier.weight(1f), tint = Brand.muted, onClick = onLeave)
+            }
+            if (hasTableForCar && !cs.busy) {
+                GhostButton(stringResource(R.string.setup_car_calib_replay), Modifier.fillMaxWidth(), tint = Brand.accent, onClick = onReplay)
             }
             Text(stringResource(R.string.setup_calib_walk_footnote),
                 color = Brand.faint, fontSize = 11.sp)
@@ -569,6 +712,7 @@ internal fun PassiveEntryControls(
     onStartEdit: () -> Unit,
     onActivate: (PassiveKeyTarget, CarControlCheck) -> Boolean,
     bluetoothReports: (PassiveKeyTarget) -> StateFlow<BluetoothEntryReport?>?,
+    onOpenCarCalibration: (() -> Unit)? = null,
 ) {
     var setup by remember(target) { mutableStateOf(false) }
     var confirmPhone by remember(target) { mutableStateOf(false) }
@@ -629,6 +773,13 @@ internal fun PassiveEntryControls(
                     reports != null && onActivate(key, CarControlCheck(reports, cloud)).also { if (it) setup = false }
                 },
             )
+            onOpenCarCalibration?.let { openCar ->
+                StudioButton(stringResource(R.string.setup_car_calib_btn), Modifier.fillMaxWidth(), StudioButtonStyle.Tonal,
+                    enabled = enabled) {
+                    if (connected) setup = false
+                    openCar()
+                }
+            }
             StudioButton(stringResource(R.string.setup_mode_close), Modifier.fillMaxWidth(), StudioButtonStyle.Outline) {
                 setup = false
             }

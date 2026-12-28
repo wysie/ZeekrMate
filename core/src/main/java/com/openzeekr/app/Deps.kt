@@ -132,8 +132,14 @@ class Deps(context: Context) {
         control, appScope, config,
         onLockTransition = { vin, locked ->
             logPassiveEntry(if (locked) PassiveEvent.LOCKED else PassiveEvent.UNLOCKED, vin)
+            if (!locked) com.openzeekr.app.remote.LockEvents.report(vin, false, "car-status")
         },
-        onLocked = { vin, reportedAt -> onVehicleLocked(vin, reportedAt) },
+        onLocked = { vin, reportedAt ->
+            onVehicleLocked(vin, reportedAt)
+            if (System.currentTimeMillis() - reportedAt in 0L..CAR_STATUS_LOCK_MAX_AGE_MS) {
+                com.openzeekr.app.remote.LockEvents.report(vin, true, "car-status", reportedAt)
+            }
+        },
     )
     /** Per-VIN supported functions — drives which controls the UI shows. */
     val capabilities: CapabilityHolder = CapabilityHolder(control, appScope) { config.current().vin }
@@ -164,7 +170,23 @@ class Deps(context: Context) {
     /** Wakelock-free motion state (still vs moving) for proximity cadence gating. */
     val motion = com.openzeekr.app.ble.MotionMonitor(appCtx)
     /** Auto-arm Sentry when the car locks (opt-in), skipping user-defined geofenced exclusion zones. */
-    val sentryAutoArm = com.openzeekr.app.remote.SentryAutoArmer(appCtx, config, control) { vin ->
+    val sentryAutoArm = com.openzeekr.app.remote.SentryAutoArmer(
+        appCtx, config, control,
+        recentCarPosition = { vin, now ->
+            val snap = vehicleState.snapshot.value?.takeIf { it.vin == vin && it.error == null }
+            val report = snap?.status
+            val reportedAt = report?.updateTime?.takeIf { it > 0L }
+            val fresh = reportedAt != null && (now - reportedAt in 0L..CAR_STATUS_LOCK_MAX_AGE_MS)
+            val checkedFresh = snap?.checkedAt?.let { now - it in 0L..CAR_STATUS_LOCK_MAX_AGE_MS } == true
+            val pos = if (fresh && checkedFresh) report?.basicVehicleStatus?.position else null
+            val lat = pos?.latitude
+            val lng = pos?.longitude
+            if (pos?.posCanBeTrusted != false && lat != null && lng != null &&
+                lat.isFinite() && lng.isFinite() && lat in -90.0..90.0 && lng in -180.0..180.0 &&
+                (lat != 0.0 || lng != 0.0)
+            ) lat to lng else null
+        },
+    ) { vin ->
         if (config.current().vin == vin) vehicleState.foregroundRefresh.request(VehicleReading.SECURITY)
     }
     private val homePrefs = com.openzeekr.app.config.SecurePreferences.open(
@@ -240,9 +262,9 @@ class Deps(context: Context) {
         // Cloud lock fallback for the walk-away lock when BLE won't confirm — never leave the car open.
         cloudLock = { vin -> control.send(com.openzeekr.app.remote.Command.LOCK,
             vehicle = com.openzeekr.app.net.VehicleRequest(vin)) is com.openzeekr.app.remote.CallResult.Ok },
-        // Remote parking owns the link while a maneuver is live - proximity stands down.
-        rpaBusy = { rpa.isBusy },
-        awaitParkingStart = { rpa.state.first { rpa.isBusy } },
+        // Remote parking or active distance calibration owns the link - proximity stands down.
+        rpaBusy = { rpa.isBusy || calibTest.isCalibrating },
+        awaitParkingStart = { combine(rpa.state, calibTest.state) { _, c -> rpa.isBusy || c.isCalibrating }.first { it } },
         // When a walk-away lock leaves the car locked, arm Sentry if the user opted in (and isn't inside
         // a geofenced exclusion zone). The armer itself no-ops when the feature is off.
         onWalkAwayLocked = { vin -> sentryAutoArm.armIfLockedOutsideZones("walk-away", vin) },
@@ -256,7 +278,10 @@ class Deps(context: Context) {
             if (config.current().vin == vin) encounterZoneRead.result(recheckParkingOnEncounter(forKeyAction = true))
             else null
         },
-        onApproachUnlock = vehicleState::onApproachUnlock,
+        onApproachUnlock = { vin, sentAt ->
+            com.openzeekr.app.remote.LockEvents.report(vin, false, "approach", sentAt)
+            vehicleState.onApproachUnlock(vin, sentAt)
+        },
         onAlreadyUnlocked = { vin -> logPassiveEntry(PassiveEvent.APPROACH_ALREADY_UNLOCKED, vin) },
         cloudLockState = { vin, since ->
             val report = (control.status(vin) as? com.openzeekr.app.remote.CallResult.Ok)?.value
@@ -321,6 +346,15 @@ class Deps(context: Context) {
                 Triple(inside, ble.parkedKey.positioning(), cfg.isAutoProximityEnabled)
             }.distinctUntilChanged().collect { ble.reconcileKeyZone() }
         }
+        // Auto-Sentry on any lock (app, widget, watch, shortcut, fob, car-side auto-lock),
+        // deduplicated per VIN via SentryArmGate; claim generation synchronously on collect
+        // so a subsequent unlock always wins and cancels any in-flight arm (#96).
+        appScope.launch {
+            com.openzeekr.app.remote.LockEvents.events.collect { e ->
+                if (!e.locked) sentryAutoArm.onUnlocked(e.vin)
+                else sentryAutoArm.scheduleArmIfLockedOutsideZones(appScope, e.source, e.vin, e.atMs)
+            }
+        }
         // Capture travel between BLE encounters using reports that the app already receives.
         appScope.launch {
             combine(config.config, vehicleState.snapshot, ::Pair).collect { (cfg, snapshot) ->
@@ -355,4 +389,8 @@ class Deps(context: Context) {
 
     /** Call after the base URL / sign algo changes so the HTTP client rebuilds. */
     fun onEndpointChanged() = apiClient.rebuild()
+
+    companion object {
+        private const val CAR_STATUS_LOCK_MAX_AGE_MS = 180_000L
+    }
 }

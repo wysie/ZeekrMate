@@ -179,13 +179,14 @@ class ProximityService : Service() {
      * us from re-acquiring/re-releasing on every tick.
      */
     private suspend fun manageWakeLock(deps: Deps) {
-        combine(deps.ble.state, deps.proximity.wakeLockNeeded, sigMotionActive) { st, controllerNeeds, sigActive ->
+        combine(deps.ble.state, deps.proximity.wakeLockNeeded, sigMotionActive, deps.calibTest.state) { st, controllerNeeds, sigActive, calib ->
             val establishing = st == DkBleManager.State.SCANNING ||
                 st == DkBleManager.State.CONNECTING ||
                 st == DkBleManager.State.CONNECTED   // not yet SESSION_READY: still handshaking
             // sigActive: a SIGMOTION ACTIVE window needs the CPU up so the non-wake-up step detector + the
             // monitor loop run while you walk (no wake-up sensor to do it for us).
-            establishing || controllerNeeds || sigActive
+            // calib.isCalibrating: keep CPU awake during pocket countdown/sampling even in Car/Manual mode.
+            establishing || controllerNeeds || sigActive || calib.isCalibrating
         }.distinctUntilChanged().collectLatest { hold ->
             if (!hold) return@collectLatest
             try {

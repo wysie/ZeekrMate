@@ -27,7 +27,7 @@ public final class CarLocationStore {
         latitude = latitudeE7 / 1e7;
         longitude = longitudeE7 / 1e7;
         if (hasBearing) bearingDeg = bearingE6 / 1e6;
-        if (hasSpeed) speedMps = speedE3 / 1e3;
+        speedMps = hasSpeed ? (speedE3 / 1e3) : Double.NaN;
         updatedAtMillis = System.currentTimeMillis();
     }
 

@@ -23,11 +23,18 @@ import com.openzeekr.app.util.CarNotificationCategory
 import com.openzeekr.app.util.CarNotifier
 import com.openzeekr.core.R
 import com.openzeekr.app.util.Logx
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 
 /**
@@ -51,37 +58,190 @@ class SentryAutoArmer(
     private val appCtx: Context,
     private val store: ConfigStore,
     private val control: RemoteControlRepository,
+    private val recentCarPosition: (vin: String, nowMs: Long) -> Pair<Double, Double>? = { _, _ -> null },
     private val onArmAccepted: (String) -> Unit = {},
 ) {
+    private val gate = SentryArmGate(SystemClock::elapsedRealtime)
+    private val activeJobs = ConcurrentHashMap<String, Pair<Long, Job>>()
+
+    /** Invalidate and cancel any in-flight arm attempt for [vin] when the car unlocks. */
+    fun onUnlocked(vin: String) {
+        gate.onUnlocked(vin)
+        activeJobs.remove(vin)?.second?.cancel()
+    }
+
+    /**
+     * Synchronously claim a generation on the caller's thread and launch the arm attempt on [scope],
+     * so a subsequent [onUnlocked] call can never race ahead of a queued coroutine's claim.
+     */
+    fun scheduleArmIfLockedOutsideZones(
+        scope: CoroutineScope,
+        trigger: String,
+        expectedVin: String? = null,
+        eventAtMs: Long = System.currentTimeMillis(),
+    ) {
+        val cfg = store.current()
+        if (!cfg.autoSentryOnLock) return
+        if (expectedVin != null && cfg.vin != expectedVin) return
+        val vin = cfg.vin.ifBlank { return }
+        val gen = gate.tryClaim(vin, notifyWalkAway = trigger == "walk-away")
+        if (gen == null) {
+            if (trigger == "walk-away") {
+                if (gate.attachWalkAwayNotify(vin)) {
+                    Logx.d("sentry", "auto-arm (walk-away): attached notification to in-flight arm")
+                } else if (gate.wasRecentlyArmed(vin)) {
+                    scope.launch {
+                        catchingFailure {
+                            val current = store.current()
+                            if (current.vin == vin && current.userId == cfg.userId && current.autoSentryOnLock) {
+                                confirmAndNotifyWalkAway(vin) {
+                                    store.current().let {
+                                        it.accessToken.isNotBlank() && it.userId == cfg.userId && it.vin == vin && it.autoSentryOnLock
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Logx.d("sentry", "auto-arm ($trigger): already handled for this lock - skip")
+            }
+            return
+        }
+        val task = scope.launch(start = CoroutineStart.LAZY) {
+            catchingFailure {
+                runClaimedArm(cfg, trigger, vin, gen, eventAtMs)
+            }
+        }
+        activeJobs.put(vin, gen to task)?.second?.cancel()
+        task.start()
+    }
 
     /**
      * Called when the car has (just) locked. No-op unless auto-Sentry is enabled; otherwise arms Sentry
-     * unless the phone is inside an exclusion zone. A confirmed walk-away activation also notifies the owner.
+     * unless the car/phone is inside an exclusion zone. A confirmed walk-away activation also notifies the owner.
      */
-    suspend fun armIfLockedOutsideZones(trigger: String, expectedVin: String? = null) {
+    suspend fun armIfLockedOutsideZones(
+        trigger: String,
+        expectedVin: String? = null,
+        eventAtMs: Long = System.currentTimeMillis(),
+    ) {
         val cfg = store.current()
         if (!cfg.autoSentryOnLock) return
         if (expectedVin != null && cfg.vin != expectedVin) return
         if (cfg.vin.isBlank()) { Logx.d("sentry", "auto-arm ($trigger): no VIN - skip"); return }
+        val vin = cfg.vin
+        val gen = gate.tryClaim(vin, notifyWalkAway = trigger == "walk-away")
+        if (gen == null) {
+            if (trigger == "walk-away") {
+                if (gate.attachWalkAwayNotify(vin)) {
+                    Logx.d("sentry", "auto-arm (walk-away): attached notification to in-flight arm")
+                } else if (gate.wasRecentlyArmed(vin)) {
+                    Logx.d("sentry", "auto-arm (walk-away): already armed for this lock - confirming notification")
+                    confirmAndNotifyWalkAway(vin) {
+                        store.current().let {
+                            it.accessToken.isNotBlank() && it.userId == cfg.userId && it.vin == vin &&
+                                it.autoSentryOnLock && it.sentryExclusionZones == cfg.sentryExclusionZones
+                        }
+                    }
+                }
+            } else {
+                Logx.d("sentry", "auto-arm ($trigger): already handled for this lock - skip")
+            }
+            return
+        }
+        val job = currentCoroutineContext()[Job]
+        if (job != null) activeJobs.put(vin, gen to job)?.second?.cancel()
+        runClaimedArm(cfg, trigger, vin, gen, eventAtMs)
+    }
 
+    private suspend fun runClaimedArm(
+        cfg: com.openzeekr.app.config.SecretsConfig,
+        trigger: String,
+        vin: String,
+        gen: Long,
+        eventAtMs: Long,
+    ) {
+        val job = currentCoroutineContext()[Job]
         fun stillSelected() = store.current().let {
-            it.accessToken.isNotBlank() && it.userId == cfg.userId && it.vin == cfg.vin && it.autoSentryOnLock &&
+            it.accessToken.isNotBlank() && it.userId == cfg.userId && it.vin == vin && it.autoSentryOnLock &&
                 it.sentryExclusionZones == cfg.sentryExclusionZones
         }
-        val loc = currentLocation()
-        if (loc == null) {
-            // Fail-CLOSED: can't geofence -> can't prove we're outside an exclusion zone, so do NOT arm.
-            // A false arm at home is worse than a missed one; the user can arm from the Security screen.
-            Logx.d("sentry", "auto-arm ($trigger): location unavailable - NOT arming (fail-closed)")
-            return
+        var succeededOrExcluded = false
+        try {
+            val zones = cfg.sentryExclusionZones
+            val isLocalBle = trigger == "walk-away" || trigger == "volume-keys"
+            var freshStatusPos: Pair<Double, Double>? = null
+
+            // SENTINEL_ON is refused while the car still reports unlocked, and cloud status lags a lock
+            // command by several seconds. Wait for a fresh locked report first (walk-away and car-status
+            // already observed a locked report). Also reuse the fresh report's GPS for exclusion checks.
+            if (trigger != "walk-away" && trigger != "car-status") {
+                val readback = awaitCarReportsLocked(readLocked = {
+                    if (!stillSelected() || !gate.isCurrent(vin, gen)) return@awaitCarReportsLocked null
+                    val status = (control.status(vin) as? CallResult.Ok)?.value ?: return@awaitCarReportsLocked null
+                    val reportedAt = status.updateTime ?: 0L
+                    // Require a valid timestamp at/after the lock event so stale/undated reports never pass.
+                    if (eventAtMs > 0L && (reportedAt <= 0L || reportedAt < (eventAtMs / 1_000L) * 1_000L)) {
+                        return@awaitCarReportsLocked null
+                    }
+                    extractTrustedPosition(status)?.let { freshStatusPos = it }
+                    status.additionalVehicleStatus?.drivingSafetyStatus?.centralLockingStatus
+                        ?.let { when (it) { "1" -> true; "0" -> false; else -> null } }
+                })
+                if (!stillSelected() || !gate.isCurrent(vin, gen)) return
+                if (readback != true) {
+                    Logx.d("sentry", "auto-arm ($trigger): car did not confirm LOCKED (readback=$readback) - NOT arming")
+                    return
+                }
+            }
+
+            if (zones.isNotEmpty()) {
+                val carPos = freshStatusPos ?: recentCarPosition(vin, System.currentTimeMillis())
+                if (carPos != null) {
+                    if (isPointInAnyZone(carPos.first, carPos.second, zones)) {
+                        succeededOrExcluded = true
+                        Logx.d("sentry", "auto-arm ($trigger): car inside exclusion zone - NOT arming Sentry")
+                        return
+                    }
+                } else if (isLocalBle) {
+                    val loc = currentLocation()
+                    if (loc == null) {
+                        Logx.d("sentry", "auto-arm ($trigger): location unavailable - NOT arming (fail-closed)")
+                        return
+                    }
+                    val zone = enclosingZone(loc, zones)
+                    if (zone != null) {
+                        succeededOrExcluded = true
+                        Logx.d("sentry", "auto-arm ($trigger): inside exclusion zone \"${zone.name}\" - NOT arming Sentry")
+                        return
+                    }
+                } else {
+                    // Remote or status-triggered lock with exclusions configured and no trusted car
+                    // position: never guess from the phone's location. Fail closed.
+                    Logx.d("sentry", "auto-arm ($trigger): car position unavailable for remote/status lock - NOT arming (fail-closed)")
+                    return
+                }
+            }
+            if (!stillSelected() || !gate.isCurrent(vin, gen)) return
+            Logx.d("sentry", "auto-arm ($trigger): outside all ${zones.size} exclusion zone(s) - arming Sentry")
+            succeededOrExcluded = fire(trigger, vin, gen, ::stillSelected)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } finally {
+            if (!succeededOrExcluded) gate.release(vin, gen)
+            if (job != null) activeJobs.remove(vin, gen to job)
         }
-        val zone = enclosingZone(loc, cfg.sentryExclusionZones)
-        if (zone != null) {
-            Logx.d("sentry", "auto-arm ($trigger): inside exclusion zone \"${zone.name}\" - NOT arming Sentry")
-            return
-        }
-        Logx.d("sentry", "auto-arm ($trigger): outside all ${cfg.sentryExclusionZones.size} exclusion zone(s) - arming Sentry")
-        if (stillSelected()) fire(trigger, cfg.vin, ::stillSelected)
+    }
+
+    private fun extractTrustedPosition(status: com.openzeekr.app.net.model.VehicleStatusBean): Pair<Double, Double>? {
+        val pos = status.basicVehicleStatus?.position ?: return null
+        val lat = pos.latitude ?: return null
+        val lng = pos.longitude ?: return null
+        if (pos.posCanBeTrusted == false || !lat.isFinite() || !lng.isFinite() ||
+            lat !in -90.0..90.0 || lng !in -180.0..180.0 || (lat == 0.0 && lng == 0.0)
+        ) return null
+        return lat to lng
     }
 
     /** The first exclusion zone whose circle contains [loc], or null if none. */
@@ -102,31 +262,49 @@ class SentryAutoArmer(
             out[0] <= z.radiusMeters
         }
 
-    private suspend fun fire(trigger: String, vin: String, stillSelected: () -> Boolean) {
+    private suspend fun fire(trigger: String, vin: String, generation: Long, stillSelected: () -> Boolean): Boolean {
+        if (!stillSelected() || !gate.isCurrent(vin, generation)) return false
         Logx.d("ctl", "event=COMMAND_REQUEST source=AUTO_SENTRY action=SENTINEL_ON transport=cloud")
-        when (val r = control.send(Command.SENTINEL_ON, vehicle = com.openzeekr.app.net.VehicleRequest(vin))) {
+        return when (val r = control.send(Command.SENTINEL_ON, vehicle = com.openzeekr.app.net.VehicleRequest(vin))) {
             is CallResult.Ok -> {
                 Logx.d("sentry", "auto-arm ($trigger): Sentry activation accepted")
-                if (!stillSelected()) return
+                gate.markArmed(vin, generation)
+                if (!stillSelected()) return true
                 onArmAccepted(vin)
-                if (trigger == "walk-away" && stillSelected()) {
-                    val confirmed = control.awaitControlState(vin, SecurityControl.SENTRY, true)
-                    if (!stillSelected()) return
-                    Logx.d("sentry", "walk-away Sentry confirmation: $confirmed")
-                    if (!confirmed) return
-                    CarNotifier.notifyAlert(appCtx, CarNotificationCategory.SECURITY,
-                        appCtx.getString(R.string.walk_away_sentry_on), null,
-                        CarNotifier.WALK_AWAY_SENTRY_ID)
+                if ((trigger == "walk-away" || gate.shouldNotifyWalkAway(vin, generation)) && stillSelected()) {
+                    confirmAndNotifyWalkAway(vin, stillSelected)
                 }
+                true
             }
-            is CallResult.Err -> Logx.w("sentry", "auto-arm ($trigger): Sentry ON failed - ${r.message}")
+            is CallResult.Err -> {
+                Logx.w("sentry", "auto-arm ($trigger): Sentry ON failed - ${r.message}")
+                false
+            }
         }
     }
 
+    private suspend fun confirmAndNotifyWalkAway(vin: String, stillSelected: () -> Boolean) {
+        val confirmed = control.awaitControlState(vin, SecurityControl.SENTRY, true)
+        if (!stillSelected()) return
+        Logx.d("sentry", "walk-away Sentry confirmation: $confirmed")
+        if (!confirmed) return
+        CarNotifier.notifyAlert(
+            appCtx, CarNotificationCategory.SECURITY,
+            appCtx.getString(R.string.walk_away_sentry_on), null,
+            CarNotifier.WALK_AWAY_SENTRY_ID,
+        )
+    }
+
+    private fun isRecentFix(loc: Location, maxAgeMs: Long): Boolean {
+        if (loc.elapsedRealtimeNanos <= 0L) return false
+        val ageNanos = SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos
+        return ageNanos in 0L..(maxAgeMs * 1_000_000L)
+    }
+
     /**
-     * Best-effort current location: a fresh fix via getCurrentLocation, falling back to the cached
-     * lastLocation. Returns null (never throws) when permission is missing, no fix is available, or it
-     * times out. Guarded against the SecurityException a revoked permission would still throw.
+     * Best-effort current location: a fresh fix via getCurrentLocation, falling back to a recent
+     * cached lastLocation (<= [LOCATION_MAX_AGE_MS]). Returns null (never throws) when permission
+     * is missing, no fresh fix is available, or it times out.
      */
     @SuppressLint("MissingPermission")
     suspend fun currentLocation(): Location? {
@@ -146,6 +324,7 @@ class SentryAutoArmer(
                 }
             }.getOrNull()
             fresh ?: catchingFailure { awaitLocation { client.lastLocation } }.getOrNull()
+                ?.takeIf { isRecentFix(it, LOCATION_MAX_AGE_MS) }
         }
     }
 

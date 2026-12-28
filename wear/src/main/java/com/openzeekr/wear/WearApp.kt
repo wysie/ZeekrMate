@@ -209,14 +209,12 @@ fun WearApp() {
         }
     }
 
-    // The rule the user wants: if the phone is REACHABLE and has Lock-on-approach enabled, the
-    // watch stands down entirely (regardless of whether the phone is currently at the car) —
-    // approaching would let the phone grab the car and a watch handover would only fight it.
-    // Stand down ONLY when the phone has proximity enabled AND is actually holding the car's BLE link.
-    // `present` just means the phone is reachable over the Wear Data Layer - not that it's at the car -
-    // so proximity-armed-but-not-connected must still leave the watch usable (via the BLE handover).
-    // (Reported by Jan Compen, Galaxy Watch Ultra.)
-    val standDown = phoneStatus?.let { it.present && it.proximityEnabled && it.connected } == true
+    // When the phone is reachable, has Proximity enabled, AND holds the authenticated car BLE link:
+    // - Newer phones (canRelayLock = true): relay lock/unlock through the phone over its BLE link (#101).
+    // - Older phones (canRelayLock = false): stand down safely instead of hanging on an unsupported command.
+    val phoneHoldingProx = phoneStatus?.let { it.present && it.proximityEnabled && it.connected } == true
+    val relayToPhone = phoneHoldingProx && phoneStatus?.canRelayLock == true
+    val legacyStandDown = phoneHoldingProx && phoneStatus?.canRelayLock != true
 
     fun act(lockIt: Boolean) {
         val target = lockVin ?: return
@@ -227,20 +225,47 @@ fun WearApp() {
         scope.launch {
             val working = context.getString(if (lockIt) R.string.wear_locking else R.string.wear_unlocking)
             val status = PhoneLink.queryStatus(context)
+            phoneStatus = status
             fun stillMatches(): Boolean =
                 watchLockTargetVin(!status.present, PhoneLink.snapshot.value?.vehicle?.vin, WearKeyState.keyVin.value) == target
+            var refreshSnapshotAfter = false
             val ok: Boolean? = when {
                 !stillMatches() -> {
                     message = context.getString(R.string.wear_key_vehicle_mismatch)
                     null
                 }
-                // Phone reachable + Lock-on-approach on AND actually holding the car link: leave it to
-                // the phone. If proximity is armed but the phone is NOT connected, fall through to the
-                // handover branch so the watch can still act. (Jan Compen's fix.)
-                status.present && status.proximityEnabled && status.connected -> {
-                    phoneStatus = status
+                // Older phone holding BLE with proximity on: cannot relay LOCK/UNLOCK safely.
+                status.present && status.proximityEnabled && status.connected && !status.canRelayLock -> {
                     message = null
                     null
+                }
+                // Newer phone reachable + Proximity on AND holding the car's BLE link: relay through the
+                // phone over its active link (BLE-first, cloud fallback) so the watch stays usable
+                // even inside a safe zone where approach unlock is paused (#101).
+                status.present && status.proximityEnabled && status.connected -> {
+                    val vehicle = PhoneLink.snapshot.value?.vehicle
+                    val keyId = com.openzeekr.app.ble.DkIdentity.get(context).credential()?.takeIf { it.vin == target }?.dkId
+                    if (vehicle == null || vehicle.vin != target || keyId.isNullOrBlank()) {
+                        message = context.getString(R.string.wear_key_vehicle_mismatch)
+                        null
+                    } else {
+                        message = working
+                        val reply = PhoneLink.controlReply(
+                            context,
+                            vehicle,
+                            if (lockIt) WearControl.LOCK else WearControl.UNLOCK,
+                            keyId = keyId,
+                        )
+                        message = reply.message
+                        val confirmedLocked = reply.confirmedLocked
+                        if (confirmedLocked != null && stillMatches()) {
+                            val confirmed = WatchLockReading(target, confirmedLocked, tappedAt).reconcile(PhoneLink.snapshot.value)
+                            localLock = confirmed
+                            if (confirmed.locked != confirmedLocked) message = null
+                        }
+                        refreshSnapshotAfter = true
+                        null
+                    }
                 }
                 // Phone absent — nothing else can hold the link, connect directly.
                 !status.present -> {
@@ -279,6 +304,7 @@ fun WearApp() {
                 }
             }
             busy = false
+            if (refreshSnapshotAfter) PhoneLink.querySnapshot(context)
         }
     }
 
@@ -311,7 +337,7 @@ fun WearApp() {
                         }
                         if (lockVin == null) {
                             item { OzNote(stringResource(if (phoneStatus == null) R.string.wear_checking_phone else R.string.wear_key_vehicle_mismatch)) }
-                        } else if (standDown) {
+                        } else if (legacyStandDown) {
                             item { OzNote(stringResource(R.string.wear_use_phone)) }
                         } else if (lockedState == null) {
                             item { OzNote(stringResource(R.string.wear_lock_unknown)) }
@@ -323,7 +349,11 @@ fun WearApp() {
 
                         item {
                             Text(
-                                message ?: if (standDown) stringResource(R.string.wear_lock_on_approach) else statusLabel(bleState),
+                                message ?: when {
+                                    legacyStandDown -> stringResource(R.string.wear_lock_on_approach)
+                                    relayToPhone -> stringResource(R.string.wear_prox_via_phone)
+                                    else -> statusLabel(bleState)
+                                },
                                 textAlign = TextAlign.Center, fontSize = 12.sp, color = Oz.muted,
                                 modifier = Modifier.fillMaxWidth(),
                             )

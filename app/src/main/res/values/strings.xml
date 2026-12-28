@@ -692,6 +692,25 @@
     <string name="setup_calib_again">Calibrate again</string>
     <string name="setup_calib_start">Start calibration</string>
     <string name="setup_calib_walk_footnote">Stay near the car for the whole walk and keep the area clear of other people.</string>
+    <string name="setup_phone_calib_title" tools:ignore="MissingTranslation">Phone distance calibration</string>
+    <string name="setup_phone_calib_desc" tools:ignore="MissingTranslation">Measure 2 spots around your car while carrying your phone normally (pocket or hand). No tape measure or pairing needed — these exact signal levels become your unlock and lock thresholds.</string>
+    <string name="setup_phone_calib_btn" tools:ignore="MissingTranslation">Calibrate unlock &amp; lock spots</string>
+    <string name="setup_phone_calib_preparing" tools:ignore="MissingTranslation">Get ready… %1$ss (pocket or hand)</string>
+    <string name="setup_phone_calib_live" tools:ignore="MissingTranslation">Live signal</string>
+    <string name="setup_phone_calib_unlock_stat" tools:ignore="MissingTranslation">Unlock</string>
+    <string name="setup_phone_calib_lock_stat" tools:ignore="MissingTranslation">Lock</string>
+    <string name="setup_phone_calib_calibrated" tools:ignore="MissingTranslation">✓ Calibrated · unlock %1$s dBm · lock %2$s dBm</string>
+    <string name="setup_phone_calib_footnote" tools:ignore="MissingTranslation">Stand where you naturally want each action to happen. A 3 s countdown lets you put your phone back in your pocket before measuring.</string>
+    <string name="setup_sens_desc_direct_veryclose" tools:ignore="MissingTranslation">Closer than your calibrated spot (+4 dB)</string>
+    <string name="setup_sens_desc_direct_close" tools:ignore="MissingTranslation">Matches your calibrated unlock spot</string>
+    <string name="setup_sens_desc_direct_far" tools:ignore="MissingTranslation">Further than your calibrated spot (−4 dB)</string>
+    <string name="setup_lock_desc_direct" tools:ignore="MissingTranslation">Close matches your calibrated lock spot; Very close locks sooner (+4 dB); Far waits further out (−4 dB). Always keeps at least a 10 dB gap from unlock.</string>
+    <string name="setup_car_calib_title" tools:ignore="MissingTranslation">Car distance calibration</string>
+    <string name="setup_car_calib_desc" tools:ignore="MissingTranslation">Zeekr’s 4-step calibration teaches the car’s own Bluetooth antennas where this phone is. Use ~1 car length (7–8 steps) for the outside spots. Does not change Phone control thresholds.</string>
+    <string name="setup_car_calib_btn" tools:ignore="MissingTranslation">Calibrate car key (4 steps)</string>
+    <string name="setup_car_calib_replay" tools:ignore="MissingTranslation">Resend saved table</string>
+    <string name="setup_car_calib_saved" tools:ignore="MissingTranslation">Table saved</string>
+    <string name="setup_car_calib_card_hint" tools:ignore="MissingTranslation">Optional 4-step walk for the car’s own multi-antenna passive entry. Separate from Phone control thresholds.</string>
     <string name="setup_mode_phone" tools:ignore="MissingTranslation">Phone</string>
     <string name="setup_mode_car" tools:ignore="MissingTranslation">Car</string>
     <string name="setup_mode_manual" tools:ignore="MissingTranslation">Manual</string>

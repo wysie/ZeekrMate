@@ -95,6 +95,7 @@ data class WearVehicleSnapshot(
  */
 @Serializable
 enum class WearControl {
+    LOCK, UNLOCK,
     CLIMATE_ON, CLIMATE_OFF,
     CHARGE_START, CHARGE_STOP,
     CHARGE_PORT_OPEN, CHARGE_PORT_CLOSE,
@@ -119,13 +120,25 @@ fun watchLockTargetVin(standalone: Boolean, selectedVin: String?, keyVin: String
     keyVin?.takeIf { it.isNotBlank() && (standalone || it == selectedVin) }
 
 @Serializable
-data class WearControlRequest(val id: String, val vehicle: WearVehicleId, val control: WearControl, val arg: String? = null) {
+data class WearControlRequest(
+    val id: String,
+    val vehicle: WearVehicleId,
+    val control: WearControl,
+    val arg: String? = null,
+    /** Current digital key id held by the watch; required for phone-relayed LOCK/UNLOCK. */
+    val keyId: String? = null,
+) {
     fun targets(account: String, vin: String) =
         account.isNotBlank() && vin.isNotBlank() && vehicle.account == account && vehicle.vin == vin
 }
 
 @Serializable
-data class WearControlReply(val id: String, val message: String)
+data class WearControlReply(
+    val id: String,
+    val message: String,
+    /** Set when a relayed LOCK/UNLOCK command confirmed the resulting lock state (e.g. BLE ACK). */
+    val confirmedLocked: Boolean? = null,
+)
 
 @Serializable
 data class WearSnapshotQuery(val id: String, val refreshClimate: Boolean = false, val refreshCharging: Boolean = false)
@@ -146,6 +159,11 @@ open class WearReplies<T> {
     }
 
     fun receive(node: String, id: String, value: T): Boolean = pending[node to id]?.complete(value) == true
+
+    /** Fail any in-flight request to [node] immediately (e.g. legacy plain-text error reply). */
+    fun failNode(node: String, value: T) {
+        pending.entries.filter { it.key.first == node }.forEach { it.value.complete(value) }
+    }
 }
 
 class WearControlReplies : WearReplies<String>() {

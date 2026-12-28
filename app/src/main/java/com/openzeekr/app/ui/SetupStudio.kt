@@ -41,7 +41,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +55,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -115,6 +121,9 @@ internal class StudioKeyState(
     val unlockThresholdDbm: Int = -65,
     val lockThresholdDbm: Int = -80,
     val insideExclusion: Boolean = false,
+    val calibDirect: Boolean = false,
+    val hasCarCalibTable: Boolean = false,
+    val lockDistanceHint: String = "",
 )
 
 internal class StudioKeyActions(
@@ -124,7 +133,7 @@ internal class StudioKeyActions(
     val onRemove: () -> Unit,
     /** Connect, or disconnect / stop connecting. */
     val onToggleLink: () -> Unit,
-    /** Open the calibration walk (connects first when there is no session yet). */
+    /** Open the 2-step Phone calibration walk (connects first when there is no session yet). */
     val onCalibrate: () -> Unit,
     val onResetCalibration: () -> Unit,
     val onAutoUnlock: (Boolean) -> Unit,
@@ -133,6 +142,9 @@ internal class StudioKeyActions(
     val onLockDistance: (String) -> Unit,
     val onShortcut: (Boolean) -> Unit,
     val onShareToWatch: (() -> Unit)? = null,
+    /** Open the 4-step Car-side distance calibration walk (0x0190–0x0194). */
+    val onCalibrateCar: () -> Unit = {},
+    val onReplayCarCalib: () -> Unit = {},
 )
 
 /**
@@ -165,9 +177,13 @@ internal fun StudioKeyPage(
                 KeyDistanceSection(
                     Icons.Filled.Lock, stringResource(R.string.setup_toggle_walkaway_title), stringResource(R.string.setup_toggle_walkaway_sub),
                     s.autoLock, a.onAutoLock,
-                    stringResource(R.string.setup_lock_sensitivity_label), s.lockDistance, stringResource(R.string.setup_lock_sensitivity_hint), a.onLockDistance,
+                    stringResource(R.string.setup_lock_sensitivity_label), s.lockDistance,
+                    s.lockDistanceHint.ifBlank { stringResource(R.string.setup_lock_sensitivity_hint) },
+                    a.onLockDistance,
                 )
             }
+        } else if (s.mode == PassiveEntryMode.CAR) {
+            KeyCarCalibrationCard(s, a)
         }
         StudioCard { zones() }
 
@@ -497,13 +513,18 @@ private fun KeyStepRow(label: String, mark: ProvStepMark) {
 @Composable
 private fun KeyPassiveCard(s: StudioKeyState, a: StudioKeyActions) {
     StudioCard {
-        StudioCardTitle(stringResource(R.string.setup_studio_calibration)) {
+        StudioCardTitle(stringResource(R.string.setup_phone_calib_title)) {
             if (s.calibrated) StudioPill(stringResource(R.string.setup_studio_calibrated), Brand.good)
         }
         if (s.calibrated) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StudioStat(stringResource(R.string.setup_studio_calib_door), stringResource(R.string.setup_studio_dbm, s.calibNear), Modifier.weight(1f))
-                StudioStat(stringResource(R.string.setup_studio_calib_far), stringResource(R.string.setup_studio_dbm, s.calibFar), Modifier.weight(1f))
+                if (s.calibDirect) {
+                    StudioStat(stringResource(R.string.setup_phone_calib_unlock_stat), stringResource(R.string.setup_studio_dbm, s.unlockThresholdDbm), Modifier.weight(1f))
+                    StudioStat(stringResource(R.string.setup_phone_calib_lock_stat), stringResource(R.string.setup_studio_dbm, s.lockThresholdDbm), Modifier.weight(1f))
+                } else {
+                    StudioStat(stringResource(R.string.setup_studio_calib_door), stringResource(R.string.setup_studio_dbm, s.calibNear), Modifier.weight(1f))
+                    StudioStat(stringResource(R.string.setup_studio_calib_far), stringResource(R.string.setup_studio_dbm, s.calibFar), Modifier.weight(1f))
+                }
             }
             KeyButtonPair {
                 StudioButton(stringResource(R.string.setup_recalibrate), Modifier.weight(1f).fillMaxHeight(), StudioButtonStyle.Tonal, onClick = a.onCalibrate)
@@ -511,9 +532,26 @@ private fun KeyPassiveCard(s: StudioKeyState, a: StudioKeyActions) {
             }
         } else {
             StudioNote(stringResource(R.string.setup_calibration_recommended), color = Brand.muted)
-            StudioButton(stringResource(R.string.setup_calibrate_btn), Modifier.fillMaxWidth(), onClick = a.onCalibrate)
+            StudioButton(stringResource(R.string.setup_phone_calib_btn), Modifier.fillMaxWidth(), onClick = a.onCalibrate)
         }
         Text(stringResource(R.string.setup_proximity_footnote), fontSize = 12.sp, color = Brand.muted)
+    }
+}
+
+@Composable
+private fun KeyCarCalibrationCard(s: StudioKeyState, a: StudioKeyActions) {
+    StudioCard {
+        StudioCardTitle(stringResource(R.string.setup_car_calib_title)) {
+            if (s.hasCarCalibTable) StudioPill(stringResource(R.string.setup_car_calib_saved), Brand.good)
+        }
+        StudioNote(stringResource(R.string.setup_car_calib_card_hint), color = Brand.muted)
+        StudioButton(stringResource(R.string.setup_car_calib_btn), Modifier.fillMaxWidth(),
+            if (s.hasCarCalibTable) StudioButtonStyle.Tonal else StudioButtonStyle.Primary,
+            onClick = a.onCalibrateCar)
+        if (s.hasCarCalibTable) {
+            StudioButton(stringResource(R.string.setup_car_calib_replay), Modifier.fillMaxWidth(),
+                StudioButtonStyle.Outline, onClick = a.onReplayCarCalib)
+        }
     }
 }
 
@@ -558,40 +596,130 @@ private fun KeyShortcutCard(s: StudioKeyState, a: StudioKeyActions) {
     }
 }
 
-// ------------------------------------------------------------------------------- calibration walk
+// ------------------------------------------------------------------------------- calibration walks
 
 /**
- * The calibration walk as a Studio sheet. [onLeave] is the bottom button: it stops a running walk, otherwise it
- * closes the sheet. The messages come from the calibration code (English) and are shown as they are.
+ * 2-step Phone-control distance calibration sheet: live RSSI + unlock spot + lock spot with
+ * pocket-friendly countdown and haptic completion buzz.
+ */
+@Composable
+internal fun StudioPhoneCalibrationSheet(
+    cs: CalibrationTestController.State,
+    onStep: () -> Unit, onStart: () -> Unit, onLeave: () -> Unit, onDismiss: () -> Unit,
+) {
+    val active = cs.mode == CalibrationTestController.Mode.PHONE
+    val view = if (active) cs else CalibrationTestController.State(hasTable = cs.hasTable)
+    val failed = view.phase == CalibrationTestController.Phase.ERROR
+    val done = view.phase == CalibrationTestController.Phase.DONE
+    val stepping = view.step in 1..view.totalSteps
+    val haptic = LocalHapticFeedback.current
+    var wasMeasuring by remember { mutableStateOf(false) }
+    LaunchedEffect(view.measuring) {
+        if (wasMeasuring && !view.measuring && active && view.phase != CalibrationTestController.Phase.IDLE) {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+        wasMeasuring = view.measuring
+    }
+    StudioSheet(onDismiss, stringResource(R.string.setup_phone_calib_title), trailing = {
+        val liveRssi = view.liveRssi
+        when {
+            liveRssi != null && view.busy -> StudioPill(stringResource(R.string.setup_studio_dbm, liveRssi), Brand.accent)
+            view.busy -> StudioPill(stringResource(R.string.setup_calib_running), Brand.accent)
+            failed -> StudioPill(stringResource(R.string.setup_status_error_generic), Brand.crit)
+            done -> StudioPill(stringResource(R.string.setup_studio_calibrated), Brand.good)
+        }
+    }) {
+        StudioCard {
+            Text(stringResource(R.string.setup_phone_calib_desc), fontSize = 13.sp, color = Brand.muted)
+            if (stepping) CalibrationSteps(view.step, view.totalSteps)
+            if (view.measuredUnlockRssi != null || view.measuredLockRssi != null) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    view.measuredUnlockRssi?.let {
+                        StudioStat(stringResource(R.string.setup_phone_calib_unlock_stat), stringResource(R.string.setup_studio_dbm, it), Modifier.weight(1f))
+                    }
+                    view.measuredLockRssi?.let {
+                        StudioStat(stringResource(R.string.setup_phone_calib_lock_stat), stringResource(R.string.setup_studio_dbm, it), Modifier.weight(1f))
+                    }
+                }
+            }
+            if (view.message.isNotBlank()) StudioNote(
+                view.message,
+                color = if (failed) Brand.crit else if (done) Brand.good else Brand.accent,
+                icon = if (failed) Icons.Filled.Warning else null,
+            )
+            if (stepping) {
+                when {
+                    view.preparing -> StudioButton(
+                        stringResource(R.string.setup_phone_calib_preparing, view.secondsLeft),
+                        Modifier.fillMaxWidth(), enabled = false, busy = true,
+                    ) {}
+                    view.measuring -> StudioButton(
+                        stringResource(R.string.setup_calib_measuring, view.secondsLeft),
+                        Modifier.fillMaxWidth(), enabled = false, busy = true,
+                    ) {}
+                    else -> StudioButton(stringResource(R.string.setup_calib_in_position), Modifier.fillMaxWidth(), onClick = onStep)
+                }
+            }
+            if (!cs.busy) StudioButton(
+                stringResource(if (done) R.string.setup_calib_again else R.string.setup_calib_start),
+                Modifier.fillMaxWidth(),
+                if (stepping) StudioButtonStyle.Tonal else StudioButtonStyle.Primary,
+                onClick = onStart,
+            )
+            StudioButton(
+                stringResource(if (view.busy) R.string.setup_cancel else R.string.setup_close),
+                Modifier.fillMaxWidth(), StudioButtonStyle.Outline, onClick = onLeave,
+            )
+        }
+        Text(
+            stringResource(R.string.setup_phone_calib_footnote),
+            fontSize = 12.sp, color = Brand.muted,
+            modifier = Modifier.padding(horizontal = 8.dp),
+        )
+    }
+}
+
+/**
+ * Zeekr's 4-step car-side distance calibration walk as a Studio sheet (0x0190–0x0194).
  */
 @Composable
 internal fun StudioCalibrationSheet(
     cs: CalibrationTestController.State,
-    onStep: () -> Unit, onStart: () -> Unit, onLeave: () -> Unit, onDismiss: () -> Unit,
+    hasTableForCar: Boolean = cs.hasTable,
+    onStep: () -> Unit, onStart: () -> Unit, onReplay: () -> Unit = {}, onLeave: () -> Unit, onDismiss: () -> Unit,
 ) {
-    val failed = cs.phase == CalibrationTestController.Phase.ERROR
-    val done = cs.phase == CalibrationTestController.Phase.DONE
-    val stepping = cs.step in 1..cs.totalSteps
-    StudioSheet(onDismiss, stringResource(R.string.setup_calib_walk_title), trailing = {
-        if (cs.busy) StudioPill(stringResource(R.string.setup_calib_running), Brand.accent)
+    val active = cs.mode == CalibrationTestController.Mode.CAR
+    val view = if (active) cs else CalibrationTestController.State(hasTable = cs.hasTable, tableTargetKey = cs.tableTargetKey)
+    val failed = view.phase == CalibrationTestController.Phase.ERROR
+    val done = view.phase == CalibrationTestController.Phase.DONE
+    val stepping = view.step in 1..view.totalSteps
+    StudioSheet(onDismiss, stringResource(R.string.setup_car_calib_title), trailing = {
+        if (view.busy) StudioPill(stringResource(R.string.setup_calib_running), Brand.accent)
         else if (failed) StudioPill(stringResource(R.string.setup_status_error_generic), Brand.crit)
+        else if (hasTableForCar) StudioPill(stringResource(R.string.setup_car_calib_saved), Brand.good)
     }) {
         StudioCard {
-            Text(stringResource(R.string.setup_calib_walk_desc), fontSize = 13.sp, color = Brand.muted)
-            if (stepping) CalibrationSteps(cs.step, cs.totalSteps)
-            if (cs.message.isNotBlank()) StudioNote(cs.message, color = if (failed) Brand.crit else Brand.accent,
+            Text(stringResource(R.string.setup_car_calib_desc), fontSize = 13.sp, color = Brand.muted)
+            if (stepping) CalibrationSteps(view.step, view.totalSteps)
+            if (view.message.isNotBlank()) StudioNote(view.message, color = if (failed) Brand.crit else Brand.accent,
                 icon = if (failed) Icons.Filled.Warning else null)
             if (stepping) {
-                if (cs.measuring) StudioButton(stringResource(R.string.setup_calib_measuring, cs.secondsLeft), Modifier.fillMaxWidth(),
+                if (view.measuring) StudioButton(stringResource(R.string.setup_calib_measuring, view.secondsLeft), Modifier.fillMaxWidth(),
                     enabled = false, busy = true) {}
                 else StudioButton(stringResource(R.string.setup_calib_in_position), Modifier.fillMaxWidth(), onClick = onStep)
             }
             // While a walk runs the pill above says so, and the only way out is the button below.
-            if (!cs.busy) StudioButton(
-                stringResource(if (done) R.string.setup_calib_again else R.string.setup_calib_start), Modifier.fillMaxWidth(),
-                if (stepping) StudioButtonStyle.Tonal else StudioButtonStyle.Primary, onClick = onStart,
-            )
-            StudioButton(stringResource(if (cs.busy) R.string.setup_cancel else R.string.setup_close), Modifier.fillMaxWidth(),
+            if (!cs.busy) {
+                StudioButton(
+                    stringResource(if (done) R.string.setup_calib_again else R.string.setup_calib_start), Modifier.fillMaxWidth(),
+                    if (stepping) StudioButtonStyle.Tonal else StudioButtonStyle.Primary, onClick = onStart,
+                )
+                if (hasTableForCar) {
+                    StudioButton(stringResource(R.string.setup_car_calib_replay), Modifier.fillMaxWidth(),
+                        StudioButtonStyle.Tonal, onClick = onReplay)
+                }
+            }
+            StudioButton(stringResource(if (view.busy) R.string.setup_cancel else R.string.setup_close), Modifier.fillMaxWidth(),
                 StudioButtonStyle.Outline, onClick = onLeave)
         }
         Text(stringResource(R.string.setup_calib_walk_footnote), fontSize = 12.sp, color = Brand.muted,

@@ -67,8 +67,8 @@ private class WatchMessages(private val context: android.content.Context) {
             send(nodeId, WearKeyProtocol.PATH_CONTROL_ACK, "control|err|$message".toByteArray())
             return
         }
-        fun reply(message: String) = send(nodeId, WearKeyProtocol.PATH_CONTROL_ACK,
-            Json.encodeToString(WearControlReply(request.id, message)).toByteArray())
+        fun reply(message: String, confirmedLocked: Boolean? = null) = send(nodeId, WearKeyProtocol.PATH_CONTROL_ACK,
+            Json.encodeToString(WearControlReply(request.id, message, confirmedLocked)).toByteArray())
         val deps = (context as? DepsHolder)?.deps ?: return reply(context.getString(R.string.result_no_status))
         val selection = WidgetSelection.from(deps.config.current())
         if (selection == null || !request.targets(selection.account, selection.vin)) {
@@ -77,11 +77,65 @@ private class WatchMessages(private val context: android.content.Context) {
             return
         }
         val control = request.control
+        if (control == WearControl.LOCK || control == WearControl.UNLOCK) {
+            val currentKeyId = deps.dkIdentity.credential()?.takeIf { it.vin == selection.vin }?.dkId
+            if (currentKeyId.isNullOrBlank() || request.keyId != currentKeyId) {
+                reply(context.getString(R.string.result_vehicle_changed))
+                sendSnapshot(nodeId)
+                return
+            }
+            val lockIt = control == WearControl.LOCK
+            val cmd = if (lockIt) Command.LOCK else Command.UNLOCK
+            deps.appScope.launch {
+                if (WidgetSelection.from(deps.config.current()) != selection) {
+                    reply(context.getString(R.string.result_vehicle_changed))
+                    sendSnapshot(nodeId)
+                    return@launch
+                }
+                deps.proximity.onManualDoorCommand(selection.vin)
+                val sentAt = System.currentTimeMillis()
+                // Fast BLE-first path over the phone's live authenticated key session (works offline
+                // and uses DkLockController's stale-session refresh recovery without blocking 12 s on cloud).
+                val bleReady = deps.ble.state.value == DkBleManager.State.SESSION_READY &&
+                    deps.ble.session.establishedVin == selection.vin
+                val bleOk = if (bleReady) {
+                    com.openzeekr.app.util.catchingFailure {
+                        if (lockIt) deps.lock.lock(selection.vin) else deps.lock.unlock(selection.vin)
+                    }.getOrDefault(false)
+                } else false
+                if (bleOk) {
+                    com.openzeekr.app.remote.LockEvents.report(selection.vin, lockIt, "watch", sentAt)
+                    if (lockIt) deps.onVehicleLocked(selection.vin, sentAt, manual = true)
+                    deps.vehicleState.refreshAfterCommand()
+                    reply(
+                        context.getString(if (lockIt) R.string.result_car_locked else R.string.result_car_unlocked),
+                        confirmedLocked = lockIt,
+                    )
+                    delay(1_500)
+                    sendSnapshot(nodeId)
+                    return@launch
+                }
+                // Cloud fallback when BLE didn't confirm.
+                val result = runVehicleAction(context, deps, selection, cmd, emptyList(), source = ActionSource.WATCH)
+                val expectedRes = if (lockIt) R.string.result_car_locked else R.string.result_car_unlocked
+                when (result) {
+                    is CallResult.Err -> reply(result.message)
+                    is CallResult.Ok -> reply(
+                        context.getString(result.value),
+                        confirmedLocked = lockIt.takeIf { result.value == expectedRes },
+                    )
+                }
+                delay(1_500)
+                sendSnapshot(nodeId)
+            }
+            return
+        }
         val arg = request.arg
         // Climate ON is sent as ONE explicit ZAF command (AC=true, AC.temp, AC.duration), exactly like
         // the phone UI — the generic ZAF envelope avoids AC_ON's base-param dedup, and AC.temp MUST be
         // dot-decimal (the car rejects a locale comma), so format with Locale.US. arg = target °C.
         val (cmd, extra) = when (control) {
+            WearControl.LOCK, WearControl.UNLOCK -> return
             WearControl.CLIMATE_ON -> {
                 val tc = arg?.toDoubleOrNull()?.takeIf(CabinSetpoint::supports) ?: return reply(context.getString(R.string.result_unconfirmed))
                 Command.CLIMATE_ZAF to listOf(
@@ -165,15 +219,24 @@ private class WatchMessages(private val context: android.content.Context) {
         send(nodeId, WearKeyProtocol.PATH_KEY, "{}".toByteArray())
     }
 
-    /** Tell the watch whether we're holding the car link and whether proximity is running. */
+    /** Tell the watch whether we're holding an authenticated car link and whether proximity is running. */
     private fun sendStatus(nodeId: String) {
         val deps = (context as? DepsHolder)?.deps
+        val cfg = deps?.config?.config?.value
         val state = deps?.ble?.state?.value
         val connected = !WearLinkArbiter.linkSuspended.value &&
-            (state == DkBleManager.State.CONNECTED || state == DkBleManager.State.SESSION_READY)
-        val prox = deps?.config?.config?.value?.isAutoProximityEnabled == true
-        val json = Json.encodeToString(mapOf("connected" to if (connected) "1" else "0", "prox" to if (prox) "1" else "0"))
-        Log.i(TAG, "status → watch connected=$connected prox=$prox")
+            state == DkBleManager.State.SESSION_READY &&
+            !cfg?.vin.isNullOrBlank() &&
+            deps?.ble?.session?.establishedVin == cfg?.vin
+        val prox = cfg?.isAutoProximityEnabled == true
+        val json = Json.encodeToString(
+            mapOf(
+                "connected" to if (connected) "1" else "0",
+                "prox" to if (prox) "1" else "0",
+                "lockRelay" to "1",
+            ),
+        )
+        Log.i(TAG, "status → watch connected=$connected prox=$prox lockRelay=true")
         send(nodeId, WearKeyProtocol.PATH_STATUS, json.toByteArray(Charsets.UTF_8))
     }
 

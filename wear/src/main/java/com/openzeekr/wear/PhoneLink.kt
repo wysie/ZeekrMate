@@ -36,8 +36,13 @@ private const val TAG = "OZWearKey"
  * late reply is never lost. Only one arbitration runs at a time (the UI's `busy` guard).
  */
 object PhoneLink {
-    data class Status(val present: Boolean, val connected: Boolean, val proximityEnabled: Boolean) {
-        companion object { val ABSENT = Status(present = false, connected = false, proximityEnabled = false) }
+    data class Status(
+        val present: Boolean,
+        val connected: Boolean,
+        val proximityEnabled: Boolean,
+        val canRelayLock: Boolean = false,
+    ) {
+        companion object { val ABSENT = Status(present = false, connected = false, proximityEnabled = false, canRelayLock = false) }
     }
 
     @Volatile private var statusWaiter: CompletableDeferred<Status>? = null
@@ -46,15 +51,15 @@ object PhoneLink {
     private val snapshotQueries = Mutex()
     private val statusQueries = Mutex()
     private val pauseQueries = Mutex()
-    private val controlReplies = WearControlReplies()
+    private val controlReplies = WearReplies<WearControlReply>()
 
     /** Latest cloud snapshot the phone has sent (SOC / charging / lock / reachability). Observed
      *  by the watch UI so the charge card + cloud-control greying stay current between queries. */
     val snapshot = MutableStateFlow<WearVehicleSnapshot?>(null)
 
     /** Called by [KeySyncService] when the phone answers a status query. */
-    fun onStatus(connected: Boolean, prox: Boolean) {
-        statusWaiter?.complete(Status(present = true, connected = connected, proximityEnabled = prox))
+    fun onStatus(connected: Boolean, prox: Boolean, canRelayLock: Boolean = false) {
+        statusWaiter?.complete(Status(present = true, connected = connected, proximityEnabled = prox, canRelayLock = canRelayLock))
     }
 
     /** Called by [KeySyncService] when the phone acks that it released the car link. */
@@ -68,8 +73,13 @@ object PhoneLink {
     }
 
     fun onControlAck(node: String, text: String) {
-        val reply = runCatching { Json.decodeFromString<WearControlReply>(text) }.getOrNull() ?: return
-        controlReplies.receive(node, reply)
+        val reply = runCatching { Json.decodeFromString<WearControlReply>(text) }.getOrNull()
+        if (reply != null) {
+            controlReplies.receive(node, reply.id, reply)
+        } else if (text.startsWith("control|err|")) {
+            val err = text.removePrefix("control|err|").ifBlank { "Unsupported on phone" }
+            controlReplies.failNode(node, WearControlReply("", err))
+        }
     }
 
     /** Ask the phone for the current vehicle snapshot. null if no phone or no reply. */
@@ -89,12 +99,21 @@ object PhoneLink {
         }
     }
 
-    suspend fun control(ctx: Context, vehicle: WearVehicleId, control: WearControl, arg: String?): String {
-        val node = phoneNodeId(ctx) ?: return ctx.getString(R.string.wear_err_no_phone)
-        val request = WearControlRequest(UUID.randomUUID().toString(), vehicle, control, arg)
+    suspend fun control(ctx: Context, vehicle: WearVehicleId, control: WearControl, arg: String?): String =
+        controlReply(ctx, vehicle, control, arg).message
+
+    suspend fun controlReply(
+        ctx: Context,
+        vehicle: WearVehicleId,
+        control: WearControl,
+        arg: String? = null,
+        keyId: String? = null,
+    ): WearControlReply {
+        val node = phoneNodeId(ctx) ?: return WearControlReply("", ctx.getString(R.string.wear_err_no_phone))
+        val request = WearControlRequest(UUID.randomUUID().toString(), vehicle, control, arg, keyId)
         return controlReplies.await(node, request.id, CONTROL_TIMEOUT_MS) {
             sendTo(ctx, node, WearKeyProtocol.PATH_CONTROL, Json.encodeToString(request).toByteArray())
-        } ?: ctx.getString(R.string.wear_err_no_response)
+        } ?: WearControlReply(request.id, ctx.getString(R.string.wear_err_no_response))
     }
 
     /** Ask the phone for the picture of the car (fire-and-forget; the answer lands in [WearCarStore]).

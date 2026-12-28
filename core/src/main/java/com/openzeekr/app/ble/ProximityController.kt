@@ -1576,7 +1576,7 @@ class ProximityController(
 
     private fun lockEnabled(vin: String): Boolean {
         val config = store.current()
-        return !handedOver && config.phoneLockEnabled && walkAwayVinMatches(vin, config.vin)
+        return !handedOver && !rpaBusy() && config.phoneLockEnabled && walkAwayVinMatches(vin, config.vin)
     }
 
     private fun verifyLockThenArm(

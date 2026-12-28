@@ -143,7 +143,7 @@ class DkProvisioning(
             //    not 1; querying dkType=1 just returned an empty list. Confirmed frida 2026-09-15.)
             _state.value = State(Step.KEY_LIST)
             Logx.d("provision", "step 2 key-list (dkType=2) …")
-            val kl = api.keyList(KeyListReq(deviceId = deviceId, dkType = 2, signature = sig()), vehicle)
+            val kl = fetchKeyList(deviceId, sig, vehicle)
             Logx.d("provision", "step 2 key-list code=${kl.code} entries=${kl.data?.size ?: 0}")
             if (kl.success == false || !ok(kl.code) || kl.data == null) error("key-list: ${kl.code} ${kl.msg}" +
                 if (kl.code == "061203") " (signature vs enrolled cert / userId mismatch)" else "")
@@ -166,15 +166,14 @@ class DkProvisioning(
                     Logx.d("provision", "step 2b remove-one-key -> ${rm.code}")
                 }.onFailure { Logx.w("provision", "step 2b remove-one-key failed: ${it.message} (re-minting anyway)") }
                 kotlinx.coroutines.delay(1500)   // let the gateway clear the record before re-minting
-                val kl2 = api.keyList(KeyListReq(deviceId = deviceId, dkType = 2, signature = sig()), vehicle).also {
+                val kl2 = fetchKeyList(deviceId, sig, vehicle).also {
                     check(it.success != false && ok(it.code) && it.data != null) { "Key list unavailable" }
                 }
                 Logx.d("provision", "step 2b key-list after remove: entries=${kl2.data?.size ?: 0}")
                 kl2.data
             } else kl.data
 
-            val entry = if (owner) (list?.firstOrNull { it.dkType == 2 } ?: list?.firstOrNull())
-                        else list?.firstOrNull()
+            val entry = selectKeyEntry(list, owner, vin, deviceId, userId)
 
             // 3. bind THIS device to a dkId
             val dkId: String
@@ -202,10 +201,10 @@ class DkProvisioning(
                     // with the now-existing key (exactly the 429 -> retry -> 036902 seen in the wild), or
                     // from a prior provisioning run. Re-read key-list and adopt the existing key.
                     Logx.w("provision", "$mintLabel 036902 (already activated) — re-reading key-list to adopt the existing key")
-                    val kl2 = api.keyList(KeyListReq(deviceId = deviceId, dkType = 2, signature = sig()), vehicle).also {
+                    val kl2 = fetchKeyList(deviceId, sig, vehicle).also {
                     check(it.success != false && ok(it.code) && it.data != null) { "Key list unavailable" }
                 }
-                    val e2 = (kl2.data?.firstOrNull { it.dkType == 2 } ?: kl2.data?.firstOrNull())
+                    val e2 = selectKeyEntry(kl2.data, owner, vin, deviceId, userId)
                         ?: error("create reported the key is already activated (036902) but key-list is still empty — wait a few seconds and provision again")
                     dkId = e2.dkId; bookId = e2.bookId; shareStatus = e2.shareStatus
                     Logx.d("provision", "step 3 adopted existing key dkId=$dkId (dkStatus=${e2.dkStatus ?: -1})")
@@ -461,11 +460,65 @@ class DkProvisioning(
     suspend fun passiveState(target: PassiveKeyTarget): PassiveSettings =
         readPassiveState(target).also { passiveDiagnostics.onSettingsRead(target, it) }
 
+    /** Select only a key compatible with this vehicle, device, and user (never adopting an
+     *  explicitly mismatched VIN, deviceId, or userId). */
+    private fun selectKeyEntry(
+        list: List<KeyItem>?,
+        owner: Boolean,
+        vin: String,
+        deviceId: String,
+        userId: String,
+    ): KeyItem? {
+        val compatible = list?.filter {
+            (it.vin.isNullOrBlank() || it.vin == vin) &&
+                (it.deviceId.isNullOrBlank() || it.deviceId == deviceId) &&
+                (it.userId.isNullOrBlank() || it.userId == userId)
+        }.orEmpty()
+        if (compatible.isEmpty()) return null
+        if (!owner) {
+            return compatible.firstOrNull { it.deviceId == deviceId && it.dkType == 2 }
+                ?: compatible.firstOrNull { it.deviceId == deviceId }
+                ?: compatible.firstOrNull { it.userId == userId && it.dkType == 2 }
+                ?: compatible.firstOrNull()
+        }
+        val ble = compatible.filter { it.dkType == 2 || it.dkType == null }
+        val pool = ble.ifEmpty { compatible }
+        return pool.firstOrNull { it.deviceId == deviceId }
+            ?: pool.firstOrNull { it.userId == userId }
+            ?: pool.firstOrNull()
+    }
+
+    /** Fetch key-list with type=2, falling back to type=1 when LA/global returns an empty array
+     *  for an active owner key (openzeekr #89). Retrofit finishes and closes the primary response
+     *  before the fallback runs. */
+    private suspend fun fetchKeyList(
+        deviceId: String,
+        sign: () -> String,
+        vehicle: VehicleRequest,
+    ): DkResp<List<KeyItem>> {
+        val primary = api.keyList(KeyListReq(deviceId = deviceId, dkType = 2, type = 2, signature = sign()), vehicle)
+        if (primary.success != false && ok(primary.code) && primary.data.isNullOrEmpty()) {
+            val fallbackSig = sign()
+            val fallback = catchingFailure {
+                api.keyList(KeyListReq(deviceId = deviceId, dkType = 2, type = 1, signature = fallbackSig), vehicle)
+            }.onFailure { Logx.w("provision", "key-list type=1 fallback failed: ${it.message}") }.getOrNull()
+            val matching = fallback?.data?.filter { it.vin.isNullOrBlank() || it.vin == vehicle.vin }
+            if (fallback != null && fallback.success != false && ok(fallback.code) && !matching.isNullOrEmpty()) {
+                Logx.d("provision", "key-list matched ${matching.size} key(s) via type=1 fallback")
+                return fallback.copy(data = matching)
+            }
+        }
+        return primary
+    }
+
     private suspend fun readPassiveState(target: PassiveKeyTarget): PassiveSettings = withContext(Dispatchers.IO) {
         catchingFailure {
             if (passiveKeyTarget() != target || identity.deviceId != target.deviceId) return@catchingFailure PassiveSettings()
-            val signature = identity.signDkMessage(target.userId, target.vin)
-            val result = api.keyList(KeyListReq(target.deviceId, signature), VehicleRequest(target.vin))
+            val result = fetchKeyList(
+                deviceId = target.deviceId,
+                sign = { identity.signDkMessage(target.userId, target.vin) },
+                vehicle = VehicleRequest(target.vin),
+            )
             if (passiveKeyTarget() == target) target.read(result) else PassiveSettings()
         }.getOrElse {
             Logx.w("carprox", "Could not check car-side settings (${it.javaClass.simpleName})")

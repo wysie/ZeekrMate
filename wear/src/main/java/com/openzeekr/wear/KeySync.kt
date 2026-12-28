@@ -27,7 +27,11 @@ class KeySyncService : WearableListenerService() {
             }
             WearKeyProtocol.PATH_STATUS -> {
                 val m = runCatching { Json.decodeFromString<Map<String, String>>(String(event.data, Charsets.UTF_8)) }.getOrNull()
-                PhoneLink.onStatus(connected = m?.get("connected") == "1", prox = m?.get("prox") == "1")
+                PhoneLink.onStatus(
+                    connected = m?.get("connected") == "1",
+                    prox = m?.get("prox") == "1",
+                    canRelayLock = m?.get("lockRelay") == "1",
+                )
             }
             WearKeyProtocol.PATH_PAUSED -> PhoneLink.onPaused()
             WearKeyProtocol.PATH_SNAPSHOT -> PhoneLink.onSnapshot(event.sourceNodeId, String(event.data, Charsets.UTF_8))

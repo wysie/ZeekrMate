@@ -20,7 +20,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 /**
- * Runs the four-position distance calibration and saves the resulting table for replay.
+ * Drives the two separate proximity calibration flows:
+ *  - **Phone calibration** ([runPhoneCalibration]): 2-step live RSSI walk (unlock spot, lock spot)
+ *    with a short pocket countdown; saves direct Phone-control unlock/lock thresholds without
+ *    bonding or running the car's 0x0190/0x0192 protocol.
+ *  - **Car calibration** ([runCalibration]): Zeekr's 4-position distance calibration (0x0190–0x0199)
+ *    that saves the car's 200-byte 0x0194 table for Car-control mode without touching Phone-control
+ *    thresholds.
  * Car-side locking preferences are changed separately by explicit requests from the key screen.
  */
 class CalibrationTestController(
@@ -28,48 +34,93 @@ class CalibrationTestController(
     private val ble: DkBleManager,
     private val scope: CoroutineScope,
     private val store: com.openzeekr.app.config.ConfigStore,
+    private val phonePrepSeconds: Int = DEFAULT_PHONE_PREP_SECONDS,
+    private val phoneMeasureSeconds: Int = DEFAULT_PHONE_MEASURE_SECONDS,
+    private val phoneSampleIntervalMs: Long = DEFAULT_PHONE_SAMPLE_INTERVAL_MS,
+    private val pollRssi: () -> Int? = ble::pollRemoteRssi,
+    private val reprimeRssi: () -> Unit = { ble.reprimeRemoteRssi() },
 ) {
+    enum class Mode { NONE, PHONE, CAR }
     enum class Phase { IDLE, CONNECTING, RUNNING, DONE, ERROR }
 
     data class State(
+        val mode: Mode = Mode.NONE,
         val phase: Phase = Phase.IDLE,
         val busy: Boolean = false,
         val changingPassiveSetting: Boolean = false,
         val message: String = "",
-        /** True once a 200-byte table has been captured + persisted (replay is then possible). */
+        /** True once a 200-byte car table has been captured + persisted (replay is then possible). */
         val hasTable: Boolean = false,
-        /** Step 1..totalSteps while [runCalibration] walks the positions (0 = not stepping). */
+        /** Key target identity (`userId|accountUuid|vin|deviceId|dkId`) that owns the saved table. */
+        val tableTargetKey: String? = null,
+        /** Step 1..totalSteps while a walk is active (0 = not stepping). */
         val step: Int = 0,
         val totalSteps: Int = 0,
-        /** True while the car is measuring the current position (0x0192 sent, awaiting 0x0193) - the UI
-         *  disables Continue and shows [secondsLeft] so the user can't spam-tap during the ~10s sample. */
+        /** True during the short pocket/hand prep countdown before [measuring] starts. */
+        val preparing: Boolean = false,
+        /** True while measuring the current position — the UI disables Continue and shows [secondsLeft]. */
         val measuring: Boolean = false,
-        /** Countdown (s) shown while [measuring]; reaches 0 or ends early when the car answers. */
+        /** Countdown (s) shown while [preparing] or [measuring]. */
         val secondsLeft: Int = 0,
-    )
+        /** Latest live BLE RSSI reading during phone calibration, or null when unavailable. */
+        val liveRssi: Int? = null,
+        /** Median RSSI captured in Phone calibration step 1 (unlock spot). */
+        val measuredUnlockRssi: Int? = null,
+        /** Median RSSI captured in Phone calibration step 2 (lock spot). */
+        val measuredLockRssi: Int? = null,
+    ) {
+        /** True while either calibration walk owns the BLE link (proximity stands down). */
+        val isCalibrating: Boolean get() = busy && !changingPassiveSetting
+
+        /** True only when a valid 200-byte car table belongs to [target]. */
+        fun hasTableFor(target: PassiveKeyTarget?): Boolean =
+            hasTable && target != null && tableTargetKey == targetKey(target)
+    }
+
+    val isCalibrating: Boolean get() = _state.value.isCalibrating
 
     private val _state = MutableStateFlow(State(hasTable = false))
     val state: StateFlow<State> = _state
 
-    /** Persisted captured table (plaintext 200B) + hash (4B), our own copy - not the stock file. */
+    /** Persisted captured table (plaintext 200B), hash (4B), and target binding metadata. */
     private val tableFile = File(context.filesDir, "selfcalib_table.bin")
     private val hashFile = File(context.filesDir, "selfcalib_hash.bin")
+    private val metaFile = File(context.filesDir, "selfcalib_meta.txt")
 
     private val operation = Mutex()
     @Volatile private var job: Job? = null
 
-    private fun launchCalibration(block: suspend CoroutineScope.() -> Unit) {
+    private fun launchCalibration(mode: Mode, block: suspend CoroutineScope.() -> Unit) {
         if (!operation.tryLock()) return
-        setState { it.copy(busy = true) }
+        setState {
+            State(
+                mode = mode,
+                phase = Phase.RUNNING,
+                busy = true,
+                hasTable = it.hasTable,
+                tableTargetKey = it.tableTargetKey,
+            )
+        }
         val task = scope.launch(start = CoroutineStart.LAZY, block = block)
         job = task
         task.invokeOnCompletion { failure ->
             stepGate = null
             setState {
                 when (failure) {
-                    is kotlinx.coroutines.CancellationException -> State(hasTable = it.hasTable, message = "Cancelled.")
-                    null -> it.copy(busy = false, measuring = false, secondsLeft = 0)
-                    else -> State(phase = Phase.ERROR, hasTable = it.hasTable, message = "Calibration interrupted.")
+                    is kotlinx.coroutines.CancellationException -> State(
+                        mode = mode,
+                        hasTable = it.hasTable,
+                        tableTargetKey = it.tableTargetKey,
+                        message = "Cancelled.",
+                    )
+                    null -> it.copy(busy = false, preparing = false, measuring = false, secondsLeft = 0)
+                    else -> State(
+                        mode = mode,
+                        phase = Phase.ERROR,
+                        hasTable = it.hasTable,
+                        tableTargetKey = it.tableTargetKey,
+                        message = "Calibration interrupted.",
+                    )
                 }
             }
             job = null
@@ -79,7 +130,12 @@ class CalibrationTestController(
     }
 
     init {
-        _state.value = _state.value.copy(hasTable = tableFile.exists())
+        val meta = runCatching {
+            if (tableFile.exists() && tableFile.length() == CAR_TABLE_BYTES.toLong() && metaFile.exists()) {
+                metaFile.readText().trim().ifBlank { null }
+            } else null
+        }.getOrNull()
+        _state.value = _state.value.copy(hasTable = meta != null, tableTargetKey = meta)
     }
 
     /**
@@ -97,10 +153,15 @@ class CalibrationTestController(
      *  4 charger      = "inside the cabin" reference (don't-lock / allow-drive threshold).
      */
     val stepPrompts: List<String> = listOf(
-        "1/4  Hold the back of your phone against the driver's door at the handle, with the screen facing you. Tap Continue, then keep it still while measuring.",
-        "2/4  Outside, ~6 m out on the DRIVER'S SIDE of the car (left for LHD, right for RHD). Then tap Continue.",
-        "3/4  Outside, ~6 m behind the REAR of the car. Then tap Continue.",
-        "4/4  Inside the car, phone on the WIRELESS CHARGING pad. Then tap Continue.",
+        "1/4  Hold the back of your phone against the driver's door handle, with the screen facing you. Tap Continue, then keep it still while measuring.",
+        "2/4  Walk ~1 car length (7–8 steps / ~6 m) straight out on the DRIVER'S SIDE of the car. Then tap Continue.",
+        "3/4  Walk ~1 car length (7–8 steps / ~6 m) straight behind the REAR bumper. Then tap Continue.",
+        "4/4  Sit inside the car and place your phone on the WIRELESS CHARGING pad. Then tap Continue.",
+    )
+
+    val phoneStepPrompts: List<String> = listOf(
+        "1/2  Stand where you want the car to UNLOCK. Tap Continue, then hold or pocket your phone as usual during the short countdown.",
+        "2/2  Walk to where you want the car to LOCK. Tap Continue, then hold or pocket your phone as usual during the short countdown.",
     )
 
     /** Signalled by the UI when the tester has reached the current position (advances [runCalibration]). */
@@ -124,19 +185,186 @@ class CalibrationTestController(
     // Stock walks 4 positions with loc types 1,2,3,4 (our types already match). See dk-selfcalib-test-harness.
     @Volatile var stepCount: Int = 4
 
-    // ---------------- run the real flow (capture a table under our key) ----------------
+    // ---------------- phone-control 2-step RSSI calibration ----------------
 
     /**
-     * Drive the self-calibration measurement and persist the 0x0194 table the car computes for us.
+     * Measure this phone's live BLE RSSI at two user-chosen spots (unlock spot, then lock spot)
+     * and save them directly as Phone-control thresholds. Never bonds, never touches the car's
+     * 0x0190/0x0194 table, and gives a short prep countdown so the user can pocket their phone.
+     */
+    fun runPhoneCalibration() {
+        launchCalibration(Mode.PHONE) launch@{
+            if (!ensureSession()) return@launch
+            val startCfg = store.current()
+            val vin = ble.session.establishedVin
+            if (vin == null || vin != startCfg.vin) {
+                finishErr("Connected key does not match the selected car.")
+                return@launch
+            }
+            val startUserId = startCfg.userId
+            fun sameSelection() = store.current().let { it.vin == vin && it.userId == startUserId }
+            setState { it.copy(phase = Phase.RUNNING, totalSteps = phoneStepPrompts.size) }
+            val captured = arrayOfNulls<Int>(phoneStepPrompts.size)
+            for (i in phoneStepPrompts.indices) {
+                val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+                stepGate = gate
+                setState {
+                    it.copy(
+                        step = i + 1,
+                        preparing = false,
+                        measuring = false,
+                        secondsLeft = 0,
+                        message = phoneStepPrompts[i],
+                    )
+                }
+                val preview = launch {
+                    while (isActive) {
+                        if (ble.state.value == DkBleManager.State.SESSION_READY) {
+                            pollRssi()?.takeIf { it in VALID_RSSI_RANGE }?.let { rssi -> setState { it.copy(liveRssi = rssi) } }
+                        }
+                        delay(phoneSampleIntervalMs)
+                    }
+                }
+                val proceeded = withTimeoutOrNull(180_000) { gate.await(); true } == true
+                preview.cancelAndJoin()
+                stepGate = null
+                if (!proceeded) {
+                    finishErr("Timed out waiting for step ${i + 1}.")
+                    return@launch
+                }
+                if (!sameSelection()) {
+                    finishErr("Selected car or account changed during calibration.")
+                    return@launch
+                }
+                if (ble.state.value != DkBleManager.State.SESSION_READY || ble.session.establishedVin != vin) {
+                    finishErr("Bluetooth connection lost. Stand near the car and try again.")
+                    return@launch
+                }
+                // Short countdown so the user can drop the phone into their pocket / natural carry.
+                if (phonePrepSeconds > 0) {
+                    setState {
+                        it.copy(
+                            preparing = true,
+                            measuring = false,
+                            secondsLeft = phonePrepSeconds,
+                            message = "Carry your phone as usual (pocket/hand)…",
+                        )
+                    }
+                    for (s in phonePrepSeconds downTo 1) {
+                        setState { it.copy(secondsLeft = s) }
+                        delay(1_000L)
+                        if (!sameSelection()) {
+                            finishErr("Selected car or account changed during calibration.")
+                            return@launch
+                        }
+                        if (ble.state.value != DkBleManager.State.SESSION_READY || ble.session.establishedVin != vin) {
+                            finishErr("Bluetooth connection lost. Stand near the car and try again.")
+                            return@launch
+                        }
+                    }
+                }
+                setState {
+                    it.copy(
+                        preparing = false,
+                        measuring = true,
+                        secondsLeft = phoneMeasureSeconds.coerceAtLeast(1),
+                        message = if (i == 0) "Measuring unlock spot — hold still…" else "Measuring lock spot — hold still…",
+                    )
+                }
+                // Flush any sample captured while tapping Continue before sampling the real carry spot.
+                reprimeRssi()
+                val samples = mutableListOf<Int>()
+                val totalMs = phoneMeasureSeconds.coerceAtLeast(1) * 1_000L
+                val intervalMs = phoneSampleIntervalMs.coerceAtLeast(50L)
+                var elapsedMs = 0L
+                while (elapsedMs < totalMs) {
+                    delay(intervalMs)
+                    elapsedMs += intervalMs
+                    if (!sameSelection()) {
+                        finishErr("Selected car or account changed during calibration.")
+                        return@launch
+                    }
+                    if (ble.state.value != DkBleManager.State.SESSION_READY || ble.session.establishedVin != vin) {
+                        finishErr("Bluetooth connection lost during measurement. Try again.")
+                        return@launch
+                    }
+                    pollRssi()?.takeIf { it in VALID_RSSI_RANGE }?.let { rssi ->
+                        samples += rssi
+                        setState { it.copy(liveRssi = rssi) }
+                    }
+                    val remaining = (((totalMs - elapsedMs) + 999L) / 1_000L).toInt().coerceAtLeast(1)
+                    if (_state.value.secondsLeft != remaining) setState { it.copy(secondsLeft = remaining) }
+                }
+                val med = if (samples.size >= MIN_PHONE_SAMPLES) median(samples) else null
+                if (med == null) {
+                    finishErr("Not enough valid Bluetooth signal readings received. Stay connected to the car and try again.")
+                    return@launch
+                }
+                captured[i] = med
+                setState {
+                    it.copy(
+                        measuring = false,
+                        secondsLeft = 0,
+                        measuredUnlockRssi = if (i == 0) med else it.measuredUnlockRssi,
+                        measuredLockRssi = if (i == 1) med else it.measuredLockRssi,
+                    )
+                }
+                Logx.d("carprox", "phone-cal step ${i + 1} -> median=$med (${samples.size} samples)")
+            }
+            val unlock = captured[0] ?: return@launch
+            val lock = captured[1] ?: return@launch
+            if ((unlock - lock) < com.openzeekr.app.config.SecretsConfig.CALIB_MIN_SPAN_DB) {
+                finishErr("Lock spot ($lock dBm) wasn't clearly weaker than unlock spot ($unlock dBm). Step a bit further away for step 2 and try again.")
+                return@launch
+            }
+            if (!store.setPhoneProximityCalibration(
+                    unlockRssi = unlock,
+                    lockRssi = lock,
+                    expectedVin = vin,
+                    expectedUserId = startUserId,
+                )
+            ) {
+                finishErr("Selected car or account changed before calibration could be saved.")
+                return@launch
+            }
+            val effectiveLock = store.current().sensitivityLockRssi
+            val summary = if (effectiveLock == lock) {
+                "Phone calibration saved · Unlock $unlock dBm · Lock $lock dBm"
+            } else {
+                "Phone calibration saved · Unlock $unlock dBm · Lock $effectiveLock dBm (kept ${com.openzeekr.app.config.SecretsConfig.LOCK_RSSI_GAP_DB} dB gap from unlock)"
+            }
+            setState {
+                it.copy(
+                    phase = Phase.DONE,
+                    step = 0,
+                    preparing = false,
+                    measuring = false,
+                    secondsLeft = 0,
+                    message = summary,
+                )
+            }
+            Logx.d("carprox", "phone calibration SAVED unlock=$unlock lock=$lock effectiveLock=$effectiveLock")
+        }
+    }
+
+    // ---------------- car-side 4-step table calibration (0x0190-0x0199) ----------------
+
+    /**
+     * Drive Zeekr's 4-position car-side calibration and persist the 0x0194 table the car computes.
      * Steps are user-paced: at each position we wait for [advanceStep] (the UI "Continue" button),
      * then send 0x0192 for that position. After the last step we wait for the 0x0194 result.
+     * Intentionally does NOT overwrite Phone-control RSSI thresholds.
      */
     fun runCalibration() {
-        launchCalibration launch@{
+        launchCalibration(Mode.CAR) launch@{
             if (!ensureSession()) return@launch
             val session = realSession() ?: return@launch
-            val vin = session.establishedVin ?: return@launch
-            if (vin != store.current().vin) return@launch
+            val target = ble.passiveKeyTarget(store.current())
+            val vin = session.establishedVin
+            if (target == null || vin == null || vin != target.vin) {
+                finishErr("Connected key does not match the selected car.")
+                return@launch
+            }
             session.resetCalibTableLatch()   // drop any stale 0x0194 from a previous run before we start
             val steps = stepCount.coerceIn(1, stepPrompts.size)
             // BOND the link NOW (calibration is the only flow that needs it: the car gates 0x0138
@@ -170,11 +398,6 @@ class CalibrationTestController(
                     finishErr("No 0x0191 reply to 0x0190 start. Check BLE log / connection."); return@launch
                 }
                 setState { it.copy(message = "Started (0x0190 errCode $startErr) - walking positions…") }
-                // Phone-side calibration: while the CAR samples each position for its 0x0194 table, WE also
-                // read our own BLE RSSI at each spot. The medians at the door (pos 1) and ~6 m (pos 2/3)
-                // become this phone's real unlock/lock thresholds (see ConfigStore.setProximityCalibration),
-                // instead of the fixed factory RSSI presets that a weak phone/car link can never reach.
-                val posRssi = arrayOfNulls<Int>(steps)
                 for (i in 0 until steps) {
                     val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
                     stepGate = gate
@@ -186,38 +409,37 @@ class CalibrationTestController(
                     setState { it.copy(measuring = true, secondsLeft = 10,
                         message = "Measuring position ${i + 1}/$steps - hold still…") }
                     val ticker = launch { for (s in 9 downTo 0) { delay(1000); setState { it.copy(secondsLeft = s) } } }
-                    // Sample OUR RSSI across the same hold-still window the car is measuring.
-                    val samples = mutableListOf<Int>()
-                    val sampler = launch { while (isActive) { ble.pollRemoteRssi()?.let { samples += it }; delay(400) } }
                     // Stock sends 0x0192 ONCE per position and waits ~8-10s for 0x0193 (stock_calib_adv.log:
                     // 0x192 @49.254 -> 0x193 @57.566). The car samples the full window; no retransmit.
                     val locErr = session.calibLoc((i + 1).toByte(), 15_000)
-                    sampler.cancelAndJoin()   // fully stop sampling before we read the list (no write race)
                     ticker.cancel()
-                    posRssi[i] = median(samples)
                     setState { it.copy(measuring = false, secondsLeft = 0) }
-                    Logx.d("carprox", "self-cal position ${i + 1} -> 0x0193 errCode=$locErr, phone rssi median=${posRssi[i]} (${samples.size} samples)")
+                    Logx.d("carprox", "self-cal position ${i + 1} -> 0x0193 errCode=$locErr")
                     delay(400)
                 }
-                // Derive + persist this phone's proximity anchors from the walk: door (pos 1) = near/"0",
-                // ~6 m (pos 2 & 3) = far, cabin (pos 4) = inside sanity ref. Independent of the car table, so
-                // we save it here even if the 0x0194 fetch below fails.
-                persistProximityCalibration(posRssi)
                 // 3) The car pushes the finished 200-byte table (0x0194).
                 setState { it.copy(step = 0, message = "Waiting for the car to compute the table (0x0194)…") }
                 val result = session.calibAwaitTable(30_000)
-                if (result == null || result.first.size < 200) {
+                if (result == null || result.first.size != CAR_TABLE_BYTES) {
                     finishErr("The car did not return a full calibration table (0x0194) yet - check the BLE log."); return@launch
                 }
+                if (ble.passiveKeyTarget(store.current()) != target || session.establishedVin != vin) {
+                    finishErr("Selected car or key changed during calibration."); return@launch
+                }
                 val (table, hash) = result
+                val keyTag = targetKey(target)
                 catchingFailure {
-                    tableFile.writeBytes(table)
-                    if (hash.isNotEmpty()) hashFile.writeBytes(hash)
+                    // Delete previous ownership metadata first so an interrupted write can never
+                    // pair a new vehicle's table with an older vehicle's metadata.
+                    if (metaFile.exists()) check(metaFile.delete()) { "Could not remove old calibration metadata" }
+                    writeAtomically(tableFile, table)
+                    if (hash.isNotEmpty()) writeAtomically(hashFile, hash)
+                    writeAtomically(metaFile, keyTag.toByteArray(Charsets.UTF_8))
                 }.onFailure {
                     finishErr("Could not save the calibration on this phone.")
                     return@launch
                 }
-                setState { it.copy(phase = Phase.DONE, hasTable = true, step = 0,
+                setState { it.copy(phase = Phase.DONE, hasTable = true, tableTargetKey = keyTag, step = 0,
                     message = "Distance calibration saved.") }
                 Logx.d("carprox", "Saved distance calibration (${table.size} bytes)")
             } finally {
@@ -234,14 +456,28 @@ class CalibrationTestController(
 
     // ---------------- replay a captured table (no walking) ----------------
 
-    /** Upload only the saved table. Replaying does not start a measurement walk. */
+    /** Upload only the saved table when it matches the currently authenticated key target. */
     fun replayCalibration() {
-        launchCalibration launch@{
-            if (!tableFile.exists()) { finishErr("No captured table yet - run Calibration once first."); return@launch }
+        launchCalibration(Mode.CAR) launch@{
+            val target = ble.passiveKeyTarget(store.current())
+            if (target == null) { finishErr("No matching digital key for the selected car."); return@launch }
+            val expectedKey = targetKey(target)
+            if (!_state.value.hasTableFor(target) || !tableFile.exists()) {
+                finishErr("No saved car calibration for this vehicle and key — run Car calibration first.")
+                return@launch
+            }
             if (!ensureSession()) return@launch
             val session = realSession() ?: return@launch
+            if (session.establishedVin != target.vin || ble.passiveKeyTarget(store.current()) != target) {
+                finishErr("Connected key does not match the selected car.")
+                return@launch
+            }
+            val meta = runCatching { metaFile.readText().trim() }.getOrNull()
             val table = runCatching { tableFile.readBytes() }.getOrNull()
-            if (table == null || table.isEmpty()) { finishErr("Stored table unreadable."); return@launch }
+            if (meta != expectedKey || table == null || table.size != CAR_TABLE_BYTES) {
+                finishErr("Stored car calibration is missing or belongs to another key — run Car calibration again.")
+                return@launch
+            }
             setState { it.copy(phase = Phase.RUNNING, busy = true, message = "Sending distance calibration…") }
             if (!catchingFailure { session.calibSendSelfData(table) }.getOrDefault(false)) {
                 finishErr("Could not send the saved calibration.")
@@ -278,24 +514,14 @@ class CalibrationTestController(
     private fun median(xs: List<Int>): Int? =
         if (xs.isEmpty()) null else xs.sorted()[xs.size / 2]
 
-    /**
-     * Turn the per-position RSSI medians from the walk into this phone's proximity anchors and persist
-     * them. near = pos 1 (door handle), far = the weaker of pos 2/3 (~6 m left/rear), inside = pos 4
-     * (cabin). Only saved when both near+far exist and near is meaningfully stronger than far (a sane
-     * walk); otherwise we leave any prior calibration untouched and fall back to the fixed presets.
-     */
-    private fun persistProximityCalibration(posRssi: Array<Int?>) {
-        val near = posRssi.getOrNull(0)
-        val far = listOfNotNull(posRssi.getOrNull(1), posRssi.getOrNull(2)).minOrNull()
-        val inside = posRssi.getOrNull(3) ?: 0
-        if (near == null || far == null || (near - far) < com.openzeekr.app.config.SecretsConfig.CALIB_MIN_SPAN_DB) {
-            Logx.w("carprox", "proximity calibration NOT saved (near=$near far=$far too close/absent) - keeping presets")
-            return
+    private fun writeAtomically(target: File, bytes: ByteArray) {
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        try {
+            tmp.writeBytes(bytes)
+            check(tmp.renameTo(target)) { "Atomic replace failed for ${target.name}" }
+        } finally {
+            if (tmp.exists()) tmp.delete()
         }
-        store.setProximityCalibration(nearRssi = near, farRssi = far, insideRssi = inside)
-        if (inside != 0 && inside < near)
-            Logx.w("carprox", "calibration oddity: cabin ($inside) weaker than door ($near) - antenna/carry?")
-        Logx.d("carprox", "proximity calibration SAVED near(door)=$near far(6m)=$far inside=$inside")
     }
 
     private fun realSession(): RealDkSession? =
@@ -319,11 +545,23 @@ class CalibrationTestController(
     }
 
     private fun finishErr(msg: String) {
-        setState { it.copy(phase = Phase.ERROR, step = 0, message = msg) }
+        setState { it.copy(phase = Phase.ERROR, step = 0, preparing = false, measuring = false, secondsLeft = 0, message = msg) }
         Logx.w("carprox", "calib test: $msg")
     }
 
     private inline fun setState(transform: (State) -> State) { _state.value = transform(_state.value) }
+
+    companion object {
+        const val DEFAULT_PHONE_PREP_SECONDS = 3
+        const val DEFAULT_PHONE_MEASURE_SECONDS = 4
+        const val DEFAULT_PHONE_SAMPLE_INTERVAL_MS = 250L
+        const val MIN_PHONE_SAMPLES = 2
+        const val CAR_TABLE_BYTES = 200
+        val VALID_RSSI_RANGE = -127..-1
+
+        internal fun targetKey(t: PassiveKeyTarget): String =
+            "${t.userId}|${t.accountUuid}|${t.vin}|${t.deviceId}|${t.cloudKeyId}"
+    }
 }
 
 /** Give each cleanup step its own budget. Even a failed STOP must not prevent EXIT. */

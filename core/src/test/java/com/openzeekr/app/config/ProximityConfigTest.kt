@@ -39,4 +39,33 @@ class ProximityConfigTest {
         assertEquals(-57, calibrated.sensitivityUnlockRssi)
         assertEquals(-69, calibrated.sensitivityLockRssi)
     }
+
+    @Test
+    fun directPhoneCalibrationAppliesMeasuredSpotsWithFineTuningAndGap() {
+        val direct = SecretsConfig(
+            proximityEnabled = true,
+            calibNearRssi = -68,
+            calibFarRssi = -80,
+            calibDirectThresholds = true,
+            proximitySensitivity = "close",
+            lockSensitivity = "close",
+        )
+        assertTrue(direct.isProximityCalibrated)
+        assertEquals(-68, direct.sensitivityUnlockRssi)
+        assertEquals(-80, direct.sensitivityLockRssi)
+
+        // Fine-tuning +/- 4 dB around the measured spots.
+        assertEquals(-64, direct.copy(proximitySensitivity = "veryclose").sensitivityUnlockRssi)
+        assertEquals(-72, direct.copy(proximitySensitivity = "far").sensitivityUnlockRssi)
+        assertEquals(-78, direct.copy(lockSensitivity = "veryclose").sensitivityLockRssi) // -76 clamped to -68 - 10
+        assertEquals(-84, direct.copy(lockSensitivity = "far").sensitivityLockRssi)
+
+        // Minimum 10 dB hysteresis gap still holds when lock spot is close to unlock spot.
+        val tight = direct.copy(calibNearRssi = -68, calibFarRssi = -74)
+        assertEquals(-68, tight.sensitivityUnlockRssi)
+        assertEquals(-78, tight.sensitivityLockRssi)
+
+        // Preserved across sign-out alongside calibNearRssi/calibFarRssi.
+        assertTrue(direct.signedOut().calibDirectThresholds)
+    }
 }
