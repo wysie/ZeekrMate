@@ -126,6 +126,9 @@ class RemoteControlRepository(
         else switchReceipts.lookup(cfg.accountUuid.ifBlank { cfg.userId }, event)
     }
 
+    private fun SecretsConfig.sessionKey(): String =
+        "$baseUrl|$userId|$accountUuid|${accessToken.hashCode()}"
+
     /** Last status key-structure we logged; used to dump the schema only when it changes (not per poll). */
     private var lastStatusKeyTree: String? = null
 
@@ -246,6 +249,7 @@ class RemoteControlRepository(
                     switchReceipts.record(cfg.accountUuid.ifBlank { cfg.userId }, cfg.vin,
                         response.operationId, cmd.switchName(extraParams))
                 }
+                controlStateFlight.invalidateAll()
                 response
             }
         }
@@ -371,41 +375,42 @@ class RemoteControlRepository(
      *  The raw `data` mixes strings, nulls and arrays, so we flatten tolerantly: primitives keep
      *  their content, and the glovebox array is reduced to a synthetic `gloveboxLocked` ("1"/"0")
      *  read off boxId 3's `status` — the toggles bind to that instead of the raw array. */
-    suspend fun controlState(vin: String = store.current().vin): CallResult<Map<String, String>> = withContext(Dispatchers.IO) {
+    suspend fun controlState(
+        vin: String = store.current().vin,
+        coalesce: Boolean = true,
+    ): CallResult<Map<String, String>> = withContext(Dispatchers.IO) {
         val selected = store.current()
         if (vin.isBlank() || selected.vin != vin) return@withContext CallResult.Err("Selected vehicle changed")
-        val key = "${selected.baseUrl}|${selected.userId}|$vin"
-        controlStateFlight.run(key) {
-            guarded {
-                val current = store.current()
-                require(vin.isNotBlank() && current.vin == vin) { "Selected vehicle changed" }
-                val response = client.api.remoteControlState(VehicleRequest(vin))
-                response.requireVehicleAcceptance("Vehicle security status is unavailable.")
-                val data = response.data ?: error("Vehicle security status is unavailable.")
-                buildMap<String, String> {
-                    for ((k, v) in data) {
-                        if (v is kotlinx.serialization.json.JsonNull) continue
-                        (v as? kotlinx.serialization.json.JsonPrimitive)?.let { put(k, it.content) }
-                    }
-                    // storageBoxStatus: [{ "boxId":"3", "status":"0", ... }] → gloveboxLocked = boxId 3 status.
-                    (data["storageBoxStatus"] as? kotlinx.serialization.json.JsonArray)
-                        ?.mapNotNull { it as? kotlinx.serialization.json.JsonObject }
-                        ?.firstOrNull { box -> (box["boxId"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "3" }
-                        ?.let { box -> (box["status"] as? kotlinx.serialization.json.JsonPrimitive)?.content }
-                        ?.let { put("gloveboxLocked", it) }
-                }.also { fields ->
-                    if (current.logBle && com.openzeekr.app.util.Logx.isBleEnabled) {
-                        ProximityDiagnostics.sentry(current, store.current(), fields)
-                    }
+        suspend fun fetch(): CallResult<Map<String, String>> = guarded {
+            val current = store.current()
+            require(vin.isNotBlank() && current.vin == vin) { "Selected vehicle changed" }
+            val response = client.api.remoteControlState(VehicleRequest(vin))
+            response.requireVehicleAcceptance("Vehicle security status is unavailable.")
+            val data = response.data ?: error("Vehicle security status is unavailable.")
+            buildMap<String, String> {
+                for ((k, v) in data) {
+                    if (v is kotlinx.serialization.json.JsonNull) continue
+                    (v as? kotlinx.serialization.json.JsonPrimitive)?.let { put(k, it.content) }
+                }
+                // storageBoxStatus: [{ "boxId":"3", "status":"0", ... }] → gloveboxLocked = boxId 3 status.
+                (data["storageBoxStatus"] as? kotlinx.serialization.json.JsonArray)
+                    ?.mapNotNull { it as? kotlinx.serialization.json.JsonObject }
+                    ?.firstOrNull { box -> (box["boxId"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "3" }
+                    ?.let { box -> (box["status"] as? kotlinx.serialization.json.JsonPrimitive)?.content }
+                    ?.let { put("gloveboxLocked", it) }
+            }.also { fields ->
+                if (current.logBle && com.openzeekr.app.util.Logx.isBleEnabled) {
+                    ProximityDiagnostics.sentry(current, store.current(), fields)
                 }
             }
         }
+        if (!coalesce) fetch() else controlStateFlight.run("${selected.sessionKey()}|$vin") { fetch() }
     }
 
     suspend fun awaitControlState(vin: String, control: com.openzeekr.app.net.model.SecurityControl, enabled: Boolean): Boolean =
         awaitMatchingVehicleReport(14_000L, listOf(500L, 1_400L, 1_400L, 2_500L, 4_000L),
             selected = { store.current().vin == vin },
-            read = { (controlState(vin) as? CallResult.Ok)?.value?.let(control::reportedState) },
+            read = { (controlState(vin, coalesce = false) as? CallResult.Ok)?.value?.let(control::reportedState) },
             matches = { it == enabled }) != null
 
     /** Garage lookup: the car's model / colour / render / nickname (best-effort). Also
@@ -413,7 +418,7 @@ class RemoteControlRepository(
      *  even on a session that logged in before that flag was captured. */
     suspend fun vehicleInfo(): CallResult<VehicleInfo?> = withContext(Dispatchers.IO) {
         val account = store.current()
-        val key = "${account.baseUrl}|${account.userId}|${account.accountUuid}|${account.vin}"
+        val key = "${account.sessionKey()}|${account.vin}"
         vehicleInfoFlight.run(key) {
             guarded {
                 // needSharedCar=true so SHARED cars are included (needSharedCar=false returns an empty
@@ -534,7 +539,7 @@ class ShareRepository(private val store: ConfigStore, private val client: ApiCli
      */
     suspend fun pending(): CallResult<List<com.openzeekr.app.net.model.ShareInvite>> = withContext(Dispatchers.IO) {
         val cfg = store.current()
-        val key = "${cfg.baseUrl}|${cfg.userId}|${cfg.accountUuid}"
+        val key = "${cfg.baseUrl}|${cfg.userId}|${cfg.accountUuid}|${cfg.accessToken.hashCode()}"
         pendingFlight.run(key) {
             guarded {
                 val ids = listOf(cfg.userId, cfg.accountUuid).filter { it.isNotBlank() }.distinct()
@@ -577,6 +582,7 @@ class ShareRepository(private val store: ConfigStore, private val client: ApiCli
                     )
                 )
                 resp.requireAcknowledgement("Invitation response unconfirmed. Refresh your invitations.")
+                pendingFlight.invalidateAll()
                 com.openzeekr.app.util.Logx.d("share", "${if (accept) "accepted" else "declined"} shareId=${invite.shareId}")
                 if (!accept) return@guarded null
                 invite.vin
@@ -841,7 +847,7 @@ class InboxRepository(private val store: ConfigStore, private val client: ApiCli
 
     private suspend fun fetchHomeData(): kotlinx.serialization.json.JsonElement {
         val cfg = store.current()
-        val key = "${cfg.inboxUrl}|${cfg.userId}|${cfg.accountUuid}"
+        val key = "${cfg.inboxUrl}|${cfg.userId}|${cfg.accountUuid}|${cfg.accessToken.hashCode()}"
         return homeFlight.run(key) {
             requireNotNull(client.api.inboxHome("${cfg.inboxUrl}/home").checked().data) { "Missing inbox summary" }
         }
@@ -908,6 +914,7 @@ class InboxRepository(private val store: ConfigStore, private val client: ApiCli
         guarded {
             require(store.current().overseasReady) { NOT_CONFIGURED }
             client.api.inboxMarkRead("$INBOX/$id").checked()
+            homeFlight.invalidateAll()
             Unit
         }
     }
@@ -925,31 +932,35 @@ class InboxRepository(private val store: ConfigStore, private val client: ApiCli
                     marked.add(id)
                 }
             }
-            val visibleUnread = summary.reconcile(visible).filterNot { it.read }
-            visibleUnread.mapNotNull { it.id }.forEach { mark(it) }
-            for ((category, count) in summary.counts) {
-                var remaining = count - visibleUnread.filter { it.category == category }.mapNotNull { it.id }.distinct().size
-                for (page in 1..MARK_ALL_MAX_PAGES) {
-                    if (remaining <= 0) break
-                    val response = client.api.inbox(INBOX, pageNumber = page, pageSize = MARK_PAGE_SIZE, customTypeId = category, vin = "").checked()
-                    val rows = Inbox.parse(response.data)
-                    for (row in rows) {
-                        val id = row.id ?: continue
-                        if (!row.read && id !in marked) {
-                            mark(id)
-                            remaining--
-                        }
-                    }
-                    if (rows.size < MARK_PAGE_SIZE) break
-                }
-            }
-            // Keep the bulk fallback for regions that support it. The UI verifies the subsequent readback.
             try {
-                client.api.inboxReadAll("$INBOX/read-all", com.openzeekr.app.net.model.MarkAllReadRequest(vin = cfg.vin.ifBlank { null }))
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                // Individual PUTs above are the supported path in regions without this endpoint.
+                val visibleUnread = summary.reconcile(visible).filterNot { it.read }
+                visibleUnread.mapNotNull { it.id }.forEach { mark(it) }
+                for ((category, count) in summary.counts) {
+                    var remaining = count - visibleUnread.filter { it.category == category }.mapNotNull { it.id }.distinct().size
+                    for (page in 1..MARK_ALL_MAX_PAGES) {
+                        if (remaining <= 0) break
+                        val response = client.api.inbox(INBOX, pageNumber = page, pageSize = MARK_PAGE_SIZE, customTypeId = category, vin = "").checked()
+                        val rows = Inbox.parse(response.data)
+                        for (row in rows) {
+                            val id = row.id ?: continue
+                            if (!row.read && id !in marked) {
+                                mark(id)
+                                remaining--
+                            }
+                        }
+                        if (rows.size < MARK_PAGE_SIZE) break
+                    }
+                }
+                // Keep the bulk fallback for regions that support it. The UI verifies the subsequent readback.
+                try {
+                    client.api.inboxReadAll("$INBOX/read-all", com.openzeekr.app.net.model.MarkAllReadRequest(vin = cfg.vin.ifBlank { null }))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Individual PUTs above are the supported path in regions without this endpoint.
+                }
+            } finally {
+                homeFlight.invalidateAll()
             }
             Unit
         }

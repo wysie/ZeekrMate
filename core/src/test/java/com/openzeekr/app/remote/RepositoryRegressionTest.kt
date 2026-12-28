@@ -148,31 +148,62 @@ class RepositoryRegressionTest {
         started2.await()
         lone.cancel()
         cancelled.await()
+
+        // Shared failure propagates to all waiters and does not poison subsequent retries.
+        val failGate = CompletableDeferred<Unit>()
+        val failRelease = CompletableDeferred<Unit>()
+        val f1 = async {
+            runCatching {
+                sf.run("k3") {
+                    failGate.complete(Unit)
+                    failRelease.await()
+                    throw IOException("boom")
+                }
+            }
+        }
+        failGate.await()
+        val f2 = async { runCatching { sf.run("k3") { 77 } } }
+        yield()
+        failRelease.complete(Unit)
+        assertTrue(f1.await().exceptionOrNull() is IOException)
+        assertTrue(f2.await().exceptionOrNull() is IOException)
+        assertEquals(77, sf.run("k3") { 77 })
     }
 
-    @Test fun concurrentStartupReadsCoalesceIntoSingleNetworkRoundTrip() = runBlocking {
-        val config = cfg.copy(
-            accessToken = "tok",
+    @Test fun concurrentStartupReadsCoalesceDeterministicallyAndRespectMutationsAndSessions() = runBlocking {
+        var config = cfg.copy(
+            accessToken = "tok1",
             accountUuid = "owner",
             azureHost = "https://unit.invalid",
             overseasAccessKey = "ak",
             overseasSecretKey = "sk",
         )
-        doReturn(config).`when`(store).current()
-        doReturn(MutableStateFlow(config)).`when`(store).config
+        val configFlow = MutableStateFlow(config)
+        doAnswer { config }.`when`(store).current()
+        doReturn(configFlow).`when`(store).config
 
         val counts = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
+        val gates = java.util.concurrent.ConcurrentHashMap<String, Pair<CompletableDeferred<Unit>, CompletableDeferred<Unit>>>()
+        var controlStateValue = "0"
+        fun gateFor(method: String): Pair<CompletableDeferred<Unit>, CompletableDeferred<Unit>> =
+            gates.computeIfAbsent(method) { CompletableDeferred<Unit>() to CompletableDeferred() }
         fun hit(name: String) = counts.computeIfAbsent(name) { java.util.concurrent.atomic.AtomicInteger(0) }.incrementAndGet()
+
         val api = Proxy.newProxyInstance(TspApi::class.java.classLoader, arrayOf(TspApi::class.java)) { _, method, _ ->
             hit(method.name)
-            // Small pause so concurrent callers overlap cleanly on Dispatchers.IO.
-            Thread.sleep(60)
+            val snapshotControl = controlStateValue
+            gates[method.name]?.let { (entered, release) ->
+                entered.complete(Unit)
+                runBlocking { release.await() }
+            }
             val json = when (method.name) {
                 "vehicleList" -> """[{"vin":"first","isOwner":true}]"""
                 "vehicleConfig" -> """{"seriesName":"Zeekr 009","exDecoration":{"featureName":"Mineral Green"}}"""
-                "remoteControlState" -> """{"vstdModeState":"1"}"""
+                "remoteControlState" -> """{"vstdModeState":"$snapshotControl"}"""
                 "shareAcceptList" -> """{"data":[]}"""
+                "shareAccept" -> """{"success":true}"""
                 "inboxHome" -> """{"totalUnreadCount":2,"msgTypeList":[]}"""
+                "inboxMarkRead" -> """{}"""
                 "vehicleStatus" -> """{"updateTime":1000}"""
                 else -> error("Unexpected call " + method.name)
             }
@@ -189,41 +220,88 @@ class RepositoryRegressionTest {
         try {
             val holder = VehicleStatusHolder(control, holderScope, store)
 
-            val infos = listOf(
-                async { control.vehicleInfo() },
-                async { control.vehicleInfo() },
-            ).map { it.await() }
-            assertTrue(infos.all { it is CallResult.Ok && it.value?.model == "Zeekr 009" })
+            // 1. Concurrent vehicleInfo coalesces vehicleList + vehicleConfig with deterministic gate.
+            val (vlEntered, vlRelease) = gateFor("vehicleList")
+            val i1 = async { control.vehicleInfo() }
+            vlEntered.await()
+            val i2 = async { control.vehicleInfo() }
+            yield()
+            kotlinx.coroutines.delay(15)
+            vlRelease.complete(Unit)
+            gates.remove("vehicleList")
+            assertTrue(listOf(i1.await(), i2.await()).all { it is CallResult.Ok && it.value?.model == "Zeekr 009" })
             assertEquals(1, counts["vehicleList"]?.get())
             assertEquals(1, counts["vehicleConfig"]?.get())
 
-            val states = listOf(
-                async { control.controlState("first") },
-                async { control.controlState("first") },
-            ).map { it.await() }
-            assertTrue(states.all { it is CallResult.Ok && it.value["vstdModeState"] == "1" })
-            assertEquals(1, counts["remoteControlState"]?.get())
+            // 2. Concurrent controlState coalesces, while coalesce=false (awaitControlState) never joins pre-command flight.
+            val (csEntered, csRelease) = gateFor("remoteControlState")
+            val s1 = async { control.controlState("first") }
+            csEntered.await()
+            val s2 = async { control.controlState("first") }
+            yield()
+            kotlinx.coroutines.delay(15)
+            // Uncoalesced read (used by awaitControlState) runs independently with new state.
+            gates.remove("remoteControlState")
+            controlStateValue = "1"
+            val fresh = control.controlState("first", coalesce = false)
+            assertTrue(fresh is CallResult.Ok && fresh.value["vstdModeState"] == "1")
+            csRelease.complete(Unit)
+            assertTrue(listOf(s1.await(), s2.await()).all { it is CallResult.Ok && it.value["vstdModeState"] == "0" })
+            assertEquals(2, counts["remoteControlState"]?.get())
 
-            val invites = listOf(
-                async { share.pending() },
-                async { share.pending() },
-            ).map { it.await() }
-            assertTrue(invites.all { it is CallResult.Ok })
-            assertEquals(1, counts["shareAcceptList"]?.get())
+            // 3. ShareRepository.pending coalesces concurrently, and respond() invalidates pre-mutation flight.
+            val (shEntered, shRelease) = gateFor("shareAcceptList")
+            val sh1 = async { share.pending() }
+            shEntered.await()
+            val sh2 = async { share.pending() }
+            yield()
+            kotlinx.coroutines.delay(15)
+            gates.remove("shareAcceptList")
+            assertTrue(share.respond(ShareInvite(
+                shareId = "s1", vin = "first", model = null, ownerName = null, ownerContact = null,
+                functionNames = null, startTime = null, endTime = null, expireTime = null, acceptTime = null,
+            ), accept = false) is CallResult.Ok)
+            // Post-decline refresh must NOT join the still-open pre-decline flight.
+            val postDecline = share.pending()
+            assertTrue(postDecline is CallResult.Ok)
+            shRelease.complete(Unit)
+            assertTrue(listOf(sh1.await(), sh2.await()).all { it is CallResult.Ok })
+            assertEquals(2, counts["shareAcceptList"]?.get())
 
-            val homes = listOf(
-                async { inbox.unreadCount() },
-                async { inbox.pollMessages(InboxPoll()) },
-            ).map { it.await() }
-            assertTrue(homes.all { it is CallResult.Ok })
-            assertEquals(1, counts["inboxHome"]?.get())
+            // 4. InboxRepository.pollMessages coalesces inboxHome (no real heartbeat HTTP) and markRead invalidates.
+            val (inEntered, inRelease) = gateFor("inboxHome")
+            val in1 = async { inbox.pollMessages(InboxPoll()) }
+            inEntered.await()
+            val in2 = async { inbox.pollMessages(InboxPoll()) }
+            yield()
+            kotlinx.coroutines.delay(15)
+            gates.remove("inboxHome")
+            assertTrue(inbox.markRead("m1") is CallResult.Ok)
+            val postMark = inbox.pollMessages(InboxPoll())
+            assertTrue(postMark is CallResult.Ok)
+            inRelease.complete(Unit)
+            assertTrue(listOf(in1.await(), in2.await()).all { it is CallResult.Ok })
+            assertEquals(2, counts["inboxHome"]?.get())
 
-            val statuses = listOf(
-                async { holder.refresh("first") },
-                async { holder.refresh("first") },
-            ).map { it.await() }
-            assertTrue(statuses.all { it is CallResult.Ok })
-            assertEquals(1, counts["vehicleStatus"]?.get())
+            // 5. VehicleStatusHolder.refresh coalesces same-session calls, but never across re-login token change or fresh=true.
+            val (stEntered, stRelease) = gateFor("vehicleStatus")
+            val st1 = async { holder.refresh("first") }
+            stEntered.await()
+            val st2 = async { holder.refresh("first") }
+            yield()
+            kotlinx.coroutines.delay(15)
+            gates.remove("vehicleStatus")
+            // Re-login with a new accessToken must start a distinct flight rather than joining tok1's flight.
+            config = config.copy(accessToken = "tok2")
+            configFlow.value = config
+            val relogin = async { holder.refresh("first") }
+            yield()
+            kotlinx.coroutines.delay(15)
+            stRelease.complete(Unit)
+            assertTrue(relogin.await() is CallResult.Ok)
+            st1.await()
+            st2.await()
+            assertEquals(2, counts["vehicleStatus"]?.get())
         } finally {
             holderScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         }

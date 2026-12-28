@@ -62,6 +62,7 @@ class WalkAwayControllerTest {
         doReturn(MutableStateFlow(true)).`when`(radio).adapterEnabled
         doReturn(key).`when`(radio).passiveKeyTarget(cfg)
         doAnswer { rssi }.`when`(radio).pollRemoteRssi()
+        doAnswer { rssi?.let { DkBleManager.RssiReading(it, currentTime + 10_000L, 1L) } }.`when`(radio).pollRemoteRssiSample()
         doReturn(cfg.vin).`when`(session).establishedVin
         doReturn(readings).`when`(session).walkAwayReadingsFor(key)
         doAnswer { bluetoothLocks++; if (reject) ControlResult.WRITE_FAILED else ControlResult.CONFIRMED }.`when`(session)

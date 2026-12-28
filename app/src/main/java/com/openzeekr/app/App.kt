@@ -172,6 +172,7 @@ class App : Application(), DepsHolder {
                 AppForeground.isForeground = true
                 startHeartbeat()
                 observeNetwork()
+                deps.proximity.onScreenOn()
             }
         }
         override fun onActivityStopped(activity: Activity) {
@@ -190,6 +191,7 @@ class App : Application(), DepsHolder {
             if (activity is MainActivity && mainPaused) {
                 mainPaused = false
                 refreshOnReturn()
+                deps.proximity.onScreenOn()
             }
         }
         override fun onActivityPaused(activity: Activity) {

@@ -25,17 +25,41 @@ internal class ApproachUnlock {
     private enum class Range { WAITING, NEAR, LEFT }
     private val range = MutableStateFlow(Range.WAITING)
     private var discardBufferedReading = false
+    private var minSampleTickMs = 0L
+    private var minSampleSeq = 0L
 
-    fun observeSignal(near: Boolean, far: Boolean, ready: Boolean) {
+    fun observeSignal(
+        near: Boolean,
+        far: Boolean,
+        ready: Boolean,
+        sampleTickMs: Long = 0L,
+        sampleSeq: Long = 0L,
+    ) {
         if (!wanted) return
         if (far) leaveRange()
         else if (!ready) {
             // A null pollRemoteRssi already drained the buffer; the next ready sample is fresh.
             discardBufferedReading = false
             range.value = Range.WAITING
+        } else if (minSampleSeq > 0L && sampleSeq > 0L) {
+            if (sampleSeq < minSampleSeq || (minSampleTickMs > 0L && sampleTickMs in 1L until minSampleTickMs)) {
+                range.value = Range.WAITING
+            } else {
+                minSampleSeq = 0L
+                minSampleTickMs = 0L
+                discardBufferedReading = false
+                range.value = if (near) Range.NEAR else Range.WAITING
+            }
+        } else if (minSampleTickMs > 0L && sampleTickMs > 0L) {
+            if (sampleTickMs <= minSampleTickMs) {
+                range.value = Range.WAITING
+            } else {
+                minSampleTickMs = 0L
+                discardBufferedReading = false
+                range.value = if (near) Range.NEAR else Range.WAITING
+            }
         } else if (discardBufferedReading) {
-            // pollRemoteRssi returns the previous callback. A middle-distance
-            // reading also drains that buffer. Only a subsequent close sample counts.
+            // Un-timestamped fallback: discard the first sample after report completion.
             discardBufferedReading = false
             range.value = Range.WAITING
         } else range.value = if (near) Range.NEAR else Range.WAITING
@@ -56,10 +80,17 @@ internal class ApproachUnlock {
         }
     }
 
-    suspend fun awaitReturnSignal(timeoutMs: Long, afterReport: Boolean = false): Boolean =
+    suspend fun awaitReturnSignal(
+        timeoutMs: Long,
+        afterReport: Boolean = false,
+        minTickMs: Long = 0L,
+        minSeq: Long = 0L,
+    ): Boolean =
         withTimeoutOrNull(timeoutMs) {
             if (!wanted) return@withTimeoutOrNull false
             discardBufferedReading = afterReport
+            minSampleTickMs = if (afterReport) minTickMs else 0L
+            minSampleSeq = if (afterReport) minSeq else 0L
             range.value = Range.WAITING
             range.first { it != Range.WAITING } == Range.NEAR && wanted
         } == true
@@ -69,6 +100,8 @@ internal class ApproachUnlock {
     fun start(scope: CoroutineScope, vin: String? = null, attempts: suspend CoroutineScope.() -> Unit) {
         if (active) return
         discardBufferedReading = false
+        minSampleTickMs = 0L
+        minSampleSeq = 0L
         range.value = Range.NEAR
         this.vin = vin
         wanted = true

@@ -464,17 +464,129 @@ class DkDiscoveryTest {
         assertFalse(radio.carInRange)
     }
 
-    @Test fun bufferedRssiSampleCarriesCaptureTimestamp() {
+    @Test fun bufferedRssiSampleCarriesCaptureTimestampAndSequence() {
         assertSame(car, radio.primeFromPresence(listOf(car)))
         val (gatt, callback) = openLink()
         doReturn(true).`when`(gatt).readRemoteRssi()
         mockStatic(android.os.SystemClock::class.java).use { clock ->
             clock.`when`<Long> { android.os.SystemClock.elapsedRealtime() }.thenReturn(12_345L)
-            assertEquals(0L, radio.bufferedRssiTickMs())
+            // Cold poll initiates request seq=1 and returns null.
+            assertNull(radio.pollRemoteRssiSample())
             callback.onReadRemoteRssi(gatt, -62, BluetoothGatt.GATT_SUCCESS)
-            assertEquals(12_345L, radio.bufferedRssiTickMs())
-            assertEquals(-62, radio.pollRemoteRssi())
-            assertEquals(0L, radio.bufferedRssiTickMs())
+            val reading = radio.pollRemoteRssiSample()
+            assertNotNull(reading)
+            assertEquals(-62, reading!!.rssi)
+            assertEquals(12_345L, reading.atTickMs)
+            assertEquals(1L, reading.seq)
+            // Re-prime clears any buffered sample and advances the minimum sequence.
+            callback.onReadRemoteRssi(gatt, -60, BluetoothGatt.GATT_SUCCESS)
+            val minSeq = radio.reprimeRemoteRssi()
+            assertTrue(minSeq > reading.seq)
+            assertNull("reprimeRemoteRssi must drain any pre-report buffered sample", radio.pollRemoteRssiSample())
+            callback.onReadRemoteRssi(gatt, -64, BluetoothGatt.GATT_SUCCESS)
+            val post = radio.pollRemoteRssiSample()
+            assertNotNull(post)
+            assertTrue(post!!.seq >= minSeq)
+        }
+    }
+
+    @Test fun legacyPresenceDropReturnsTrueAndRetiresLegacyEligibility() = withPresenceMocks {
+        assertTrue(radio.matchesPresenceRegistration(-1L))
+        assertTrue(radio.hasPresenceRegistration)
+        assertTrue("Valid legacy controller drop must return true so receiver restarts service",
+            radio.onPresenceScanDropped(-1L))
+        assertFalse("Legacy eligibility must be permanently retired after disarm/drop",
+            radio.matchesPresenceRegistration(-1L))
+        assertFalse(radio.hasPresenceRegistration)
+        assertFalse("Second legacy drop after retirement must be ignored", radio.onPresenceScanDropped(-1L))
+    }
+
+    @Test fun persistedPresenceRegistrationSurvivesRestartAndUsesUniqueUriIdentity() {
+        val prefsMap = mutableMapOf<String, Any>()
+        val editor = mock(android.content.SharedPreferences.Editor::class.java)
+        doAnswer { prefsMap[it.getArgument(0)] = it.getArgument<Long>(1); editor }.`when`(editor).putLong(anyString(), anyLong())
+        doAnswer { prefsMap[it.getArgument(0)] = it.getArgument<Boolean>(1); editor }.`when`(editor).putBoolean(anyString(), anyBoolean())
+        doReturn(true).`when`(editor).commit()
+        val prefs = mock(android.content.SharedPreferences::class.java)
+        doReturn(editor).`when`(prefs).edit()
+        doAnswer { prefsMap[it.getArgument(0)] as? Long ?: it.getArgument<Long>(1) }.`when`(prefs).getLong(anyString(), anyLong())
+        doAnswer { prefsMap[it.getArgument(0)] as? Boolean ?: it.getArgument<Boolean>(1) }.`when`(prefs).getBoolean(anyString(), anyBoolean())
+        doReturn(prefs).`when`(context).getSharedPreferences(eq("dk_presence_reg"), anyInt())
+
+        val uris = mutableListOf<String>()
+        val reqCodes = mutableListOf<Int>()
+        val createdPis = mutableMapOf<Pair<Int, String?>, PendingIntent>()
+        mockStatic(android.net.Uri::class.java).use { uriStatic ->
+            uriStatic.`when`<android.net.Uri> { android.net.Uri.parse(anyString()) }.thenAnswer { inv ->
+                val s = inv.getArgument<String>(0)
+                uris += s
+                mock(android.net.Uri::class.java).also { doReturn(s).`when`(it).toString() }
+            }
+            val intentData = java.util.IdentityHashMap<Intent, String?>()
+            mockConstruction(Intent::class.java) { intent, _ ->
+                doReturn(intent).`when`(intent).setAction(any())
+                doAnswer { inv ->
+                    intentData[intent] = inv.getArgument<android.net.Uri?>(0)?.toString()
+                    intent
+                }.`when`(intent).setData(any())
+            }.use {
+                mockStatic(PendingIntent::class.java).use { piStatic ->
+                    piStatic.`when`<PendingIntent> {
+                        PendingIntent.getBroadcast(any(), anyInt(), any(), anyInt())
+                    }.thenAnswer { inv ->
+                        val rc = inv.getArgument<Int>(1)
+                        val intent = inv.getArgument<Intent>(2)
+                        val flags = inv.getArgument<Int>(3)
+                        reqCodes += rc
+                        val key = rc to intentData[intent]
+                        if (flags and PendingIntent.FLAG_NO_CREATE != 0) createdPis[key]
+                        else createdPis.getOrPut(key) { mock(PendingIntent::class.java) }
+                    }
+                    mockConstruction(ScanSettings.Builder::class.java) { builder, _ ->
+                        doReturn(builder).`when`(builder).setScanMode(anyInt())
+                        doReturn(builder).`when`(builder).setCallbackType(anyInt())
+                        doReturn(builder).`when`(builder).setMatchMode(anyInt())
+                        doReturn(builder).`when`(builder).setNumOfMatches(anyInt())
+                        doReturn(mock(ScanSettings::class.java)).`when`(builder).build()
+                    }.use {
+                        mockConstruction(ScanFilter.Builder::class.java) { builder, _ ->
+                            doReturn(builder).`when`(builder).setManufacturerData(anyInt(), any(), any())
+                            doReturn(mock(ScanFilter::class.java)).`when`(builder).build()
+                        }.use {
+                            doReturn(0).`when`(scanner).startScan(anyList(), any(ScanSettings::class.java), any(PendingIntent::class.java))
+                            val cred = TestCar.key()
+                            val firstManager = DkBleManager(context, kotlinx.coroutines.Dispatchers.Unconfined).apply {
+                                setCredential(cred)
+                            }
+                            assertTrue(firstManager.armPresenceScan(PresenceMode.WALKING))
+                            val reg1 = firstManager.currentPresenceRegistrationId
+                            assertTrue(firstManager.armPresenceScan(PresenceMode.BACKGROUND))
+                            val reg2 = firstManager.currentPresenceRegistrationId
+                            assertEquals(reg1 + 1L, reg2)
+                            assertTrue(uris.contains("zeekrmate://presence/$reg1"))
+                            assertTrue(uris.contains("zeekrmate://presence/$reg2"))
+                            assertTrue("Tagged registrations must not reuse legacy 0x2ee5 request code",
+                                reqCodes.filter { it == 0x2ee6 }.size >= 2)
+
+                            // Simulate fresh process restart: presenceArmed is false, but persisted reg2 is active.
+                            val restarted = DkBleManager(context, kotlinx.coroutines.Dispatchers.Unconfined).apply {
+                                setCredential(cred)
+                            }
+                            assertFalse(restarted.presenceArmed)
+                            assertTrue(restarted.hasPresenceRegistration)
+                            assertTrue(restarted.matchesPresenceRegistration(reg2))
+                            assertFalse(restarted.matchesPresenceRegistration(reg1))
+
+                            // Disarming after restart stops the exact persisted reg2 PendingIntent.
+                            val reg2Pi = createdPis[0x2ee6 to "zeekrmate://presence/$reg2"]!!
+                            restarted.disarmPresenceScan()
+                            verify(scanner).stopScan(reg2Pi)
+                            assertFalse(restarted.hasPresenceRegistration)
+                            assertFalse(restarted.matchesPresenceRegistration(reg2))
+                        }
+                    }
+                }
+            }
         }
     }
 }

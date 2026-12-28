@@ -204,17 +204,27 @@ class VehicleStatusHolder(
         lastWatchAttempt = vin to android.os.SystemClock.elapsedRealtime()
     }
 
-    suspend fun refresh(vin: String = store.current().vin): CallResult<VehicleStatusBean>? {
-        if (!isSelected(vin)) return null
-        return statusFlight.run(vin) {
-            statusMutex.withLock { readStatus(vin) }
+    private fun statusScopeKey(cfg: com.openzeekr.app.config.SecretsConfig, vin: String): String =
+        "${cfg.baseUrl}|${cfg.userId}|${cfg.accountUuid}|${cfg.accessToken.hashCode()}|$vin"
+
+    suspend fun refresh(vin: String = store.current().vin, fresh: Boolean = false): CallResult<VehicleStatusBean>? {
+        val selected = store.current()
+        if (vin.isBlank() || selected.vin != vin) return null
+        val scopeKey = statusScopeKey(selected, vin)
+        if (fresh) {
+            statusFlight.invalidate(scopeKey)
+            return statusMutex.withLock { readStatus(vin, scopeKey) }
+        }
+        return statusFlight.run(scopeKey) {
+            statusMutex.withLock { readStatus(vin, scopeKey) }
         }
     }
 
-    private suspend fun readStatus(vin: String): CallResult<VehicleStatusBean>? {
+    private suspend fun readStatus(vin: String, expectedScopeKey: String? = null): CallResult<VehicleStatusBean>? {
         if (!isSelected(vin)) return null
+        val startScope = expectedScopeKey ?: statusScopeKey(store.current(), vin)
         val result = control.status(vin)
-        if (!isSelected(vin)) return null
+        if (!isSelected(vin) || statusScopeKey(store.current(), vin) != startScope) return null
         when (result) {
             is CallResult.Ok -> recordReport(vin, result.value)
             is CallResult.Err -> recordFailure(vin, result.message)
@@ -271,7 +281,7 @@ class VehicleStatusHolder(
             for (gap in POST_CMD_DELAYS) {
                 delay(gap)
                 if (!isSelected(vin)) return@launch
-                refresh(vin)
+                refresh(vin, fresh = true)
                 val snapshot = _snapshot.value
                 if (snapshot?.vin == vin && snapshot.error == null && snapshot.locked == false &&
                     (snapshot.status?.updateTime ?: 0L) >= sentAt) return@launch
@@ -366,7 +376,7 @@ class VehicleStatusHolder(
             for (gap in POST_CMD_DELAYS) {
                 delay(gap)
                 if (!isActive || !isSelected(vin)) return@launch
-                refresh(vin)
+                refresh(vin, fresh = true)
             }
         }
     }

@@ -545,11 +545,15 @@ class ProximityController(
                     // either event cannot establish distance on this walk.
                     // A pending unlock already discards its first sample after waiting.
                     val firstRead = resuming || justAuthenticated
-                    if (firstRead && !approachUnlock.active) {
+                    if (firstRead) {
                         if (justAuthenticated) coldPostWakeOrProbe = false
-                        ble.pollRemoteRssi()
-                        gattEma = null
-                        rssiNullStreak = 0
+                        if (!approachUnlock.active) {
+                            ble.pollRemoteRssiSample()
+                            gattEma = null
+                            rssiNullStreak = 0
+                        }
+                        // When waking for an active post-report approach wait, reprimeRemoteRssi()
+                        // already initiated the fresh read; wait one fast poll for its callback.
                         nextIntervalMs = MONITOR_FAST_MS
                         delay(nextIntervalMs)
                         continue
@@ -661,7 +665,7 @@ class ProximityController(
                 _wakeLockNeeded.value = true
                 coldPostWakeOrProbe = true
                 gattEma = null
-                ble.pollRemoteRssi()
+                ble.pollRemoteRssiSample()
                 delay(MONITOR_FAST_MS)
                 if (ble.state.value == DkBleManager.State.SESSION_READY) {
                     if (stillIdleSinceTick > 0L) {
@@ -876,10 +880,10 @@ class ProximityController(
 
     private fun sampleLink(idleApproach: Boolean = false) {
         if (handedOver || parkedInside.value || rpaBusy()) return
-        val rssi = ble.pollRemoteRssi()
-        if (rssi != null) {
+        val sample = ble.pollRemoteRssiSample()
+        if (sample != null) {
             rssiNullStreak = 0
-            onSample(rssi, idleApproach)
+            onSample(sample.rssi, idleApproach, sample.atTickMs, sample.seq)
             return
         }
         // A missing optional sample must not force a reconnect or wipe valid discovery-walk evidence.
@@ -899,7 +903,7 @@ class ProximityController(
 
     // ---------------- RSSI → distance → decision ----------------
 
-    private fun onSample(rssi: Int, idleApproach: Boolean) {
+    private fun onSample(rssi: Int, idleApproach: Boolean, sampleTickMs: Long = 0L, sampleSeq: Long = 0L) {
         if (parkedInside.value || handedOver) return
         val cfg = store.current()
         val unlockThresh = cfg.sensitivityUnlockRssi
@@ -1059,7 +1063,13 @@ class ProximityController(
             if (vin != null) observeSeparateUnlock(vin, walkAwaySession.sample(vin, far), now)
         }
         val atDoor = smoothed >= unlockThresh && (prev == null || rssi >= unlockThresh - 2)
-        approachUnlock.observeSignal(ready = ready, far = smoothed <= lockThresh, near = atDoor)
+        approachUnlock.observeSignal(
+            ready = ready,
+            far = smoothed <= lockThresh,
+            near = atDoor,
+            sampleTickMs = sampleTickMs,
+            sampleSeq = sampleSeq,
+        )
         val eligible = cfg.phoneUnlockEnabled && !armedUnlocked && !approachUnlock.active
         val entry = if (eligible && !blocked) ble.passiveKeyTarget(cfg)?.let { ble.entryReportsFor(it, cfg)?.value } else null
         var doorConfirmed = false
@@ -1321,16 +1331,18 @@ class ProximityController(
                 Logx.d("prox", "approach status wait ended ($status) after ${APPROACH_REPORT_WAIT_MS - remaining()}ms")
                 if (!approachUnlock.wanted) return@start
                 if (status.confirmsApproach) {
-                    // pollRemoteRssi returns the previous callback. Discard it whenever either
-                    // (a) a pre-report RSSI callback is already sitting in the buffer, or
-                    // (b) the phone was idle during the wait and did not drain the buffer.
+                    // Drain any pre-report buffered RSSI and immediately initiate a fresh
+                    // post-report read right now so the very next monitor tick receives a
+                    // guaranteed post-report measurement without wasting a full poll interval.
                     val reportDoneTick = android.os.SystemClock.elapsedRealtime()
-                    val sampledDuringWait = lastSampleTick > started &&
-                        reportDoneTick - lastSampleTick <= MONITOR_NEAR_MID_MS
-                    val bufferedAt = ble.bufferedRssiTickMs()
-                    val staleBuffered = bufferedAt in 1L until reportDoneTick
+                    val minSeq = ble.reprimeRemoteRssi()
                     motionWake?.complete(Unit)
-                    if (!approachUnlock.awaitReturnSignal(remaining(), afterReport = staleBuffered || !sampledDuringWait)) {
+                    if (!approachUnlock.awaitReturnSignal(
+                            remaining(),
+                            afterReport = true,
+                            minTickMs = reportDoneTick,
+                            minSeq = minSeq,
+                        )) {
                         if (approachUnlock.wanted) canUnlock(UnlockState.NO_APPROACH)
                         return@start
                     }

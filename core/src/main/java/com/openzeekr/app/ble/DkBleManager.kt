@@ -115,7 +115,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
     internal fun refreshAdapterState() {
         val available = bluetoothAvailable
         _adapterEnabled.value = available
-        if (!available && (presenceArmed || _state.value != State.IDLE || gatt != null)) {
+        if (!available && (hasPresenceRegistration || _state.value != State.IDLE || gatt != null)) {
             Logx.d("ble", "bluetooth unavailable on refresh - tearing down session and presence scan")
             runCatching { disconnect() }
             runCatching { disarmPresenceScan() }
@@ -135,7 +135,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
                 BluetoothAdapter.STATE_TURNING_OFF, BluetoothAdapter.STATE_OFF -> {
                     val wasEnabled = _adapterEnabled.value
                     _adapterEnabled.value = false
-                    if (wasEnabled || presenceArmed || _state.value != State.IDLE || gatt != null) {
+                    if (wasEnabled || hasPresenceRegistration || _state.value != State.IDLE || gatt != null) {
                         Logx.d("ble", "bluetooth turned OFF - tearing down session, stopping retries")
                         runCatching { disconnect() }
                         runCatching { disarmPresenceScan() }
@@ -238,14 +238,30 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
     val hasCredential: Boolean get() = credential != null
     internal fun hasKeyFor(vin: String) = vin.isNotBlank() && credential?.vin == vin
 
-    // ---- live RSSI of the connected car (for the RPA proximity gate) ----
-    // A callback is consumed exactly once, carries its capture tick, and applies only to its link.
-    private class RssiSample(val gatt: BluetoothGatt, val rssi: Int, val atTickMs: Long)
+    // ---- live RSSI of the connected car (for proximity and RPA gates) ----
+    // A callback is consumed exactly once, carries its capture tick & request sequence, and applies
+    // only to its link. Returning the timestamp/sequence atomically with the RSSI avoids any
+    // peek-then-consume race with in-flight GATT callbacks.
+    internal data class RssiReading(val rssi: Int, val atTickMs: Long, val seq: Long = 0L)
+    private class RssiSample(val gatt: BluetoothGatt, val rssi: Int, val atTickMs: Long, val seq: Long)
+    private val rssiRequestSeq = java.util.concurrent.atomic.AtomicLong(0L)
     private val rssiResult = java.util.concurrent.atomic.AtomicReference<RssiSample?>(null)
 
-    /** Monotonic tick (elapsedRealtime) of an unconsumed RSSI callback for the active link, or 0. */
-    internal fun bufferedRssiTickMs(): Long =
-        rssiResult.get()?.takeIf { it.gatt === gatt }?.atTickMs ?: 0L
+    /**
+     * Discard any buffered pre-report RSSI and immediately initiate a fresh asynchronous read on
+     * the active link. Returns the minimum request sequence a subsequent [pollRemoteRssiSample]
+     * must carry to prove it originated from this (or a later) post-report request.
+     */
+    @SuppressLint("MissingPermission")
+    internal fun reprimeRemoteRssi(): Long {
+        rssiResult.set(null)
+        val seq = rssiRequestSeq.incrementAndGet()
+        val link = gatt
+        if (link != null && bluetoothAvailable) {
+            runCatching { link.readRemoteRssi() }
+        }
+        return seq
+    }
 
     /** Epoch-ms of the last inbound DK frame from the car. The car pushes status (0x121 VSTATUS_SYNC
      *  etc.) when the vehicle state CHANGES (movement/doors) — bursts with long silent gaps while
@@ -258,24 +274,26 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
     @Volatile var onInboundActivity: (() -> Unit)? = null
 
     /**
-     * Trigger a remote-RSSI read and return the value from the PREVIOUS read's callback (the read is
-     * async). Returns null when the link is not usable, so callers treat null as a liveness failure:
-     *  - the read can't be initiated (no GATT, or readRemoteRssi throws DeadObjectException / returns
-     *    false on a dead binder), or
-     *  - the PREVIOUS read never called back -> the cached value is stale.
-     * A dead/half-dead GATT that never emits onConnectionStateChange(DISCONNECTED) used to keep
-     * returning the last good RSSI forever; now it surfaces as null and the null-streak reconnect fires.
+     * Trigger a remote-RSSI read and return the value (plus capture tick/seq) from the PREVIOUS
+     * read's callback atomically. Returns null when the link is not usable or the previous read
+     * never called back.
      */
     @SuppressLint("MissingPermission")
-    fun pollRemoteRssi(): Int? {
+    internal fun pollRemoteRssiSample(): RssiReading? {
         // If Bluetooth is OFF (user toggled it, mid-session), don't even attempt the transact — a
         // readRemoteRssi() on the now-dead IBluetoothGatt binder throws DeadObjectException and Android
         // floods logcat ("Too many transaction errors"). Report null so callers treat it as a dead link.
         val previous = rssiResult.getAndSet(null)
         val link = gatt ?: return null
-        if (!bluetoothAvailable || !runCatching { link.readRemoteRssi() }.getOrDefault(false)) return null
-        return previous?.takeIf { it.gatt === link && gatt === link }?.rssi
+        if (!bluetoothAvailable) return null
+        rssiRequestSeq.incrementAndGet()
+        if (!runCatching { link.readRemoteRssi() }.getOrDefault(false)) return null
+        return previous?.takeIf { it.gatt === link && gatt === link }
+            ?.let { RssiReading(it.rssi, it.atTickMs, it.seq) }
     }
+
+    /** Integer-only convenience wrapper for RPA and calibration callers. */
+    fun pollRemoteRssi(): Int? = pollRemoteRssiSample()?.rssi
 
     // ---- GATT state ----
     @Volatile private var gatt: BluetoothGatt? = null
@@ -774,42 +792,75 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
             _presence.value = value
         }
 
-    // Offloaded presence PendingIntent registration identity. Rotates across a small slot ring so
-    // replacing a hardware scan leaves any already-queued broadcast tagged with the retired ID,
-    // which BleScanReceiver rejects before mutating carInRange or disarming the replacement.
+    // Offloaded presence PendingIntent registration identity. Each registration gets a unique
+    // Intent data URI ("zeekrmate://presence/<regId>") on a request code distinct from legacy
+    // v0.4.80, so replacing a hardware scan can never relabel a retired token via FLAG_UPDATE_CURRENT.
     private val presencePrefs by lazy {
         runCatching { appContext.getSharedPreferences(PRESENCE_PREFS, Context.MODE_PRIVATE) }.getOrNull()
     }
+    @Volatile private var presenceRegLoaded = false
     @Volatile private var activePresenceRegId: Long = 0L
     @Volatile private var lastPresenceRegId: Long = 0L
+    @Volatile private var pendingCleanupRegId: Long = 0L
+    @Volatile private var legacyPresenceRetired = false
     private var activePresenceIntent: android.app.PendingIntent? = null
     private var legacyPresenceStopped = false
 
-    init {
-        val prefs = presencePrefs
-        if (prefs != null) {
-            val savedActive = prefs.getLong(KEY_ACTIVE_REG_ID, 0L).coerceAtLeast(0L)
-            val savedLast = prefs.getLong(KEY_LAST_REG_ID, 0L).coerceAtLeast(savedActive)
-            activePresenceRegId = savedActive
-            lastPresenceRegId = savedLast
-        }
+    @Synchronized
+    private fun ensurePresenceRegLoaded() {
+        if (presenceRegLoaded) return
+        presenceRegLoaded = true
+        val prefs = presencePrefs ?: return
+        val savedActive = prefs.getLong(KEY_ACTIVE_REG_ID, 0L).coerceAtLeast(0L)
+        val savedPending = prefs.getLong(KEY_PENDING_CLEANUP_REG_ID, 0L).coerceAtLeast(0L)
+        val savedLast = maxOf(
+            prefs.getLong(KEY_LAST_REG_ID, 0L).coerceAtLeast(0L),
+            savedActive,
+            savedPending,
+        )
+        activePresenceRegId = savedActive
+        pendingCleanupRegId = savedPending
+        lastPresenceRegId = savedLast
+        legacyPresenceRetired = prefs.getBoolean(KEY_LEGACY_RETIRED, false) || savedLast > 0L
     }
 
-    internal val currentPresenceRegistrationId: Long get() = activePresenceRegId
+    internal val currentPresenceRegistrationId: Long
+        get() {
+            ensurePresenceRegLoaded()
+            return activePresenceRegId
+        }
+
+    /** True when this process armed a scan, or a persisted/legacy scan may still be active in the
+     *  Bluetooth controller across a process restart or upgrade and must be reconciled on disarm. */
+    internal val hasPresenceRegistration: Boolean
+        get() {
+            ensurePresenceRegLoaded()
+            return presenceArmed || activePresenceRegId > 0L || pendingCleanupRegId > 0L ||
+                (!legacyPresenceRetired && lastPresenceRegId == 0L)
+        }
 
     internal fun matchesPresenceRegistration(regId: Long): Boolean {
+        ensurePresenceRegLoaded()
         if (regId > 0L) return activePresenceRegId == regId
-        // Legacy untagged PendingIntent from before v0.4.81: only valid before we arm any tagged scan.
-        return regId == -1L && lastPresenceRegId == 0L && activePresenceRegId == 0L
+        // Legacy untagged PendingIntent from before v0.4.81: valid only before retirement/migration.
+        return regId == -1L && !legacyPresenceRetired && lastPresenceRegId == 0L && activePresenceRegId == 0L
     }
 
-    private fun persistPresenceReg(active: Long, last: Long) {
-        runCatching {
-            presencePrefs?.edit()
-                ?.putLong(KEY_ACTIVE_REG_ID, active)
-                ?.putLong(KEY_LAST_REG_ID, last)
-                ?.apply()
-        }
+    private fun persistPresenceReg(
+        active: Long,
+        last: Long,
+        legacyRetired: Boolean,
+        pendingCleanup: Long = pendingCleanupRegId,
+    ): Boolean {
+        val prefs = presencePrefs ?: return true
+        return runCatching {
+            prefs.edit()
+                .putLong(KEY_ACTIVE_REG_ID, active)
+                .putLong(KEY_LAST_REG_ID, last)
+                .putBoolean(KEY_LEGACY_RETIRED, legacyRetired)
+                .putLong(KEY_PENDING_CLEANUP_REG_ID, pendingCleanup)
+                .commit()
+        }.getOrDefault(false)
     }
 
     /** MATCH_LOST can lack a scan record. Only the currently matched address may clear presence. */
@@ -861,14 +912,13 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
 
     @SuppressLint("MissingPermission")
     private fun registerPresenceScan(mode: PresenceMode, retainRangeHint: Boolean): Boolean {
+        ensurePresenceRegLoaded()
         val scanner = adapter?.bluetoothLeScanner ?: return false
         if (adapter?.isEnabled != true) return false
         val switching = presenceArmed
+        stopPendingCleanup(scanner)
         stopActivePresenceIntent(scanner)
-        if (!legacyPresenceStopped && lastPresenceRegId == 0L) {
-            legacyPresenceStopped = true
-            presencePendingIntent(0L, create = false)?.let { runCatching { scanner.stopScan(it) } }
-        }
+        stopLegacyPresenceIntent(scanner)
         val settings = ScanSettings.Builder()
             // Hardware match: the controller does the watching, not the CPU; mode sets its duty cycle.
             .setScanMode(mode.scanMode)
@@ -887,7 +937,10 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         lastPresenceRegId = nextRegId
         activePresenceRegId = nextRegId
         activePresenceIntent = pending
-        persistPresenceReg(nextRegId, nextRegId)
+        legacyPresenceRetired = true
+        if (!persistPresenceReg(nextRegId, nextRegId, legacyRetired = true)) {
+            Logx.w("ble", "presence scan registration id=$nextRegId could not be persisted")
+        }
         val res = runCatching { scanner.startScan(carScanFilters(), settings, pending) }
         return if (res.getOrDefault(-1) == 0) {
             val wasConfirmed = presenceConfirmed
@@ -905,7 +958,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         } else {
             activePresenceRegId = 0L
             activePresenceIntent = null
-            persistPresenceReg(0L, lastPresenceRegId)
+            persistPresenceReg(0L, lastPresenceRegId, legacyRetired = true)
             _registeredScan.value = null; carInRange = false
             Logx.e("ble", "presence scan arm ($mode) failed (${res.exceptionOrNull()?.message ?: "startScan!=0"})")
             false
@@ -913,11 +966,39 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
     }
 
     @SuppressLint("MissingPermission")
+    private fun stopLegacyPresenceIntent(scanner: android.bluetooth.le.BluetoothLeScanner?) {
+        if (legacyPresenceStopped || lastPresenceRegId > 0L) return
+        if (scanner == null) return
+        val pi = presencePendingIntent(0L, create = false)
+        if (pi == null) {
+            legacyPresenceStopped = true
+            return
+        }
+        if (runCatching { scanner.stopScan(pi) }.isSuccess) {
+            legacyPresenceStopped = true
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun stopPendingCleanup(scanner: android.bluetooth.le.BluetoothLeScanner?) {
+        val stale = pendingCleanupRegId
+        if (stale <= 0L || scanner == null) return
+        val pi = presencePendingIntent(stale, create = false)
+        if (pi == null || runCatching { scanner.stopScan(pi) }.isSuccess) {
+            pendingCleanupRegId = 0L
+        }
+    }
+
+    @SuppressLint("MissingPermission")
     private fun stopActivePresenceIntent(scanner: android.bluetooth.le.BluetoothLeScanner?) {
+        val regId = activePresenceRegId
         val pi = activePresenceIntent
-            ?: activePresenceRegId.takeIf { it > 0L }?.let { presencePendingIntent(it, create = false) }
-        if (pi != null && scanner != null) runCatching { scanner.stopScan(pi) }
+            ?: regId.takeIf { it > 0L }?.let { presencePendingIntent(it, create = false) }
         activePresenceIntent = null
+        if (pi == null) return
+        if (scanner == null || runCatching { scanner.stopScan(pi) }.isFailure) {
+            if (regId > 0L) pendingCleanupRegId = regId
+        }
     }
 
     /** Drop presence carried across a mode switch once we return to a resting state without
@@ -933,16 +1014,16 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
     @SuppressLint("MissingPermission")
     @Synchronized
     fun disarmPresenceScan() {
-        if (!legacyPresenceStopped && lastPresenceRegId == 0L) {
-            legacyPresenceStopped = true
-            presencePendingIntent(0L, create = false)?.let {
-                runCatching { adapter?.bluetoothLeScanner?.stopScan(it) }
-            }
-        }
-        if (!presenceArmed && activePresenceRegId == 0L) return
-        stopActivePresenceIntent(adapter?.bluetoothLeScanner)
+        ensurePresenceRegLoaded()
+        val scanner = runCatching { adapter?.bluetoothLeScanner }.getOrNull()
+        stopPendingCleanup(scanner)
+        stopLegacyPresenceIntent(scanner)
+        val hadLegacy = !legacyPresenceRetired && lastPresenceRegId == 0L
+        if (!presenceArmed && activePresenceRegId == 0L && !hadLegacy) return
+        stopActivePresenceIntent(scanner)
         activePresenceRegId = 0L
-        persistPresenceReg(0L, lastPresenceRegId)
+        legacyPresenceRetired = true
+        persistPresenceReg(0L, lastPresenceRegId, legacyRetired = true)
         _registeredScan.value = null
         carInRange = false   // no registration = no presence knowledge
         Logx.d("ble", "presence scan DISARMED")
@@ -955,30 +1036,34 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
      */
     @Synchronized
     fun onPresenceScanDropped(regId: Long? = null): Boolean {
+        ensurePresenceRegLoaded()
         if (regId != null && !matchesPresenceRegistration(regId)) return false
-        if (!presenceArmed && activePresenceRegId == 0L) return false
+        val isValidLegacy = regId == -1L && !legacyPresenceRetired && lastPresenceRegId == 0L && activePresenceRegId == 0L
+        if (!presenceArmed && activePresenceRegId == 0L && !isValidLegacy) return false
         disarmPresenceScan()
         Logx.w("ble", "presence scan dropped by controller - will re-arm")
         return true
     }
 
-    private fun presenceRequestCode(regId: Long): Int =
-        if (regId > 0L) PRESENCE_REQUEST_CODE + (regId % PRESENCE_REQUEST_SLOTS).toInt()
-        else PRESENCE_REQUEST_CODE
-
-    /** Broadcast PendingIntent the offloaded scanner fires; delivered to [BleScanReceiver]. */
+    /** Broadcast PendingIntent the offloaded scanner fires; delivered to [BleScanReceiver].
+     *  Tagged registrations (regId > 0) carry a unique data URI and dedicated request code so
+     *  Android never conflates or relabels a retired token with a newer registration. */
     private fun presencePendingIntent(regId: Long, create: Boolean = true): android.app.PendingIntent? {
         val intent = android.content.Intent(appContext, BleScanReceiver::class.java).apply {
             action = BleScanReceiver.ACTION_SCAN_RESULT
-            if (regId > 0L) putExtra(BleScanReceiver.EXTRA_PRESENCE_REG_ID, regId)
+            if (regId > 0L) {
+                data = runCatching { android.net.Uri.parse("zeekrmate://presence/$regId") }.getOrNull()
+                putExtra(BleScanReceiver.EXTRA_PRESENCE_REG_ID, regId)
+            }
         }
         // MUTABLE: the framework fills in the scan-result extras. FLAG_MUTABLE is required on API 31+.
         val mutable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
             android.app.PendingIntent.FLAG_MUTABLE
         else 0
         val flags = (if (create) android.app.PendingIntent.FLAG_UPDATE_CURRENT else android.app.PendingIntent.FLAG_NO_CREATE) or mutable
+        val requestCode = if (regId > 0L) PRESENCE_TAGGED_REQUEST_CODE else PRESENCE_LEGACY_REQUEST_CODE
         return android.app.PendingIntent.getBroadcast(
-            appContext, presenceRequestCode(regId), intent, flags
+            appContext, requestCode, intent, flags
         )
     }
 
@@ -1238,7 +1323,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         override fun onReadRemoteRssi(g: BluetoothGatt, rssi: Int, status: Int) {
             if (g !== gatt) return
             rssiResult.set(if (status == BluetoothGatt.GATT_SUCCESS) {
-                RssiSample(g, rssi, SystemClock.elapsedRealtime())
+                RssiSample(g, rssi, SystemClock.elapsedRealtime(), rssiRequestSeq.get())
             } else null)
         }
 
@@ -1532,13 +1617,15 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
          *  whole DK session via LEGACY startAdvertising only, exactly as stock (m0/c.smali). */
         private const val BEACON_MFR_ID = 0x7F99
         private val BEACON_MFR_DATA = byteArrayOf(0x07, 0x09, 0x43, 0x58)
-        /** Base request code for the offloaded presence-scan PendingIntent ring (4 rotating slots
-         *  so replacing a registration never overwrites a queued broadcast's retired regId). */
-        private const val PRESENCE_REQUEST_CODE = 0x2ee5  // "ZEE(kr)"
-        private const val PRESENCE_REQUEST_SLOTS = 4
+        /** Legacy v0.4.80 untagged request code (kept separate for upgrade cleanup). */
+        private const val PRESENCE_LEGACY_REQUEST_CODE = 0x2ee5  // "ZEE(kr)"
+        /** Dedicated request code for URI-scoped tagged presence PendingIntents. */
+        private const val PRESENCE_TAGGED_REQUEST_CODE = 0x2ee6
         private const val PRESENCE_PREFS = "dk_presence_reg"
         private const val KEY_ACTIVE_REG_ID = "active_reg_id"
         private const val KEY_LAST_REG_ID = "last_reg_id"
+        private const val KEY_LEGACY_RETIRED = "legacy_retired"
+        private const val KEY_PENDING_CLEANUP_REG_ID = "pending_cleanup_reg_id"
         private const val SCAN_TIMEOUT_MS = 20_000L
         internal const val WALK_DISCOVERY_MS = 15_000L
         /** Drop stale presence after this many consecutive non-walk scan failures. */

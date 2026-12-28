@@ -51,6 +51,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +71,7 @@ import com.openzeekr.app.ble.CarControlStatus
 import com.openzeekr.app.ble.carControlStatus
 import com.openzeekr.app.ble.DkBleManager
 import com.openzeekr.app.ble.CalibrationTestController
+import com.openzeekr.app.ble.PassiveChange
 import com.openzeekr.app.ble.PassiveKeyTarget
 import com.openzeekr.app.ble.PassiveChangeResult
 import com.openzeekr.app.ble.PassiveSetting
@@ -735,6 +737,7 @@ internal fun CarSidePassiveEntry(
         }
         LaunchedEffect(target) { refresh() }
 
+        val latestReport by rememberUpdatedState(bluetoothReport)
         val idle = enabled && !refreshing && pending == null
         val latest = bluetoothReport?.takeIf { report ->
             connected && editedAt.values.all { report.receivedAtMs > it }
@@ -764,13 +767,23 @@ internal fun CarSidePassiveEntry(
                         scope.launch {
                             try {
                                 val startedAt = System.currentTimeMillis()
+                                var lastCloud = PassiveSettings()
                                 val change = changePassiveSetting(setting, desired,
                                     stillSelected = { target == currentTarget() },
                                     send = { send(target, setting, desired) },
-                                    read = { read(target) })
+                                    read = {
+                                        val cloud = read(target)
+                                        lastCloud = cloud
+                                        val freshBle = latestReport?.takeIf { it.receivedAtMs > startedAt }
+                                        if (cloud[setting] != null || freshBle == null) cloud
+                                        else when (setting) {
+                                            PassiveSetting.APPROACH -> cloud.copy(approach = freshBle.approachSwitch)
+                                            PassiveSetting.WALK_AWAY -> cloud.copy(walkAway = freshBle.walkAwaySwitch)
+                                        }
+                                    })
                                 if (target != currentTarget()) return@launch
                                 if (change.result != PassiveChangeResult.SEND_FAILED) editedAt[setting] = startedAt
-                                reading = change.updated(reading, setting)
+                                reading = PassiveChange(change.result, lastCloud).updated(reading, setting)
                                 when (change.result) {
                                     PassiveChangeResult.CONFIRMED -> Unit
                                     PassiveChangeResult.UNCONFIRMED -> awaitingReading = setting to desired

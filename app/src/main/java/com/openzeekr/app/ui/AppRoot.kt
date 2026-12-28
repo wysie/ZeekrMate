@@ -229,15 +229,20 @@ internal fun AppRoot(
     }
     var unread by remember { mutableIntStateOf(0) }
     val refreshUnread: () -> Unit = {
-        if (loggedIn) deps.appScope.launch {
-            when (val r = deps.inbox.unreadCount()) {
-                is com.openzeekr.app.remote.CallResult.Ok -> unread = r.value
-                is com.openzeekr.app.remote.CallResult.Err -> {}
+        if (loggedIn) {
+            deps.appScope.launch {
+                when (val r = deps.inbox.unreadCount()) {
+                    is com.openzeekr.app.remote.CallResult.Ok -> unread = r.value
+                    is com.openzeekr.app.remote.CallResult.Err -> {}
+                }
             }
-            deps.refreshInvites()   // cheap piggyback: catch an invite that arrived after login
+            deps.appScope.launch { deps.refreshInvites() }
+        } else {
+            unread = 0
+            deps.pendingInvites.value = emptyList()
         }
     }
-    LaunchedEffect(loggedIn) { refreshUnread() }
+    LaunchedEffect(loggedIn, cfg.userId, cfg.accountUuid) { refreshUnread() }
 
     // Car-share invitations addressed to us (a car someone shared) - surfaced as a dialog so the
     // user can accept/decline in-app instead of opening the stock app. Held in Deps as a shared flow
@@ -636,7 +641,7 @@ internal fun AppRoot(
             } },
         )
     }
-    invites.firstOrNull()?.takeIf { acceptedInvite == null }?.let { invite ->
+    if (loggedIn) invites.firstOrNull()?.takeIf { acceptedInvite == null }?.let { invite ->
         val respond: (Boolean) -> Unit = { accept ->
             val account = cfg
             inviteBusy = true

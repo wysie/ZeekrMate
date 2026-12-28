@@ -14,6 +14,9 @@ import kotlinx.coroutines.launch
  * Coalesces concurrent in-flight calls for the same key so parallel cold-start readers share
  * one network round-trip. One caller cancelling never aborts the shared call for sibling waiters;
  * the underlying work cancels only when the last waiter leaves.
+ *
+ * Call [invalidate] or [invalidateAll] after any state-mutating write so subsequent readbacks
+ * start a fresh request rather than joining a pre-mutation flight.
  */
 internal class SingleFlight<K : Any, V> {
     private class Entry<V>(
@@ -24,6 +27,14 @@ internal class SingleFlight<K : Any, V> {
 
     private val lock = Any()
     private val inflight = HashMap<K, Entry<V>>()
+
+    fun invalidate(key: K) {
+        synchronized(lock) { inflight.remove(key) }
+    }
+
+    fun invalidateAll() {
+        synchronized(lock) { inflight.clear() }
+    }
 
     suspend fun run(key: K, block: suspend () -> V): V {
         currentCoroutineContext().ensureActive()
@@ -37,19 +48,22 @@ internal class SingleFlight<K : Any, V> {
         if (owner) {
             val ctx = currentCoroutineContext().minusKey(Job)
             val job = CoroutineScope(SupervisorJob() + ctx).launch(start = CoroutineStart.LAZY) {
-                val outcome = try {
-                    Result.success(block())
-                } catch (c: CancellationException) {
-                    entry.result.cancel(c)
-                    throw c
-                } catch (t: Throwable) {
-                    Result.failure(t)
-                } finally {
-                    synchronized(lock) {
-                        if (inflight[key] === entry) inflight.remove(key)
+                try {
+                    val outcome = try {
+                        Result.success(block())
+                    } catch (c: CancellationException) {
+                        // Remove before cancelling result so a retrying waiter cannot rejoin.
+                        synchronized(lock) { if (inflight[key] === entry) inflight.remove(key) }
+                        entry.result.cancel(c)
+                        throw c
+                    } catch (t: Throwable) {
+                        Result.failure(t)
                     }
+                    synchronized(lock) { if (inflight[key] === entry) inflight.remove(key) }
+                    entry.result.complete(outcome)
+                } finally {
+                    synchronized(lock) { if (inflight[key] === entry) inflight.remove(key) }
                 }
-                entry.result.complete(outcome)
             }
             synchronized(lock) { entry.job = job }
             job.start()

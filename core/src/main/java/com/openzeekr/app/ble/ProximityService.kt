@@ -277,7 +277,7 @@ class ProximityService : Service() {
             // connections as soon as automatic mode is disabled.
             if (!autoProximityWanted(deps)) {
                 probedVin = null
-                if (deps.ble.presenceArmed) runCatching { deps.ble.disarmPresenceScan() }
+                if (deps.ble.hasPresenceRegistration) runCatching { deps.ble.disarmPresenceScan() }
                 desiredScan.value = null
                 combine(deps.config.config, WearLinkArbiter.linkSuspended) { cfg, watchHasLink ->
                     cfg.isAutoProximityEnabled || watchHasLink
@@ -470,7 +470,7 @@ class ProximityService : Service() {
                     stopWalk()
                     // At Home and during a watch loan retain FIRST_MATCH and the range hint.
                     val mode = if (demand == PresencePolicy.BACKGROUND) DkBleManager.PresenceMode.BACKGROUND else null
-                    if (desiredScan.value != mode || (mode == null && deps.ble.presenceArmed)) {
+                    if (desiredScan.value != mode || (mode == null && deps.ble.hasPresenceRegistration)) {
                         want(mode, retainRangeHint = mode == DkBleManager.PresenceMode.BACKGROUND)
                     }
                 }
@@ -526,8 +526,8 @@ class ProximityService : Service() {
                             runCatching { if (wl?.isHeld == true) wl.release() }
                         }
                     }
-                } else if (!walking && desiredScan.value != null) {
-                    // Resumed WALK policy while STILL on a wake-up-sensor phone: disarm BACKGROUND.
+                } else if (!walking && (desiredScan.value != null || deps.ble.hasPresenceRegistration)) {
+                    // Resumed WALK policy (or restarted process) while STILL on a wake-up-sensor phone: disarm.
                     want(null)
                 }
             }

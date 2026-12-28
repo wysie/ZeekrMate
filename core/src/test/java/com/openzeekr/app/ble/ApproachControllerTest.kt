@@ -98,20 +98,38 @@ class ApproachControllerTest {
         doReturn(MutableStateFlow(true)).`when`(radio).adapterEnabled
         doReturn(key).`when`(radio).passiveKeyTarget(cfg)
         doAnswer { probe.reports }.`when`(radio).entryReportsFor(key, cfg)
-        var previous: Int? = null
-        var previousTick = 0L
+        var previous: DkBleManager.RssiReading? = null
+        var seq = 0L
+        var injectPreReportReading: DkBleManager.RssiReading? = null
         doAnswer {
             samples++
+            val nowTick = currentTime + 10_000L
             if (bufferedRadio) {
-                val out = previous
-                previous = signal
-                previousTick = if (signal != null) currentTime + 10_000L else 0L
-                out
-            } else signal
-        }.`when`(radio).pollRemoteRssi()
+                val injected = injectPreReportReading
+                if (injected != null) {
+                    injectPreReportReading = null
+                    seq++
+                    previous = signal?.let { DkBleManager.RssiReading(it, nowTick, seq) }
+                    injected
+                } else {
+                    val out = previous
+                    seq++
+                    previous = signal?.let { DkBleManager.RssiReading(it, nowTick, seq) }
+                    out
+                }
+            } else {
+                seq++
+                signal?.let { DkBleManager.RssiReading(it, nowTick, seq) }
+            }
+        }.`when`(radio).pollRemoteRssiSample()
         doAnswer {
-            if (bufferedRadio && previous != null) previousTick else 0L
-        }.`when`(radio).bufferedRssiTickMs()
+            val nowTick = currentTime + 10_000L
+            seq++
+            if (bufferedRadio) {
+                previous = signal?.let { DkBleManager.RssiReading(it, nowTick, seq) }
+            }
+            seq
+        }.`when`(radio).reprimeRemoteRssi()
         doAnswer { if (link.value == DkBleManager.State.SESSION_READY) cfg.vin else null }.`when`(session).establishedVin
         doAnswer { probe.walkAway }.`when`(session).walkAwayReadingsFor(key)
         doAnswer {
@@ -1002,7 +1020,10 @@ class ApproachControllerTest {
         // The last walk-away was verified 87.5 s earlier. Neither cached lock can authorize entry.
         dashboard.value = parkedReport(age = 88_703)
         readStatus = { delay(120); parkedReport(age = 1_300) }
-        walkToDoor(stop = false)
+        advanceTimeBy(6_000)
+        signal = -61
+        advanceTimeBy(200)
+        runCurrent()
         assertEquals(1, statusReads)
         assertTrue(writes.isEmpty())
         motion.value = Motion.STILL
@@ -1986,27 +2007,25 @@ class ApproachControllerTest {
     }
 
     @Test fun replay20261227At140423ActivePollWaitDoesNotDiscardLiveDoorReading() = exercise(initialAge = 118_522) {
-        // Exact replay of 14:04:20..14:04:24 with a stale-on-receipt BLE lock forcing a cloud wait:
-        // -76 -> -69 -> -67 -> -64 (ema=-65 starts 215 ms cloud wait) -> live poll at +200 ms (-63)
-        // -> cloud replies at +215 ms -> next live poll at +400 ms (-65, ema=-64) MUST unlock
-        // immediately instead of being discarded by afterReport before the -67 dip.
+        // Exact replay of 14:04:20..14:04:24 with a real one-sample buffered radio and stale BLE lock:
+        // -76 -> -69 -> -67 -> -64 (starts 215 ms cloud wait) -> live poll at +200 ms (-63)
+        // -> cloud replies at +215 ms and immediately re-primes at -65 -> next live poll at +400 ms
+        // (-65, ema=-64) MUST unlock immediately before the +600 ms -67 dip.
+        bufferedRadio = true
         readStatus = {
             delay(215)
             parkedReport(age = 2_250)
         }
         signal = -76
         advanceTimeBy(3_000)
-        for (level in listOf(-69, -69, -67, -64)) {
+        for (level in listOf(-69, -69, -67, -64, -64)) {
             signal = level
             advanceTimeBy(200)
         }
         // Cloud wait started at the -64 crossing; +200 ms live poll sees -63, cloud replies at +215 ms.
-        signal = -63
-        advanceTimeBy(200)
-        // First sample after cloud reply is still at the door (-65, ema=-64).
         signal = -65
         advanceTimeBy(200)
-        // Subsequent 1 dB dip (-67) — in 0.4.72/0.4.73 discarding the -65 above missed the unlock.
+        // Post-report re-primed reading (-65) is consumed on the very next tick before -67 dip.
         signal = -67
         advanceTimeBy(800)
         assertEquals(1, statusReads)
@@ -2073,25 +2092,51 @@ class ApproachControllerTest {
 
     @Test fun preReportBufferedNearRssiIsDiscardedWhenUserStepsAway() = exercise(initialAge = 118_522) {
         // Active polling during a short cloud wait with a real one-sample buffered radio:
-        // a -61 reading buffered BEFORE the cloud report completes must be discarded even though
-        // the monitor actively polled during the wait. Stepping back to -72 right as the cloud
-        // report arrives must NOT unlock on the stale pre-report -61.
+        // a -61 reading buffered BEFORE the cloud report completes must be discarded once
+        // reprimeRemoteRssi() runs at reportDoneTick. Stepping back to -72 right before the cloud
+        // report resolves must NOT unlock on the stale pre-report -61.
         bufferedRadio = true
         readStatus = {
-            delay(350)
+            delay(450)
             parkedReport(age = 2_000)
         }
         signal = -76
         advanceTimeBy(3_000)
-        // Cross -65 dBm (starts 350 ms cloud wait); +200 ms poll buffers -61 before cloud finishes.
-        for (level in listOf(-69, -67, -64, -61, -61)) {
+        // Cross -65 dBm (starts 450 ms cloud wait); +200 ms poll buffers -61 while cloud wait is in flight.
+        for (level in listOf(-69, -67, -64, -61)) {
             signal = level
             advanceTimeBy(200)
+            if (statusReads == 1) break
         }
         assertEquals(1, statusReads)
-        // Step back right before the cloud report resolves so the post-report sample is mid-range.
+        advanceTimeBy(200) // still in cloud wait; buffers pre-report -61
+        // Step back before the 450 ms cloud report resolves so post-report re-prime sees -72.
         signal = -72
         advanceTimeBy(1_500)
         assertTrue("Pre-report buffered -61 must be discarded once user stepped away", writes.isEmpty())
+    }
+
+    @Test fun delayedInFlightPreReportRssiCallbackIsRejectedBySequenceAndTick() {
+        val unlock = ApproachUnlock()
+        kotlinx.coroutines.test.runTest {
+            var confirmed: Boolean? = null
+            unlock.start(this, "vin") {
+                confirmed = unlock.awaitReturnSignal(2_000L, afterReport = true, minTickMs = 5_000L, minSeq = 10L)
+            }
+            // In-flight callback from pre-report request (seq=9, tick=4999) arrives after reprime: rejected.
+            unlock.observeSignal(near = true, far = false, ready = true, sampleTickMs = 4_999L, sampleSeq = 9L)
+            runCurrent()
+            assertNull("Pre-report in-flight callback must not satisfy post-report confirmation", confirmed)
+
+            // Same-ms pre-report seq (seq=9, tick=5000): still rejected by seq < minSeq.
+            unlock.observeSignal(near = true, far = false, ready = true, sampleTickMs = 5_000L, sampleSeq = 9L)
+            runCurrent()
+            assertNull(confirmed)
+
+            // Genuine post-report reading (seq=10, tick=5000): accepted immediately.
+            unlock.observeSignal(near = true, far = false, ready = true, sampleTickMs = 5_000L, sampleSeq = 10L)
+            runCurrent()
+            assertEquals(true, confirmed)
+        }
     }
 }
