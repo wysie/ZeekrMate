@@ -145,6 +145,9 @@ internal class StudioKeyActions(
     /** Open the 4-step Car-side distance calibration walk (0x0190–0x0194). */
     val onCalibrateCar: () -> Unit = {},
     val onReplayCarCalib: () -> Unit = {},
+    /** Nudge active unlock / lock thresholds in dB (+1 = closer, -1 = further). */
+    val onNudgeUnlock: (Int) -> Unit = {},
+    val onNudgeLock: (Int) -> Unit = {},
 )
 
 /**
@@ -168,18 +171,30 @@ internal fun StudioKeyPage(
         if (s.mode == PassiveEntryMode.PHONE) {
             KeyPassiveCard(s, a)
             StudioCard {
-                KeyDistanceSection(
-                    Icons.Filled.LockOpen, stringResource(R.string.setup_toggle_approach_title), stringResource(R.string.setup_toggle_approach_sub),
-                    s.autoUnlock, a.onAutoUnlock,
-                    stringResource(R.string.setup_sensitivity_label), s.unlockDistance, s.unlockDistanceHint, a.onUnlockDistance,
+                KeyDistanceStepper(
+                    icon = Icons.Filled.LockOpen,
+                    title = stringResource(R.string.setup_toggle_approach_title),
+                    subtitle = stringResource(R.string.setup_toggle_approach_sub),
+                    checked = s.autoUnlock,
+                    onChecked = a.onAutoUnlock,
+                    thresholdDbm = s.unlockThresholdDbm,
+                    canCloser = s.unlockThresholdDbm < com.openzeekr.app.config.SecretsConfig.MAX_UNLOCK_RSSI,
+                    canFurther = s.unlockThresholdDbm > com.openzeekr.app.config.SecretsConfig.MIN_UNLOCK_RSSI,
+                    hint = stringResource(R.string.setup_distance_unlock_hint),
+                    onNudge = a.onNudgeUnlock,
                 )
                 StudioDivider()
-                KeyDistanceSection(
-                    Icons.Filled.Lock, stringResource(R.string.setup_toggle_walkaway_title), stringResource(R.string.setup_toggle_walkaway_sub),
-                    s.autoLock, a.onAutoLock,
-                    stringResource(R.string.setup_lock_sensitivity_label), s.lockDistance,
-                    s.lockDistanceHint.ifBlank { stringResource(R.string.setup_lock_sensitivity_hint) },
-                    a.onLockDistance,
+                KeyDistanceStepper(
+                    icon = Icons.Filled.Lock,
+                    title = stringResource(R.string.setup_toggle_walkaway_title),
+                    subtitle = stringResource(R.string.setup_toggle_walkaway_sub),
+                    checked = s.autoLock,
+                    onChecked = a.onAutoLock,
+                    thresholdDbm = s.lockThresholdDbm,
+                    canCloser = s.lockThresholdDbm < s.unlockThresholdDbm - com.openzeekr.app.config.SecretsConfig.LOCK_RSSI_GAP_DB,
+                    canFurther = s.lockThresholdDbm > com.openzeekr.app.config.SecretsConfig.MIN_LOCK_RSSI,
+                    hint = stringResource(R.string.setup_distance_lock_hint),
+                    onNudge = a.onNudgeLock,
                 )
             }
         } else if (s.mode == PassiveEntryMode.CAR) {
@@ -518,13 +533,8 @@ private fun KeyPassiveCard(s: StudioKeyState, a: StudioKeyActions) {
         }
         if (s.calibrated) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (s.calibDirect) {
-                    StudioStat(stringResource(R.string.setup_phone_calib_unlock_stat), stringResource(R.string.setup_studio_dbm, s.unlockThresholdDbm), Modifier.weight(1f))
-                    StudioStat(stringResource(R.string.setup_phone_calib_lock_stat), stringResource(R.string.setup_studio_dbm, s.lockThresholdDbm), Modifier.weight(1f))
-                } else {
-                    StudioStat(stringResource(R.string.setup_studio_calib_door), stringResource(R.string.setup_studio_dbm, s.calibNear), Modifier.weight(1f))
-                    StudioStat(stringResource(R.string.setup_studio_calib_far), stringResource(R.string.setup_studio_dbm, s.calibFar), Modifier.weight(1f))
-                }
+                StudioStat(stringResource(R.string.setup_phone_calib_unlock_stat), stringResource(R.string.setup_studio_dbm, s.unlockThresholdDbm), Modifier.weight(1f))
+                StudioStat(stringResource(R.string.setup_phone_calib_lock_stat), stringResource(R.string.setup_studio_dbm, s.lockThresholdDbm), Modifier.weight(1f))
             }
             KeyButtonPair {
                 StudioButton(stringResource(R.string.setup_recalibrate), Modifier.weight(1f).fillMaxHeight(), StudioButtonStyle.Tonal, onClick = a.onCalibrate)
@@ -555,21 +565,44 @@ private fun KeyCarCalibrationCard(s: StudioKeyState, a: StudioKeyActions) {
     }
 }
 
-/** One half of passive entry: its switch, and how far from the car it acts. */
+/** One half of passive entry: its switch, live threshold readout, and unified +/- 1 dB fine-tune stepper. */
 @Composable
-private fun KeyDistanceSection(
-    icon: ImageVector, title: String, subtitle: String, checked: Boolean, onChecked: (Boolean) -> Unit,
-    distanceLabel: String, distance: String, distanceHint: String, onDistance: (String) -> Unit,
+private fun KeyDistanceStepper(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onChecked: (Boolean) -> Unit,
+    thresholdDbm: Int,
+    canCloser: Boolean,
+    canFurther: Boolean,
+    hint: String,
+    onNudge: (Int) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         StudioSwitchRow(title, checked, subtitle = subtitle, icon = icon, onCheckedChange = onChecked)
-        Text(distanceLabel, fontSize = 13.sp, color = Brand.muted)
-        // The distance stays adjustable while the switch is off: the unlock distance also bounds the lock distance.
-        StudioSegmented(
-            PROXIMITY_DISTANCES.map { stringResource(it.second) },
-            PROXIMITY_DISTANCES.indexOfFirst { it.first == distance },
-        ) { onDistance(PROXIMITY_DISTANCES[it].first) }
-        Text(distanceHint, fontSize = 12.5.sp, color = Brand.muted)
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(stringResource(R.string.setup_studio_dbm, thresholdDbm), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Brand.accent)
+        }
+        KeyButtonPair {
+            StudioButton(
+                stringResource(R.string.setup_distance_closer),
+                Modifier.weight(1f).fillMaxHeight(),
+                StudioButtonStyle.Tonal,
+                enabled = canCloser,
+            ) { onNudge(+1) }
+            StudioButton(
+                stringResource(R.string.setup_distance_further),
+                Modifier.weight(1f).fillMaxHeight(),
+                StudioButtonStyle.Tonal,
+                enabled = canFurther,
+            ) { onNudge(-1) }
+        }
+        Text(hint, fontSize = 12.5.sp, color = Brand.muted)
     }
 }
 

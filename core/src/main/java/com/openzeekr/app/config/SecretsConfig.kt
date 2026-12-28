@@ -199,6 +199,12 @@ data class SecretsConfig(
      *  unlock and lock spots via the 2-step Phone calibration (instead of the legacy 4-step
      *  door-handle + 6 m car-calibration walk). */
     val calibDirectThresholds: Boolean = false,
+    /** Explicit dBm fine-tune overrides set via the unified Closer / Further (+/- 1 dB) stepper.
+     *  0 = not manually overridden (use calibrated or default value). Kept separate from
+     *  [calibNearRssi]/[calibFarRssi] so manual nudging never falsely marks an uncalibrated
+     *  phone as calibrated. Cleared on recalibration or reset. */
+    val customUnlockRssi: Int = 0,
+    val customLockRssi: Int = 0,
     /**
      * Hardware-offloaded presence scan: when idle (no live DK session), hand the car's
      * advert filter (Zeekr manufacturer and VIN suffix) to the Bluetooth controller via a
@@ -445,7 +451,9 @@ data class SecretsConfig(
      * = about halfway. Uncalibrated, we fall back to the fixed factory values.
      */
     val sensitivityUnlockRssi: Int
-        get() = if (isProximityCalibrated) {
+        get() = if (customUnlockRssi < 0) {
+            customUnlockRssi.coerceIn(MIN_UNLOCK_RSSI, MAX_UNLOCK_RSSI)
+        } else if (isProximityCalibrated) {
             if (calibDirectThresholds) {
                 when (proximitySensitivity) {
                     "veryclose" -> maxOf(calibNearRssi, (calibNearRssi + DIRECT_CALIB_NUDGE_DB).coerceAtMost(-30))
@@ -466,15 +474,14 @@ data class SecretsConfig(
             else -> -66 // close
         }
 
-    /** Walk-away LOCK RSSI (dBm), driven by its OWN preset [lockSensitivity] so the lock distance is set
-     *  SEPARATELY from the approach-unlock distance (issue #44 - lock used to be hard-wired to unlock minus
-     *  [LOCK_RSSI_GAP_DB]). Calibrated, the presets are anchored on the measured 6 m reading [calibFarRssi]
-     *  (or directly on the measured lock spot when [calibDirectThresholds] is true); uncalibrated they fall
-     *  back to fixed values. Whatever the preset, the result is clamped to sit at LEAST [LOCK_RSSI_GAP_DB]
-     *  weaker (farther) than [sensitivityUnlockRssi] so the lock and unlock bands can never overlap and flap.
-     *  Lock fires when the connected RSSI falls at/below this. */
+    /** Walk-away LOCK RSSI (dBm), driven by its OWN preset [lockSensitivity] (or [customLockRssi]
+     *  when nudged via the unified Closer/Further stepper). Whatever the preset, the result is
+     *  clamped to sit at LEAST [LOCK_RSSI_GAP_DB] weaker (farther) than [sensitivityUnlockRssi] so
+     *  the lock and unlock bands can never overlap and flap. */
     val sensitivityLockRssi: Int get() {
-        val preset = if (isProximityCalibrated) {
+        val preset = if (customLockRssi < 0) {
+            customLockRssi.coerceIn(MIN_LOCK_RSSI, MAX_UNLOCK_RSSI - LOCK_RSSI_GAP_DB)
+        } else if (isProximityCalibrated) {
             if (calibDirectThresholds) {
                 when (lockSensitivity) {
                     "veryclose" -> calibFarRssi + DIRECT_CALIB_NUDGE_DB
@@ -494,19 +501,24 @@ data class SecretsConfig(
             "far" -> -84
             else -> -76 // close (matches the old unlock−gap default so behaviour is unchanged out of the box)
         }
-        // Keep lock at least the hysteresis gap weaker than unlock, whatever the two presets are set to.
+        // Keep lock at least the hysteresis gap weaker than unlock, whatever the two settings are.
         return minOf(preset, sensitivityUnlockRssi - LOCK_RSSI_GAP_DB)
     }
 
     companion object {
         /** Unlock can never be set weaker (more negative) than this — safety floor. */
         const val UNLOCK_RSSI_FLOOR = -65
-        /** Lock threshold sits this many dB weaker (farther) than unlock - the single hysteresis gap used
-         *  by both the calibrated and the uncalibrated path. Larger = you must walk further away before the
-         *  car auto-locks (5 dB locked too soon; 10 dB waits until you've clearly left). */
-        const val LOCK_RSSI_GAP_DB = 10
-        /** Fine-tune step (dB) for "veryclose" (+4 dB) and "far" (-4 dB) around direct phone calibration. */
+        /** Minimum hysteresis gap (dB): lock always sits at least this many dB weaker (farther)
+         *  than unlock so BLE jitter at the unlock point cannot cause an immediate re-lock.
+         *  Default uncalibrated thresholds still start at -66 / -76 dBm (10 dB apart), while
+         *  calibration and manual fine-tuning can tighten lock down to this 4 dB floor. */
+        const val LOCK_RSSI_GAP_DB = 4
+        /** Fine-tune step (dB) for legacy direct-calibration presets. */
         const val DIRECT_CALIB_NUDGE_DB = 4
+        /** Bounds for the unified Closer / Further (+/- 1 dB) distance stepper. */
+        const val MIN_UNLOCK_RSSI = -85
+        const val MAX_UNLOCK_RSSI = -40
+        const val MIN_LOCK_RSSI = -95
         /** Minimum door→6 m RSSI span (dB) for a calibration to be trusted; below this the walk was
          *  too noisy / the anchors too close, so we ignore it and keep the fixed presets. */
         const val CALIB_MIN_SPAN_DB = 4

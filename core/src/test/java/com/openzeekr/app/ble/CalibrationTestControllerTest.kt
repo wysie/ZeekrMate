@@ -248,7 +248,7 @@ class CalibrationTestControllerTest {
     }
 
     @Test
-    fun phoneCalibrationNotesTenDbGapWhenLockSpotIsWithinTenDb() = runTest {
+    fun phoneCalibrationKeepsMeasuredLockSpotWhenGapMeetsFourDbMinimum() = runTest {
         var rssi = -68
         val (ctx, ble, storePair) = harness()
         val (store, cfgFlow) = storePair
@@ -270,16 +270,15 @@ class CalibrationTestControllerTest {
         advanceTimeBy(1_000L)
         runCurrent()
 
-        rssi = -74 // 6 dB gap: valid (>= 4), effective lock clamps to -78 (10 dB gap)
+        rssi = -74 // 6 dB gap: valid (>= 4) and honoured directly without clamping
         controller.advanceStep()
         advanceTimeBy(1_000L)
         runCurrent()
 
         assertEquals(CalibrationTestController.Phase.DONE, controller.state.value.phase)
         assertEquals(-68, cfgFlow.value.sensitivityUnlockRssi)
-        assertEquals(-78, cfgFlow.value.sensitivityLockRssi)
-        assertTrue(controller.state.value.message.contains("-78 dBm"))
-        assertTrue(controller.state.value.message.contains("10 dB"))
+        assertEquals(-74, cfgFlow.value.sensitivityLockRssi)
+        assertTrue(controller.state.value.message.contains("-74 dBm"))
     }
 
     @Test

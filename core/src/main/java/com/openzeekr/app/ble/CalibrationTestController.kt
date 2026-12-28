@@ -154,8 +154,8 @@ class CalibrationTestController(
      */
     val stepPrompts: List<String> = listOf(
         "1/4  Hold the back of your phone against the driver's door handle, with the screen facing you. Tap Continue, then keep it still while measuring.",
-        "2/4  Walk ~1 car length (7–8 steps / ~6 m) straight out on the DRIVER'S SIDE of the car. Then tap Continue.",
-        "3/4  Walk ~1 car length (7–8 steps / ~6 m) straight behind the REAR bumper. Then tap Continue.",
+        "2/4  Walk ~1 car length (7–8 steps) straight out on the DRIVER'S SIDE of the car. Then tap Continue.",
+        "3/4  Walk ~1 car length (7–8 steps) straight behind the REAR bumper. Then tap Continue.",
         "4/4  Sit inside the car and place your phone on the WIRELESS CHARGING pad. Then tap Continue.",
     )
 

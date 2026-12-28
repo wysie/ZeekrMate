@@ -357,6 +357,8 @@ fun SetupScreen(
                 onUnlockDistance = { setUnlockDistance(it) },
                 onLockDistance = { setLockDistance(it) },
                 onShortcut = { setShortcut(it) },
+                onNudgeUnlock = { config.nudgeUnlockRssi(it) },
+                onNudgeLock = { config.nudgeLockRssi(it) },
             ),
             zones = { SavedLocationsLink(cfg.savedLocations.size, onOpenLocations) },
             modeSelector = modeSelector,
@@ -436,8 +438,7 @@ fun SetupScreen(
         if (mode == PassiveEntryMode.PHONE) CockpitCard {
             if (cfg.isProximityCalibrated) {
                 Text(
-                    if (cfg.calibDirectThresholds) stringResource(R.string.setup_phone_calib_calibrated, cfg.sensitivityUnlockRssi, cfg.sensitivityLockRssi)
-                    else stringResource(R.string.setup_calibrated, cfg.calibNearRssi, cfg.calibFarRssi),
+                    stringResource(R.string.setup_phone_calib_calibrated, cfg.sensitivityUnlockRssi, cfg.sensitivityLockRssi),
                     color = Brand.good, fontSize = 11.5.sp, fontWeight = FontWeight.Medium,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -453,26 +454,23 @@ fun SetupScreen(
                 stringResource(R.string.setup_toggle_approach_title), stringResource(R.string.setup_toggle_approach_sub),
                 checked = cfg.autoUnlockOnApproach, enabled = true,
             ) { on -> setAutoUnlock(on) }
+            Text("${stringResource(R.string.setup_phone_calib_unlock_stat)}: ${cfg.sensitivityUnlockRssi} dBm", color = Brand.muted, fontSize = 12.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SelectChip(stringResource(R.string.setup_distance_closer), selected = false) { config.nudgeUnlockRssi(+1) }
+                SelectChip(stringResource(R.string.setup_distance_further), selected = false) { config.nudgeUnlockRssi(-1) }
+            }
+            Text(stringResource(R.string.setup_distance_unlock_hint), color = Brand.faint, fontSize = 11.5.sp)
+
             PassiveToggle(
                 stringResource(R.string.setup_toggle_walkaway_title), stringResource(R.string.setup_toggle_walkaway_sub),
                 checked = cfg.autoLockOnWalkAway, enabled = true,
             ) { on -> setAutoLock(on) }
-
-            Text(stringResource(R.string.setup_sensitivity_label), color = Brand.muted, fontSize = 12.sp)
+            Text("${stringResource(R.string.setup_phone_calib_lock_stat)}: ${cfg.sensitivityLockRssi} dBm", color = Brand.muted, fontSize = 12.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PROXIMITY_DISTANCES.forEach { (key, label) ->
-                    SelectChip(stringResource(label), selected = cfg.proximitySensitivity == key) { setUnlockDistance(key) }
-                }
+                SelectChip(stringResource(R.string.setup_distance_closer), selected = false) { config.nudgeLockRssi(+1) }
+                SelectChip(stringResource(R.string.setup_distance_further), selected = false) { config.nudgeLockRssi(-1) }
             }
-            Text(unlockDistanceHint, color = Brand.faint, fontSize = 11.5.sp)
-            // #44: walk-away LOCK distance, set independently of the approach-unlock distance above.
-            Text(stringResource(R.string.setup_lock_sensitivity_label), color = Brand.muted, fontSize = 12.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PROXIMITY_DISTANCES.forEach { (key, label) ->
-                    SelectChip(stringResource(label), selected = cfg.lockSensitivity == key) { setLockDistance(key) }
-                }
-            }
-            Text(lockDistanceHint, color = Brand.faint, fontSize = 11.5.sp)
+            Text(stringResource(R.string.setup_distance_lock_hint), color = Brand.faint, fontSize = 11.5.sp)
 
             Text(
                 stringResource(R.string.setup_proximity_footnote),

@@ -149,7 +149,7 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
         }
 
     /** Persist direct phone-control unlock/lock RSSI thresholds measured at the user's chosen spots.
-     *  Resets both distance chips to "close" so the measured spots apply verbatim (with +/- fine-tuning).
+     *  Clears any manual dBm overrides and resets presets so the measured spots apply verbatim.
      *  When [expectedVin] / [expectedUserId] are supplied, validates atomically under the store lock. */
     @Synchronized
     fun setPhoneProximityCalibration(
@@ -168,6 +168,8 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
                     calibFarRssi = lockRssi,
                     calibInsideRssi = 0,
                     calibDirectThresholds = true,
+                    customUnlockRssi = 0,
+                    customLockRssi = 0,
                     proximitySensitivity = "close",
                     lockSensitivity = "close",
                 ),
@@ -176,7 +178,32 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
         return true
     }
 
-    /** Clear calibration and turn proximity off until the user chooses to enable it with the fixed presets. */
+    /** Nudge the active approach-unlock threshold by [deltaDb] (+1 = closer, -1 = further).
+     *  Always preserves the minimum [SecretsConfig.LOCK_RSSI_GAP_DB] dB gap to walk-away lock. */
+    @Synchronized
+    fun nudgeUnlockRssi(deltaDb: Int) = update { cur ->
+        val nextUnlock = (cur.sensitivityUnlockRssi + deltaDb)
+            .coerceIn(SecretsConfig.MIN_UNLOCK_RSSI, SecretsConfig.MAX_UNLOCK_RSSI)
+        val curLock = cur.sensitivityLockRssi
+        val nextLock = curLock.coerceAtMost(nextUnlock - SecretsConfig.LOCK_RSSI_GAP_DB)
+            .coerceAtLeast(SecretsConfig.MIN_LOCK_RSSI)
+        cur.copy(
+            customUnlockRssi = nextUnlock,
+            customLockRssi = if (cur.customLockRssi < 0 || nextLock != curLock) nextLock else cur.customLockRssi,
+        )
+    }
+
+    /** Nudge the active walk-away lock threshold by [deltaDb] (+1 = closer/sooner, -1 = further/later).
+     *  Clamped at least [SecretsConfig.LOCK_RSSI_GAP_DB] dB weaker than the current unlock threshold. */
+    @Synchronized
+    fun nudgeLockRssi(deltaDb: Int) = update { cur ->
+        val maxLock = cur.sensitivityUnlockRssi - SecretsConfig.LOCK_RSSI_GAP_DB
+        val nextLock = (cur.sensitivityLockRssi + deltaDb)
+            .coerceIn(SecretsConfig.MIN_LOCK_RSSI, maxLock)
+        cur.copy(customLockRssi = nextLock)
+    }
+
+    /** Clear calibration and manual overrides, turning proximity off until re-enabled. */
     fun clearProximityCalibration() =
         update {
             it.copy(
@@ -184,6 +211,10 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
                 calibFarRssi = 0,
                 calibInsideRssi = 0,
                 calibDirectThresholds = false,
+                customUnlockRssi = 0,
+                customLockRssi = 0,
+                proximitySensitivity = "close",
+                lockSensitivity = "close",
                 proximityEnabled = false,
             )
         }
