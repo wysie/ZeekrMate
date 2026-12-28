@@ -277,7 +277,6 @@ fun SetupScreen(
             onActivate = { key, check ->
                 provisioning.activateCarControl(key, check).also { if (it) releaseManualKey() }
             },
-            onOpenCarCalibration = { openCarCalibration() },
         )
         if (target != null) androidx.compose.runtime.key(target) {
             val events by remember(history, target) { history.forKey(target) }.collectAsState(emptyList())
@@ -712,7 +711,6 @@ internal fun PassiveEntryControls(
     onStartEdit: () -> Unit,
     onActivate: (PassiveKeyTarget, CarControlCheck) -> Boolean,
     bluetoothReports: (PassiveKeyTarget) -> StateFlow<BluetoothEntryReport?>?,
-    onOpenCarCalibration: (() -> Unit)? = null,
 ) {
     var setup by remember(target) { mutableStateOf(false) }
     var confirmPhone by remember(target) { mutableStateOf(false) }
@@ -773,13 +771,6 @@ internal fun PassiveEntryControls(
                     reports != null && onActivate(key, CarControlCheck(reports, cloud)).also { if (it) setup = false }
                 },
             )
-            onOpenCarCalibration?.let { openCar ->
-                StudioButton(stringResource(R.string.setup_car_calib_btn), Modifier.fillMaxWidth(), StudioButtonStyle.Tonal,
-                    enabled = enabled) {
-                    if (connected) setup = false
-                    openCar()
-                }
-            }
             StudioButton(stringResource(R.string.setup_mode_close), Modifier.fillMaxWidth(), StudioButtonStyle.Outline) {
                 setup = false
             }
