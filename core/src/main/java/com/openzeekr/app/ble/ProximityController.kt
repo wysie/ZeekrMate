@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.pow
 
 /**
@@ -259,11 +260,15 @@ class ProximityController(
     // Set while FAR + still: the loop drops the wakelock and blocks until the motion sensor wakes us.
     @Volatile private var farAsleep = false
     @Volatile private var motionWake: CompletableDeferred<Unit>? = null
-    // External approach-wake hints while STILL-idling (screen turned on, or a fresh FIRST_MATCH
+    // External approach-wake hints (screen turned on / app foregrounded, or a fresh FIRST_MATCH
     // re-entering range while SESSION_READY): extend monitorOutsideHome's observation window or
     // run a single zero-hold RSSI probe.
-    @Volatile private var externalObserveUntil = 0L
+    private val externalObserveUntil = AtomicLong(0L)
     @Volatile private var pendingIdleProbe = false
+
+    private fun extendExternalObserve(until: Long) {
+        externalObserveUntil.accumulateAndGet(until, ::maxOf)
+    }
     // NEAR easing: hold-still reference (NEAR_STILL_BAND_M) + since-when, to step 200 → 500 → 1000 ms.
     private var nearRefDist: Double? = null
     private var nearStillSinceMs = 0L
@@ -288,7 +293,7 @@ class ProximityController(
         approachPath.reset()
         discoveryWalk = null
         approachDeferUntil = 0L
-        externalObserveUntil = 0L
+        externalObserveUntil.set(0L)
         pendingIdleProbe = false
         pendingDepartureVin = null; linkLostAtMs = 0L
         sentryArmedThisLock = false
@@ -492,9 +497,8 @@ class ProximityController(
             }
             val tick = android.os.SystemClock.elapsedRealtime()
             if (justAuthenticated) observeUntil = tick + AUTH_APPROACH_MS
-            val externalUntil = externalObserveUntil
+            val externalUntil = externalObserveUntil.getAndSet(0L)
             if (externalUntil > observeUntil) observeUntil = externalUntil
-            externalObserveUntil = 0L
             if (observeUntil > tick && (!store.current().phoneUnlockEnabled || readings == null ||
                     !arrival.canApproach || motion.inVehicle.value || lockJob?.isActive == true)) {
                 observeUntil = 0L
@@ -641,6 +645,7 @@ class ProximityController(
         _wakeLockNeeded.value = false
         val wake = CompletableDeferred<Unit>()
         motionWake = wake
+        if (externalObserveUntil.get() > android.os.SystemClock.elapsedRealtime()) wake.complete(Unit)
         // Catch authentication even if the phone has been still since the service started.
         // An idle phone does not need to wake for unsuccessful discovery or connection attempts.
         val linkWatch = scope.launch {
@@ -679,8 +684,7 @@ class ProximityController(
                 val sampled = _state.value.smoothedRssi
                 if (lockedForApproach && sampled != null &&
                     sampled >= cfg.sensitivityUnlockRssi - PRESENCE_APPROACH_BAND_DB) {
-                    val until = probeTick + AUTH_APPROACH_MS
-                    if (until > externalObserveUntil) externalObserveUntil = until
+                    extendExternalObserve(probeTick + AUTH_APPROACH_MS)
                     stillIdling = false
                     stillIdleSinceTick = 0L
                     Logx.d("prox", "idle probe approaching (rssi=$sampled) - tracking approach for ${AUTH_APPROACH_MS}ms")
@@ -699,16 +703,17 @@ class ProximityController(
         finally { motionWake = null; linkWatch.cancel() }
     }
 
-    /** Screen turned on while idling on a live locked link: observe proximity briefly so
-     *  pulling out the phone on approach catches steps and rising RSSI immediately. */
+    /** Screen turned on or app foregrounded on a live locked link: observe proximity briefly
+     *  so pulling out the phone on approach catches rising RSSI even if motion flips to STILL
+     *  right as the driver pauses at the door. */
     fun onScreenOn(): Boolean {
-        if (!stillIdling || armedUnlocked || handedOver || parkedInside.value || rpaBusy()) return false
+        if (armedUnlocked || handedOver || parkedInside.value || rpaBusy()) return false
         if (ble.state.value != DkBleManager.State.SESSION_READY) return false
         val cfg = store.current()
         if (!cfg.phoneUnlockEnabled || !arrival.canApproach || motion.inVehicle.value) return false
-        val until = android.os.SystemClock.elapsedRealtime() + SCREEN_ON_APPROACH_MS
-        if (until > externalObserveUntil) externalObserveUntil = until
-        Logx.d("prox", "screen-on while idle - tracking approach for ${SCREEN_ON_APPROACH_MS}ms")
+        extendExternalObserve(android.os.SystemClock.elapsedRealtime() + SCREEN_ON_APPROACH_MS)
+        val wasIdle = stillIdling
+        Logx.d("prox", "screen-on while ${if (wasIdle) "idle" else "active"} - tracking approach for ${SCREEN_ON_APPROACH_MS}ms")
         motionWake?.complete(Unit)
         return true
     }
@@ -723,8 +728,7 @@ class ProximityController(
         if (!cfg.phoneUnlockEnabled || !arrival.canApproach || motion.inVehicle.value) return false
         val approachHint = cfg.sensitivityUnlockRssi - PRESENCE_APPROACH_BAND_DB
         if (rssi >= approachHint) {
-            val until = android.os.SystemClock.elapsedRealtime() + AUTH_APPROACH_MS
-            if (until > externalObserveUntil) externalObserveUntil = until
+            extendExternalObserve(android.os.SystemClock.elapsedRealtime() + AUTH_APPROACH_MS)
             Logx.d("prox", "presence re-entered approaching (rssi=$rssi) while idle - tracking approach for ${AUTH_APPROACH_MS}ms")
         } else {
             pendingIdleProbe = true
@@ -743,6 +747,7 @@ class ProximityController(
     private suspend fun sleepUntilMotion() {
         val wake = CompletableDeferred<Unit>()
         motionWake = wake
+        if (externalObserveUntil.get() > android.os.SystemClock.elapsedRealtime()) wake.complete(Unit)
         val woke = try { withTimeoutOrNull(FAR_SLEEP_SAFETY_MS) { wake.await() } != null } finally { motionWake = null }
         _wakeLockNeeded.value = true
         farAsleep = false

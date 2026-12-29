@@ -1897,6 +1897,24 @@ class ApproachControllerTest {
         assertEquals(1, writes.size)
     }
 
+    @Test fun screenOnWhileMovingKeepsApproachAliveAcrossImmediateStop() = exercise(initialAge = 2_000, parked = true) { controller ->
+        signal = -82
+        motion.value = Motion.MOVING
+        advanceTimeBy(2_000)
+        // User reaches near the door while still MOVING, opens the app / turns on screen, then
+        // immediately stops STILL right outside the car — tracking must stay active instead of
+        // dropping to still-idle.
+        signal = -67
+        advanceTimeBy(400)
+        assertTrue(controller.onScreenOn())
+        motion.value = Motion.STILL
+        advanceTimeBy(600)
+        assertTrue(controller.wakeLockNeeded.value)
+        signal = -61
+        advanceTimeBy(600)
+        assertEquals(1, writes.size)
+    }
+
     @Test fun presenceReentryWhileConnectedRunsBriefProbeWhenFarAndTracksWhenApproaching() = exercise(initialAge = 2_000, parked = true) { controller ->
         idleRecheck = true
         signal = -96
