@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -246,6 +247,12 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
     private class RssiSample(val gatt: BluetoothGatt, val rssi: Int, val atTickMs: Long, val seq: Long)
     private val rssiRequestSeq = java.util.concurrent.atomic.AtomicLong(0L)
     private val rssiResult = java.util.concurrent.atomic.AtomicReference<RssiSample?>(null)
+    private val _liveRssi = MutableStateFlow<Int?>(null)
+    /** Non-destructive stream of the latest connected-link RSSI for foreground UI (e.g. radar). */
+    val liveRssi: StateFlow<Int?> = _liveRssi.asStateFlow()
+    @Volatile private var lastControllerRssiRequestTickMs = 0L
+    @Volatile private var lastRadarRssiRequestTickMs = 0L
+    @Volatile private var lastRssiCallbackTickMs = 0L
 
     /**
      * Discard any buffered pre-report RSSI and immediately initiate a fresh asynchronous read on
@@ -258,6 +265,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         val seq = rssiRequestSeq.incrementAndGet()
         val link = gatt
         if (link != null && bluetoothAvailable) {
+            lastControllerRssiRequestTickMs = SystemClock.elapsedRealtime()
             runCatching { link.readRemoteRssi() }
         }
         return seq
@@ -286,6 +294,7 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         val previous = rssiResult.getAndSet(null)
         val link = gatt ?: return null
         if (!bluetoothAvailable) return null
+        lastControllerRssiRequestTickMs = SystemClock.elapsedRealtime()
         rssiRequestSeq.incrementAndGet()
         if (!runCatching { link.readRemoteRssi() }.getOrDefault(false)) return null
         return previous?.takeIf { it.gatt === link && gatt === link }
@@ -294,6 +303,28 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
 
     /** Integer-only convenience wrapper for RPA and calibration callers. */
     fun pollRemoteRssi(): Int? = pollRemoteRssiSample()?.rssi
+
+    /**
+     * Non-destructive live RSSI refresh for the foreground Digital Key radar. Automatically backs
+     * off whenever active controller/calibration polling is running (riding on its callbacks via
+     * [liveRssi]), and issues a throttled GATT read only when the controller is idle or slow.
+     */
+    @SuppressLint("MissingPermission")
+    fun requestRadarRssi(minIntervalMs: Long = RADAR_RSSI_MIN_INTERVAL_MS) {
+        val link = gatt ?: return
+        if (!bluetoothAvailable || _state.value != State.SESSION_READY) return
+        val now = SystemClock.elapsedRealtime()
+        if (!shouldIssueRadarRssi(
+                nowTickMs = now,
+                lastControllerReqTickMs = lastControllerRssiRequestTickMs,
+                lastRadarReqTickMs = lastRadarRssiRequestTickMs,
+                lastCallbackTickMs = lastRssiCallbackTickMs,
+                minIntervalMs = minIntervalMs,
+            )
+        ) return
+        lastRadarRssiRequestTickMs = now
+        runCatching { link.readRemoteRssi() }
+    }
 
     // ---- GATT state ----
     @Volatile private var gatt: BluetoothGatt? = null
@@ -1167,6 +1198,10 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         maxChunk = 20
         reasm1.reset(); reasm2.reset()
         rssiResult.set(null)
+        _liveRssi.value = null
+        lastControllerRssiRequestTickMs = 0L
+        lastRadarRssiRequestTickMs = 0L
+        lastRssiCallbackTickMs = 0L
         if (old != null) {
             if (!alreadyDisconnected) runCatching { old.disconnect() }
             runCatching { old.close() }
@@ -1321,10 +1356,17 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         }
 
         override fun onReadRemoteRssi(g: BluetoothGatt, rssi: Int, status: Int) {
-            if (g !== gatt) return
-            rssiResult.set(if (status == BluetoothGatt.GATT_SUCCESS) {
-                RssiSample(g, rssi, SystemClock.elapsedRealtime(), rssiRequestSeq.get())
-            } else null)
+            synchronized(this@DkBleManager) {
+                if (g !== gatt) return
+                val now = SystemClock.elapsedRealtime()
+                lastRssiCallbackTickMs = now
+                if (status == BluetoothGatt.GATT_SUCCESS) {
+                    _liveRssi.value = rssi
+                    rssiResult.set(RssiSample(g, rssi, now, rssiRequestSeq.get()))
+                } else {
+                    rssiResult.set(null)
+                }
+            }
         }
 
         // API < 33
@@ -1651,6 +1693,31 @@ class DkBleManager internal constructor(base: Context, dispatcher: CoroutineDisp
         private const val HANDSHAKE_FAIL_THRESHOLD = 3
         private const val HANDSHAKE_BACKOFF_BASE_MS = 30_000L
         private const val HANDSHAKE_BACKOFF_MAX_MS = 120_000L
+        private const val RADAR_RSSI_MIN_INTERVAL_MS = 350L
+        private const val RADAR_CONTROLLER_YIELD_MS = 750L
+        private const val RADAR_CONTROLLER_INFLIGHT_MS = 1_500L
+        private const val RADAR_SELF_INFLIGHT_MS = 1_000L
+
+        internal fun shouldIssueRadarRssi(
+            nowTickMs: Long,
+            lastControllerReqTickMs: Long,
+            lastRadarReqTickMs: Long,
+            lastCallbackTickMs: Long,
+            minIntervalMs: Long = RADAR_RSSI_MIN_INTERVAL_MS,
+        ): Boolean {
+            if (lastControllerReqTickMs > 0L) {
+                val sinceCtrl = nowTickMs - lastControllerReqTickMs
+                if (sinceCtrl < RADAR_CONTROLLER_YIELD_MS) return false
+                if (lastControllerReqTickMs > lastCallbackTickMs && sinceCtrl < RADAR_CONTROLLER_INFLIGHT_MS) return false
+            }
+            if (lastCallbackTickMs > 0L && nowTickMs - lastCallbackTickMs < minIntervalMs) return false
+            if (lastRadarReqTickMs > 0L) {
+                val sinceRadar = nowTickMs - lastRadarReqTickMs
+                if (sinceRadar < minIntervalMs) return false
+                if (lastRadarReqTickMs > lastCallbackTickMs && sinceRadar < RADAR_SELF_INFLIGHT_MS) return false
+            }
+            return true
+        }
         @Volatile private var INSTANCE: DkBleManager? = null
         fun get(context: Context): DkBleManager =
             INSTANCE ?: synchronized(this) {

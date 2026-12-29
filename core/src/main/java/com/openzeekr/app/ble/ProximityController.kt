@@ -2048,10 +2048,6 @@ class ProximityController(
         }
     }
 
-    /** Log-distance path loss: d = 10^((txPower@1m − rssi)/(10·n)). Display/log only — calibrate. */
-    private fun rssiToDistance(rssi: Int): Double =
-        10.0.pow((TX_POWER_1M - rssi) / (10.0 * PATH_LOSS_N))
-
     /** FAR poll interval bounded by physics: dist / walking-speed, clamped so we neither hammer the link
      *  when nearly on top of the car nor doze past a BLE-range walk. */
     private fun blindInterval(dist: Double): Long =
@@ -2134,6 +2130,10 @@ class ProximityController(
         // Nominal RSSI-at-1m and path-loss exponent for the metre estimate (DISPLAY ONLY).
         private const val TX_POWER_1M = -59
         private const val PATH_LOSS_N = 2.5
+
+        /** Log-distance path loss: d = 10^((txPower@1m − rssi)/(10·n)). Display/log only — calibrate. */
+        fun rssiToDistance(rssi: Int): Double =
+            10.0.pow((TX_POWER_1M - rssi) / (10.0 * PATH_LOSS_N))
     }
 }
 

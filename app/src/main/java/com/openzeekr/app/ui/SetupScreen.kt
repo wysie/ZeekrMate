@@ -63,6 +63,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.openzeekr.app.R
 import com.openzeekr.app.ble.BluetoothEntryReport
 import com.openzeekr.app.ble.BluetoothLockReading
@@ -111,6 +113,7 @@ fun SetupScreen(
 ) {
     val prov by provisioning.state.collectAsState()
     val bleState by ble.state.collectAsState()
+    val bleLiveRssi by ble.liveRssi.collectAsState()
     val cfg by config.config.collectAsState()
     val calibState by calib.state.collectAsState()
     val fallbackProx = remember { MutableStateFlow(ProximityController.State()) }
@@ -186,6 +189,18 @@ fun SetupScreen(
         ?: context.getString(R.string.setup_key_offline)
     // A Bluetooth link still has to authenticate the key before it can change settings.
     val connected = sessionReady
+    // Keep the foreground proximity radar responsive even when the background proximity loop is
+    // idle (STILL, quiet unlocked watch, Car/Manual mode, or exclusion zone). Stops automatically
+    // on screen-off, navigation away, disconnect, or active calibration.
+    LaunchedEffect(connected, calibState.busy, lifecycle) {
+        if (!connected || calibState.busy) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                ble.requestRadarRssi()
+                delay(400L)
+            }
+        }
+    }
     val connecting = bleState == DkBleManager.State.CONNECTING || bleState == DkBleManager.State.SCANNING ||
         bleState == DkBleManager.State.CONNECTED
     val (statusText, statusColor) = when {
@@ -317,6 +332,13 @@ fun SetupScreen(
 
     val currentKeyTarget = provisioning.passiveKeyTarget()
     val hasCarCalibTable = calibState.hasTableFor(currentKeyTarget)
+    val radarRssi = if (connected) (bleLiveRssi ?: proxState.smoothedRssi ?: proxState.rawRssi) else null
+    val radarDistanceM = radarRssi?.let(ProximityController::rssiToDistance) ?: if (connected) proxState.distanceM else null
+    val radarZone = when {
+        !connected -> ProximityController.Zone.UNKNOWN
+        radarDistanceM != null -> if (radarDistanceM <= 6.0) ProximityController.Zone.NEAR else ProximityController.Zone.FAR
+        else -> proxState.zone
+    }
     if (Brand.isStudio) {
         StudioKeyPage(
             StudioKeyState(
@@ -333,9 +355,9 @@ fun SetupScreen(
                 unlockDistance = cfg.proximitySensitivity, unlockDistanceHint = unlockDistanceHint,
                 lockDistance = cfg.lockSensitivity,
                 deviceSecure = deviceSecure, shortcutOn = shortcutOn,
-                liveRssi = if (connected) (proxState.smoothedRssi ?: proxState.rawRssi) else null,
-                liveDistanceM = if (connected) proxState.distanceM else null,
-                liveZone = if (connected) proxState.zone else ProximityController.Zone.UNKNOWN,
+                liveRssi = radarRssi,
+                liveDistanceM = radarDistanceM,
+                liveZone = radarZone,
                 unlockThresholdDbm = cfg.sensitivityUnlockRssi,
                 lockThresholdDbm = cfg.sensitivityLockRssi,
                 insideExclusion = insideExclusion,
