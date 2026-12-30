@@ -31,6 +31,7 @@ import com.openzeekr.app.remote.SentryRepository
 import com.openzeekr.app.remote.VehicleReading
 import com.openzeekr.app.remote.VehicleSnapshot
 import com.openzeekr.app.remote.VehicleStatusHolder
+import com.openzeekr.app.remote.isVehicleInUseForLock
 import com.openzeekr.app.remote.walkAwayLockState
 import com.openzeekr.app.net.ReleaseInfo
 import com.openzeekr.app.net.UpdateResult
@@ -136,7 +137,8 @@ class Deps(context: Context) {
         },
         onLocked = { vin, reportedAt ->
             onVehicleLocked(vin, reportedAt)
-            if (System.currentTimeMillis() - reportedAt in 0L..CAR_STATUS_LOCK_MAX_AGE_MS) {
+            val inUse = vehicleState.snapshot.value?.takeIf { it.vin == vin }?.status?.isVehicleInUseForLock() == true
+            if (!inUse && System.currentTimeMillis() - reportedAt in 0L..CAR_STATUS_LOCK_MAX_AGE_MS) {
                 com.openzeekr.app.remote.LockEvents.report(vin, true, "car-status", reportedAt)
             }
         },

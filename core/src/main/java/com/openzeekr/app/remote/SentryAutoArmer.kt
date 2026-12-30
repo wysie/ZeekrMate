@@ -87,8 +87,27 @@ class SentryAutoArmer(
         val gen = gate.tryClaim(vin, notifyWalkAway = trigger == "walk-away")
         if (gen == null) {
             if (trigger == "walk-away") {
-                if (gate.attachWalkAwayNotify(vin)) {
+                val attachedGen = gate.attachWalkAwayNotifyGen(vin)
+                if (attachedGen != null) {
                     Logx.d("sentry", "auto-arm (walk-away): attached notification to in-flight arm")
+                    val inFlight = activeJobs[vin]?.takeIf { it.first == attachedGen }?.second
+                    scope.launch {
+                        catchingFailure {
+                            inFlight?.join()
+                            val current = store.current()
+                            if (current.accessToken.isNotBlank() && current.userId == cfg.userId && current.vin == vin &&
+                                current.autoSentryOnLock
+                            ) {
+                                val retryGen = gate.tryReclaimAfterRelease(vin, attachedGen, notifyWalkAway = true)
+                                if (retryGen != null) {
+                                    Logx.d("sentry", "auto-arm (walk-away): prior arm released without arming - retrying with local location")
+                                    val job = currentCoroutineContext()[Job]
+                                    if (job != null) activeJobs.put(vin, retryGen to job)?.second?.cancel()
+                                    runClaimedArm(current, trigger, vin, retryGen, eventAtMs)
+                                }
+                            }
+                        }
+                    }
                 } else if (gate.wasRecentlyArmed(vin)) {
                     scope.launch {
                         catchingFailure {
@@ -134,8 +153,23 @@ class SentryAutoArmer(
         val gen = gate.tryClaim(vin, notifyWalkAway = trigger == "walk-away")
         if (gen == null) {
             if (trigger == "walk-away") {
-                if (gate.attachWalkAwayNotify(vin)) {
+                val attachedGen = gate.attachWalkAwayNotifyGen(vin)
+                if (attachedGen != null) {
                     Logx.d("sentry", "auto-arm (walk-away): attached notification to in-flight arm")
+                    val inFlight = activeJobs[vin]?.takeIf { it.first == attachedGen }?.second
+                    inFlight?.join()
+                    val current = store.current()
+                    if (current.accessToken.isNotBlank() && current.userId == cfg.userId && current.vin == vin &&
+                        current.autoSentryOnLock
+                    ) {
+                        val retryGen = gate.tryReclaimAfterRelease(vin, attachedGen, notifyWalkAway = true)
+                        if (retryGen != null) {
+                            Logx.d("sentry", "auto-arm (walk-away): prior arm released without arming - retrying with local location")
+                            val job = currentCoroutineContext()[Job]
+                            if (job != null) activeJobs.put(vin, retryGen to job)?.second?.cancel()
+                            runClaimedArm(current, trigger, vin, retryGen, eventAtMs)
+                        }
+                    }
                 } else if (gate.wasRecentlyArmed(vin)) {
                     Logx.d("sentry", "auto-arm (walk-away): already armed for this lock - confirming notification")
                     confirmAndNotifyWalkAway(vin) {
@@ -204,7 +238,7 @@ class SentryAutoArmer(
                         Logx.d("sentry", "auto-arm ($trigger): car inside exclusion zone - NOT arming Sentry")
                         return
                     }
-                } else if (isLocalBle) {
+                } else if (isLocalBle || gate.shouldNotifyWalkAway(vin, gen)) {
                     val loc = currentLocation()
                     if (loc == null) {
                         Logx.d("sentry", "auto-arm ($trigger): location unavailable - NOT arming (fail-closed)")

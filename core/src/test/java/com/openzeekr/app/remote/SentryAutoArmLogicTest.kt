@@ -76,4 +76,58 @@ class SentryAutoArmLogicTest {
         )
         assertNull(result)
     }
+
+    @Test fun walkAwayReclaimsReleasedCarStatusClaimButNeverAfterUnlock() {
+        var now = 1_000L
+        val gate = SentryArmGate(clock = { now }, cooldownMs = 60_000L)
+
+        // car-status claims first, walk-away attaches, car-status fails closed and releases.
+        val statusGen = gate.tryClaim("VIN_A", notifyWalkAway = false)!!
+        val attached = gate.attachWalkAwayNotifyGen("VIN_A")
+        assertEquals(statusGen, attached)
+        assertTrue(gate.shouldNotifyWalkAway("VIN_A", statusGen))
+        gate.release("VIN_A", statusGen)
+
+        val retryGen = gate.tryReclaimAfterRelease("VIN_A", attached!!, notifyWalkAway = true)
+        assertNotNull(retryGen)
+        assertTrue(gate.isCurrent("VIN_A", retryGen!!))
+        assertTrue(gate.shouldNotifyWalkAway("VIN_A", retryGen))
+
+        // If the car unlocked while car-status was in flight, reclaim must fail.
+        gate.onUnlocked("VIN_A")
+        val statusGen2 = gate.tryClaim("VIN_A", notifyWalkAway = false)!!
+        val attached2 = gate.attachWalkAwayNotifyGen("VIN_A")!!
+        gate.onUnlocked("VIN_A")
+        assertNull(gate.tryReclaimAfterRelease("VIN_A", attached2, notifyWalkAway = true))
+    }
+
+    @Test fun driveAwaySpeedLockIsDetectedAsInUse() {
+        val driving = com.openzeekr.app.net.model.VehicleStatusBean(
+            basicVehicleStatus = com.openzeekr.app.net.model.BasicVehicleStatusVo(
+                speed = 34,
+                engineStatus = "engine-running",
+            ),
+            additionalVehicleStatus = com.openzeekr.app.net.model.AdditionalStatusVo(
+                drivingSafetyStatus = com.openzeekr.app.net.model.DrivingSafetyStatusVo(
+                    centralLockingStatus = "1",
+                    electricParkBrakeStatus = "0",
+                ),
+            ),
+        )
+        assertTrue(driving.isVehicleInUseForLock())
+
+        val parkedWithBogusSpeed = com.openzeekr.app.net.model.VehicleStatusBean(
+            basicVehicleStatus = com.openzeekr.app.net.model.BasicVehicleStatusVo(
+                speed = 12,
+                engineStatus = "engine-off",
+            ),
+            additionalVehicleStatus = com.openzeekr.app.net.model.AdditionalStatusVo(
+                drivingSafetyStatus = com.openzeekr.app.net.model.DrivingSafetyStatusVo(
+                    centralLockingStatus = "1",
+                    electricParkBrakeStatus = "1",
+                ),
+            ),
+        )
+        assertFalse(parkedWithBogusSpeed.isVehicleInUseForLock())
+    }
 }

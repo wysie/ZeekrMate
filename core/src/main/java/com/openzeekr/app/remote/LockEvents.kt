@@ -75,13 +75,36 @@ class SentryArmGate(
     }
 
     /** If another trigger (e.g. car-status) currently owns an in-flight claim for [vin], mark it
-     *  so the walk-away Sentry confirmation notification still fires once that arm succeeds. */
-    @Synchronized fun attachWalkAwayNotify(vin: String): Boolean {
-        val existing = entriesByVin[vin] ?: return false
-        val at = existing.claimedAtMs ?: return false
-        if (clock() - at !in 0 until cooldownMs || existing.armedAtMs != null) return false
+     *  so the walk-away Sentry confirmation notification (and local location fallback) still apply,
+     *  returning the claimed generation token or null if no unarmed claim is active. */
+    @Synchronized fun attachWalkAwayNotifyGen(vin: String): Long? {
+        val existing = entriesByVin[vin] ?: return null
+        val at = existing.claimedAtMs ?: return null
+        if (clock() - at !in 0 until cooldownMs || existing.armedAtMs != null) return null
         entriesByVin[vin] = existing.copy(notifyWalkAway = true)
-        return true
+        return existing.generation
+    }
+
+    /** Boolean wrapper over [attachWalkAwayNotifyGen]. */
+    fun attachWalkAwayNotify(vin: String): Boolean = attachWalkAwayNotifyGen(vin) != null
+
+    /** Reclaim the gate ONLY if [expectedGeneration] released without arming or excluding, and no
+     *  unlock or newer lock changed the generation in the meantime. */
+    @Synchronized fun tryReclaimAfterRelease(
+        vin: String,
+        expectedGeneration: Long,
+        notifyWalkAway: Boolean = false,
+    ): Long? {
+        val existing = entriesByVin[vin] ?: return null
+        if (existing.generation != expectedGeneration || existing.claimedAtMs != null) return null
+        val gen = nextGeneration++
+        entriesByVin[vin] = Entry(
+            generation = gen,
+            claimedAtMs = clock(),
+            armedAtMs = null,
+            notifyWalkAway = notifyWalkAway,
+        )
+        return gen
     }
 
     /** True if [generation] should send the walk-away Sentry confirmation notification. */
