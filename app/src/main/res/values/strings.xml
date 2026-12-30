@@ -743,6 +743,19 @@
     <string name="setup_mode_return_hint" tools:ignore="MissingTranslation">Phone control won’t turn off the car’s settings. Turn off both car switches first to avoid duplicate actions.</string>
     <string name="setup_mode_use_phone" tools:ignore="MissingTranslation">Use phone control</string>
     <string name="setup_mode_return" tools:ignore="MissingTranslation">Switch to phone control?</string>
+    <string name="setup_mode_compare_toggle" tools:ignore="MissingTranslation">Compare Phone vs Car</string>
+    <string name="setup_mode_compare_phone_title" tools:ignore="MissingTranslation">Phone control</string>
+    <string name="setup_mode_compare_phone_pro_1" tools:ignore="MissingTranslation">Custom unlock and lock distances (Closer / Further + 2-step calibration)</string>
+    <string name="setup_mode_compare_phone_pro_2" tools:ignore="MissingTranslation">Cloud walk-away lock backup and open-door relock alerts</string>
+    <string name="setup_mode_compare_phone_pro_3" tools:ignore="MissingTranslation">Independent unlock/lock toggles without changing the car’s switches</string>
+    <string name="setup_mode_compare_phone_con_1" tools:ignore="MissingTranslation">Single Bluetooth signal — more affected by pockets and body blocking</string>
+    <string name="setup_mode_compare_car_title" tools:ignore="MissingTranslation">Car control (experimental)</string>
+    <string name="setup_mode_compare_car_pro_1" tools:ignore="MissingTranslation">Car’s multi-antenna anchors know where you are around or inside the car</string>
+    <string name="setup_mode_compare_car_pro_2" tools:ignore="MissingTranslation">Fewer phone motion and background-polling edge cases</string>
+    <string name="setup_mode_compare_car_con_1" tools:ignore="MissingTranslation">Fixed factory distances (no Closer / Further; 4-step car table only)</string>
+    <string name="setup_mode_compare_car_con_2" tools:ignore="MissingTranslation">No cloud lock backup or open-door alerts; turns on car switches for other keys too</string>
+    <string name="setup_mode_compare_zones_note" tools:ignore="MissingTranslation">Saved locations still pause this phone’s background key and skip auto-Sentry in both modes.</string>
+    <string name="setup_mode_car_tradeoffs" tools:ignore="MissingTranslation">Pros: multi-antenna localization around and inside the car. Cons: fixed car distances (no Closer / Further), no ZeekrMate cloud lock backup or open-door alerts. Saved locations still pause this phone’s key.</string>
     <string name="setup_carside_checking" tools:ignore="MissingTranslation">Checking…</string>
     <string name="setup_carside_connect" tools:ignore="MissingTranslation">To change these settings, stand near the car and connect your digital key.</string>
     <string name="setup_carside_timeout" tools:ignore="MissingTranslation">Zeekr took too long to respond. Check your internet connection and tap Refresh cloud.</string>

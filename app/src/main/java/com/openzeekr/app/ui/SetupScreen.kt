@@ -10,6 +10,11 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,6 +35,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -734,6 +741,7 @@ internal fun PassiveEntryControls(
 ) {
     var setup by remember(target) { mutableStateOf(false) }
     var confirmPhone by remember(target) { mutableStateOf(false) }
+    var showCompare by remember { mutableStateOf(false) }
     val labels = listOf(R.string.setup_mode_phone, R.string.setup_mode_car, R.string.setup_mode_manual)
     StudioSegmented(labels.map { stringResource(it) }, mode.ordinal, enabled = enabled) { index ->
         when (PassiveEntryMode.entries[index]) {
@@ -752,6 +760,7 @@ internal fun PassiveEntryControls(
         PassiveEntryMode.MANUAL -> R.string.setup_mode_manual_hint
     }
     Text(stringResource(hint), color = Brand.muted, fontSize = 13.sp)
+    PassiveModeComparison(expanded = showCompare, onToggle = { showCompare = !showCompare })
     if (mode == PassiveEntryMode.CAR) {
         StudioButton(stringResource(R.string.setup_mode_review), Modifier.fillMaxWidth(), StudioButtonStyle.Outline,
             enabled = enabled) { setup = true }
@@ -773,6 +782,7 @@ internal fun PassiveEntryControls(
         StudioSheet({ setup = false }, stringResource(R.string.setup_mode_experiment),
             stringResource(if (mode == PassiveEntryMode.MANUAL) R.string.setup_mode_manual_setup
                 else R.string.setup_mode_edit_warning)) {
+            StudioNote(stringResource(R.string.setup_mode_car_tradeoffs), color = Brand.muted)
             val reports = if (target != null && connected) bluetoothReports(target) else null
             val report = key(target, reports) { reports?.collectAsState()?.value }
             if (target != null) {
@@ -793,6 +803,98 @@ internal fun PassiveEntryControls(
             )
             StudioButton(stringResource(R.string.setup_mode_close), Modifier.fillMaxWidth(), StudioButtonStyle.Outline) {
                 setup = false
+            }
+        }
+    }
+}
+
+@Composable
+private fun PassiveModeComparison(expanded: Boolean, onToggle: () -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(onClick = onToggle)
+                .heightIn(min = 38.dp)
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                stringResource(R.string.setup_mode_compare_toggle),
+                color = Brand.accent,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Icon(
+                if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                contentDescription = null,
+                tint = Brand.accent,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .clip(shape)
+                    .background(Brand.surface2)
+                    .border(1.dp, Brand.line.copy(alpha = 0.6f), shape)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                PassiveModeComparisonBlock(
+                    title = stringResource(R.string.setup_mode_compare_phone_title),
+                    pros = listOf(
+                        stringResource(R.string.setup_mode_compare_phone_pro_1),
+                        stringResource(R.string.setup_mode_compare_phone_pro_2),
+                        stringResource(R.string.setup_mode_compare_phone_pro_3),
+                    ),
+                    cons = listOf(
+                        stringResource(R.string.setup_mode_compare_phone_con_1),
+                    ),
+                )
+                StudioDivider()
+                PassiveModeComparisonBlock(
+                    title = stringResource(R.string.setup_mode_compare_car_title),
+                    pros = listOf(
+                        stringResource(R.string.setup_mode_compare_car_pro_1),
+                        stringResource(R.string.setup_mode_compare_car_pro_2),
+                    ),
+                    cons = listOf(
+                        stringResource(R.string.setup_mode_compare_car_con_1),
+                        stringResource(R.string.setup_mode_compare_car_con_2),
+                    ),
+                )
+                StudioDivider()
+                Text(
+                    stringResource(R.string.setup_mode_compare_zones_note),
+                    color = Brand.muted,
+                    fontSize = 12.sp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PassiveModeComparisonBlock(title: String, pros: List<String>, cons: List<String>) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, color = Brand.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        pros.forEach { item ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Top) {
+                Text("+", color = Brand.good, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                Text(item, color = Brand.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            }
+        }
+        cons.forEach { item ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Top) {
+                Text("−", color = Brand.energy, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                Text(item, color = Brand.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
             }
         }
     }
